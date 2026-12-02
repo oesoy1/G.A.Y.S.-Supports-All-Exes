@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.1 — Main menu crash hotfix
+
+- Fixed a crash (NULL dereference in ActorMenu.get_pda_menu / get_actor_menu) on the first controller button press in the main menu before a save is loaded (reported on Slop-Ray / Quark builds when the first-launch calibration check ran).
+- Guarded remaining ActorMenu.get_pda_menu calls in gp_universal_bridge.script so PDA helpers never touch game UI before level.present() and db.actor are ready.
 ## v0.3.0 — G.A.Y.S. - Supports All Exes
 
 One universal archive (`Gamepad-At-Your-Service-Universal-v0.3.0.zip`) with **0 files in `bin\`**:

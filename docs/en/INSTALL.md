@@ -2,14 +2,14 @@
 
 [На русском](../ru/INSTALL.md) / [Back to README](../../README.md)
 
-Download the universal archive from [Releases](https://github.com/oesoy1/G.A.Y.S.-Supports-All-Exes/releases/latest): `Gamepad-At-Your-Service-Universal-v0.3.0.zip`.
+Download the universal archive from [Releases](https://github.com/oesoy1/G.A.Y.S.-Supports-All-Exes/releases/latest): `Gamepad-At-Your-Service-Universal-v0.3.1.zip`.
 
 Everything lives inside `gamedata\`. You do not need to run `Install_Engine.cmd` or replace any files in `<Anomaly>\bin\`.
 
 ## Installing with Mod Organizer 2 (G.A.M.M.A., EFP, custom modpacks, Anomaly)
 
 1. If you had old `v0.2.2` installed, disable or delete that old mod folder in MO2 first (its old shaders and DLSS menu script break `v0.3.0`). If you ran `Install_Engine.cmd` before, you can restore your stock `bin\` backup.
-2. Drag `Gamepad-At-Your-Service-Universal-v0.3.0.zip` into Mod Organizer 2 (`Install a new mod from an archive`) and enable it at the **very bottom** of the left load order:
+2. Drag `Gamepad-At-Your-Service-Universal-v0.3.1.zip` into Mod Organizer 2 (`Install a new mod from an archive`) and enable it at the **very bottom** of the left load order:
    - below all UI and script mods;
    - below texture optimizers (`ATAK - VRAM Optimization`, `Ordenador`, etc.) so button icons are not overwritten.
 3. Disable Steam Input (`Properties -> Controller -> Disable Steam Input`) and close DS4Windows, reWASD, or x360ce when playing over USB or the Xbox Wireless Adapter to avoid double inputs.

@@ -5270,7 +5270,7 @@ function pda_map_get_filters()
 end
 
 local function current_pda_ptr()
-    if type(_G.ActorMenu) == "table" and type(_G.ActorMenu.get_pda_menu) == "function" then
+    if is_level_actor_ready() and type(_G.ActorMenu) == "table" and type(_G.ActorMenu.get_pda_menu) == "function" then
         local ok_p, pm = pcall(_G.ActorMenu.get_pda_menu)
         if ok_p and pm then return ud_to_uintptr(pm) end
     end
@@ -5286,8 +5286,9 @@ function pda_map_action(cmd)
             local x, y = tonumber(pt.x), tonumber(pt.y)
             if not x or not y then return false end
             local pda_ptr = 0
-            if type(_G.ActorMenu) == "table" and type(_G.ActorMenu.get_pda_menu) == "function" then
-                pda_ptr = ud_to_uintptr(_G.ActorMenu.get_pda_menu())
+            if is_level_actor_ready() and type(_G.ActorMenu) == "table" and type(_G.ActorMenu.get_pda_menu) == "function" then
+                local ok_p, pm = pcall(_G.ActorMenu.get_pda_menu)
+                if ok_p and pm then pda_ptr = ud_to_uintptr(pm) end
             end
             if test_backend and type(test_backend.gp_pda_map_open_context) == "function" then
                 return test_backend.gp_pda_map_open_context(pda_ptr, ext_st.pda_reticle_x, pda_reticle_y, x, y) == true
@@ -5318,7 +5319,7 @@ function pda_map_action(cmd)
     if is_universal_active() and C_gp then
         if (c == "task_step_up" or c == "task_step_down") and ffi_ok and ffi and C_gp.gp_pda_gather_task_items and C_gp.gp_pda_step_task then
             local pda_ptr = 0
-            if _G.ActorMenu and type(_G.ActorMenu.get_pda_menu) == "function" then
+            if is_level_actor_ready() and _G.ActorMenu and type(_G.ActorMenu.get_pda_menu) == "function" then
                 local ok_p, pm = pcall(_G.ActorMenu.get_pda_menu)
                 if ok_p and pm then pda_ptr = ud_to_uintptr(pm) end
             end
@@ -5344,7 +5345,7 @@ function pda_map_action(cmd)
             end
         elseif (c == "subtab_prev" or c == "subtab_next") and ffi_ok and ffi and C_gp.gp_pda_get_subtab and C_gp.gp_pda_switch_subtab then
             local pda_ptr = 0
-            if _G.ActorMenu and type(_G.ActorMenu.get_pda_menu) == "function" then
+            if is_level_actor_ready() and _G.ActorMenu and type(_G.ActorMenu.get_pda_menu) == "function" then
                 local ok_p, pm = pcall(_G.ActorMenu.get_pda_menu)
                 if ok_p and pm then pda_ptr = ud_to_uintptr(pm) end
             end
@@ -9252,7 +9253,7 @@ function ext_st.emit_menu_dir(dir, ctx)
     elseif ctx == "pda" then
         local st = pda_get_state()
         local pda_tab = ""
-        if type(_G.ActorMenu) == "table" and type(_G.ActorMenu.get_pda_menu) == "function" then
+        if is_level_actor_ready() and type(_G.ActorMenu) == "table" and type(_G.ActorMenu.get_pda_menu) == "function" then
             local ok_pm, pm = pcall(_G.ActorMenu.get_pda_menu)
             if ok_pm and pm and type(pm.GetActiveSection) == "function" then
                 local ok_ts, ts = pcall(pm.GetActiveSection, pm)
@@ -10613,7 +10614,11 @@ function dispatch_menu_event(ev, now_ms)
                     return "pda:subtab:" .. btn
                 end
             elseif btn == "A" then
-                local pm = _G.ActorMenu and _G.ActorMenu.get_pda_menu and _G.ActorMenu.get_pda_menu()
+                local pm = nil
+                if is_level_actor_ready() and type(_G.ActorMenu) == "table" and type(_G.ActorMenu.get_pda_menu) == "function" then
+                    local ok_pm, p = pcall(_G.ActorMenu.get_pda_menu)
+                    if ok_pm then pm = p end
+                end
                 if pm and pm.GetActiveSection and pm:GetActiveSection() == "eptTasks"
                     and pda_get_state().overlay == "" then return "pda:A_declined" end
                 cursor_click(0, true)
@@ -10636,7 +10641,7 @@ function dispatch_menu_event(ev, now_ms)
                 end
                 if is_universal_active() and C_gp and C_gp.gp_pda_close_3d then
                     local pda_ptr = 0
-                    if _G.ActorMenu and type(_G.ActorMenu.get_pda_menu) == "function" then
+                    if is_level_actor_ready() and _G.ActorMenu and type(_G.ActorMenu.get_pda_menu) == "function" then
                         local ok_pm, pm = pcall(_G.ActorMenu.get_pda_menu)
                         if ok_pm and pm then pda_ptr = ud_to_uintptr(pm) end
                     end
@@ -10648,9 +10653,6 @@ function dispatch_menu_event(ev, now_ms)
                 if ext_st.is_level_present_safe() then
                     local kb = _G.key_bindings
                     if kb and kb.kQUIT then tap_game_action(kb.kQUIT) end
-                elseif _G.ActorMenu and type(_G.ActorMenu.get_pda_menu) == "function" then
-                    local ok_pm, pm = pcall(_G.ActorMenu.get_pda_menu)
-                    if ok_pm and pm then ext_st.close_mm_dialog_safe(pm, "pda.close_safe") end
                 end
                 return "pda:close"
             end
@@ -17780,11 +17782,11 @@ function ext_st.cleanup_actor_death_state(close_inv)
                 end
             end)
         end
-        if type(_G.ActorMenu) == "table" and type(_G.ActorMenu.get_pda_menu) == "function" then
+        if is_level_actor_ready() and type(_G.ActorMenu) == "table" and type(_G.ActorMenu.get_pda_menu) == "function" then
             local ok_pm, pm = pcall(_G.ActorMenu.get_pda_menu)
             if ok_pm and pm ~= nil and ext_st.wnd_shown(pm) and type(pm.HideDialog) == "function" then
                 queue_or_run_dialog_action("death.pda_close", function()
-                    if type(_G.ActorMenu) == "table" and type(_G.ActorMenu.get_pda_menu) == "function" then
+                    if is_level_actor_ready() and type(_G.ActorMenu) == "table" and type(_G.ActorMenu.get_pda_menu) == "function" then
                         local ok_pm2, pm2 = pcall(_G.ActorMenu.get_pda_menu)
                         if ok_pm2 and pm2 ~= nil and ext_st.wnd_shown(pm2) and type(pm2.HideDialog) == "function" then
                             safe_invoke("death.pda_hide", pm2.HideDialog, pm2)

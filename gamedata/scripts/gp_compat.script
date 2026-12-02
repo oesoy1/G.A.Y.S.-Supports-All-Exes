@@ -33,7 +33,7 @@ local broken_providers = {}
 local broken_errors = {}
 
 -- External Haru QAW conflict detection (recorded before gp_wheel sets _G.haru_quick_action_wheel_mcm)
--- FG.6f, СЂРµС€РµРЅРёРµ РњРёС€Рё 2026-11-07: РїСЂРѕР±Р° Haru Рё РєРѕР»РµСЃРѕ РїР°С‚СЂРѕРЅРѕРІ РѕС‚РєР»СЋС‡РµРЅС‹ С„Р»Р°РіРѕРј, РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Р№ РІС‹Р±РѕСЂ РїР°С‚СЂРѕРЅРѕРІ G.A.M.M.A.
+-- FG.6f, решение Миши 2026-11-07: проба Haru и колесо патронов отключены флагом, используется оригинальный выбор патронов G.A.M.M.A.
 haru_qaw_ammo_wheel_enabled = false
 local external_haru_qaw_detected = false
 
@@ -42,7 +42,7 @@ function is_haru_ammo_wheel_enabled()
 end
 
 function note_external_haru_qaw(mod_table)
-    -- FG.6f, СЂРµС€РµРЅРёРµ РњРёС€Рё 2026-11-07: РІС‹РєР»СЋС‡РµРЅРѕ С„Р»Р°РіРѕРј haru_qaw_ammo_wheel_enabled
+    -- FG.6f, решение Миши 2026-11-07: выключено флагом haru_qaw_ammo_wheel_enabled
     if not haru_qaw_ammo_wheel_enabled then
         return false
     end
@@ -912,7 +912,7 @@ end
 --      to KBM if engine EXE / core bridge is incompatible), NEVER crashing.
 --===========================================================================
 
-MOD_VERSION = "0.3.0"
+MOD_VERSION = "0.3.1"
 _GP_FILE_MARKER = "GAYS_REL1_20261114"
 EXPECTED_ENGINE_API_MIN = 100
 EXPECTED_ENGINE_API_MAX = 199
@@ -1026,9 +1026,9 @@ local function format_startup_player_message(report, lang)
             end
         end
         if ukr then
-            return "[Р“РµР№РјРїР°Рґ] Р¦СЏ РІРµСЂСЃС–СЏ РіСЂРё С‰Рµ РЅРµРІС–РґРѕРјР° РјРѕРґСѓ. РЈРІС–РјРєРЅРµРЅРѕ Р±РµР·РїРµС‡РЅРёР№ СЂРµР¶РёРј Р±РµР· РІС‚СЂСѓС‡Р°РЅРЅСЏ Сѓ РіСЂСѓ вЂ” РєР»Р°РІС–Р°С‚СѓСЂР° Р№ РјРёС€Р° РїСЂР°С†СЋСЋС‚СЊ СЏРє Р·Р°Р·РІРёС‡Р°Р№. Р—РІС–С‚ Р·Р±РµСЂРµР¶РµРЅРѕ Сѓ appdata\\logs\\gp_universal_diag.log."
+            return "[Геймпад] Ця версія гри ще невідома моду. Увімкнено безпечний режим без втручання у гру — клавіатура й миша працюють як зазвичай. Звіт збережено у appdata\\logs\\gp_universal_diag.log."
         elseif ru then
-            return "[Р“РµР№РјРїР°Рґ] Р­С‚Р° РІРµСЂСЃРёСЏ РёРіСЂС‹ РїРѕРєР° РЅРµР·РЅР°РєРѕРјР° РјРѕРґСѓ. Р’РєР»СЋС‡С‘РЅ Р±РµР·РѕРїР°СЃРЅС‹Р№ СЂРµР¶РёРј Р±РµР· РІРјРµС€Р°С‚РµР»СЊСЃС‚РІР° РІ РёРіСЂСѓ вЂ” РєР»Р°РІРёР°С‚СѓСЂР° Рё РјС‹С€СЊ СЂР°Р±РѕС‚Р°СЋС‚ РєР°Рє РѕР±С‹С‡РЅРѕ. РћС‚С‡С‘С‚ СЃРѕС…СЂР°РЅС‘РЅ РІ appdata\\logs\\gp_universal_diag.log."
+            return "[Геймпад] Эта версия игры пока незнакома моду. Включён безопасный режим без вмешательства в игру — клавиатура и мышь работают как обычно. Отчёт сохранён в appdata\\logs\\gp_universal_diag.log."
         end
         return "[Gamepad] This game executable version is not recognized yet. Safe fallback mode enabled without modifying the game; keyboard and mouse work normally. Report saved to appdata\\logs\\gp_universal_diag.log."
     end
@@ -1041,16 +1041,16 @@ local function format_startup_player_message(report, lang)
             end
         end
         if ukr then
-            return "[Р“РµР№РјРїР°Рґ] РќРµ РІРґР°Р»РѕСЃСЏ Р·Р°РІР°РЅС‚Р°Р¶РёС‚Рё РјРѕРґСѓР»СЊ РіРµР№РјРїР°РґР° (gamedata\\plugins\\win64\\gp_universal.dll). РљРµСЂСѓРІР°РЅРЅСЏ РїРµСЂРµРјРєРЅРµРЅРѕ РЅР° РєР»Р°РІС–Р°С‚СѓСЂСѓ Р№ РјРёС€Сѓ."
+            return "[Геймпад] Не вдалося завантажити модуль геймпада (gamedata\\plugins\\win64\\gp_universal.dll). Керування перемкнено на клавіатуру й мишу."
         elseif ru then
-            return "[Р“РµР№РјРїР°Рґ] РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ РјРѕРґСѓР»СЊ РіРµР№РјРїР°РґР° (gamedata\\plugins\\win64\\gp_universal.dll). РЈРїСЂР°РІР»РµРЅРёРµ РїРµСЂРµРєР»СЋС‡РµРЅРѕ РЅР° РєР»Р°РІРёР°С‚СѓСЂСѓ Рё РјС‹С€СЊ."
+            return "[Геймпад] Не удалось загрузить модуль геймпада (gamedata\\plugins\\win64\\gp_universal.dll). Управление переключено на клавиатуру и мышь."
         end
         return "[Gamepad] Failed to load the gamepad module (gamedata\\plugins\\win64\\gp_universal.dll). Controls switched to keyboard and mouse."
     end
 
     if eng.state == "absent" then
         if ru then
-            return "[Р“РµР№РјРїР°Рґ] РќРµ РѕР±РЅРѕРІР»С‘РЅ С„Р°Р№Р» Р·Р°РїСѓСЃРєР° РёРіСЂС‹ РІ РїР°РїРєРµ Anomaly\\bin (РІРѕР·РјРѕР¶РЅРѕ, РїРµСЂРµР·Р°РїРёСЃР°РЅ РїСЂРё РѕР±РЅРѕРІР»РµРЅРёРё G.A.M.M.A.). РЈРїСЂР°РІР»РµРЅРёРµ СЃ РіРµР№РјРїР°РґР° РѕС‚РєР»СЋС‡РµРЅРѕ, РєР»Р°РІРёР°С‚СѓСЂР° Рё РјС‹С€СЊ СЂР°Р±РѕС‚Р°СЋС‚ С€С‚Р°С‚РЅРѕ."
+            return "[Геймпад] Не обновлён файл запуска игры в папке Anomaly\\bin (возможно, перезаписан при обновлении G.A.M.M.A.). Управление с геймпада отключено, клавиатура и мышь работают штатно."
         end
         return "[Gamepad] Game executable in Anomaly\\bin does not contain gamepad support (possibly overwritten by G.A.M.M.A. update). Gamepad controls are disabled; keyboard and mouse work normally."
     end
@@ -1059,7 +1059,7 @@ local function format_startup_player_message(report, lang)
         local got = tostring(eng.api_version or "?")
         if ru then
             return string.format(
-                "[Р“РµР№РјРїР°Рґ] Р’РµСЂСЃРёСЏ РґРІРёР¶РєР° РІ Anomaly\\bin (API %s) РЅРµ РїРѕРґС…РѕРґРёС‚ Рє РІРµСЂСЃРёРё РјРѕРґР° РІ MO2 (РЅСѓР¶РЅР° %d..%d). РћР±РЅРѕРІРёС‚Рµ РѕР±Рµ РїР°РїРєРё РёР· РѕРґРЅРѕРіРѕ Р°СЂС…РёРІР°. РЈРїСЂР°РІР»РµРЅРёРµ СЃ РіРµР№РјРїР°РґР° РѕС‚РєР»СЋС‡РµРЅРѕ.",
+                "[Геймпад] Версия движка в Anomaly\\bin (API %s) не подходит к версии мода в MO2 (нужна %d..%d). Обновите обе папки из одного архива. Управление с геймпада отключено.",
                 got, EXPECTED_ENGINE_API_MIN, EXPECTED_ENGINE_API_MAX
             )
         end
@@ -1077,7 +1077,7 @@ local function format_startup_player_message(report, lang)
         if report.gamepad_disabled then
             if ru then
                 return string.format(
-                    "[Р“РµР№РјРїР°Рґ] РћСЃРЅРѕРІРЅС‹Рµ С„Р°Р№Р»С‹ РјРѕРґР° РїРѕРІСЂРµР¶РґРµРЅС‹ РёР»Рё РїРµСЂРµР·Р°РїРёСЃР°РЅС‹ РґСЂСѓРіРёРј РјРѕРґРѕРј (%s). РџРѕСЃС‚Р°РІСЊС‚Рµ РјРѕРґ GAMMA Gamepad & Tactical UI РІ СЃР°РјС‹Р№ РЅРёР· СЃРїРёСЃРєР° MO2. Р“РµР№РјРїР°Рґ РѕС‚РєР»СЋС‡С‘РЅ.",
+                    "[Геймпад] Основные файлы мода повреждены или перезаписаны другим модом (%s). Поставьте мод GAMMA Gamepad & Tactical UI в самый низ списка MO2. Геймпад отключён.",
                     list_str
                 )
             end
@@ -1088,7 +1088,7 @@ local function format_startup_player_message(report, lang)
         else
             if ru then
                 return string.format(
-                    "[Р“РµР№РјРїР°Рґ] Р”СЂСѓРіРѕР№ РјРѕРґ РїРµСЂРµР·Р°РїРёСЃР°Р» С‡Р°СЃС‚СЊ С„Р°Р№Р»РѕРІ РіРµР№РјРїР°РґР° (%s). РџРµСЂРµРјРµСЃС‚РёС‚Рµ РјРѕРґ РІ СЃР°РјС‹Р№ РЅРёР· СЃРїРёСЃРєР° MO2; Р·Р°С‚СЂРѕРЅСѓС‚Р°СЏ С‡Р°СЃС‚СЊ РІСЂРµРјРµРЅРЅРѕ РѕС‚РєР»СЋС‡РµРЅР°.",
+                    "[Геймпад] Другой мод перезаписал часть файлов геймпада (%s). Переместите мод в самый низ списка MO2; затронутая часть временно отключена.",
                     list_str
                 )
             end
@@ -1112,7 +1112,7 @@ local function format_startup_player_message(report, lang)
             end
             if ru then
                 return string.format(
-                    "[Р“РµР№РјРїР°Рґ] РќРµРєРѕС‚РѕСЂС‹Рµ С„СѓРЅРєС†РёРё РіРµР№РјРїР°РґР° СѓРїСЂРѕС‰РµРЅС‹ РґР»СЏ СЌС‚РѕР№ РІРµСЂСЃРёРё РёРіСЂС‹ (%s). РћСЃС‚Р°Р»СЊРЅРѕРµ СѓРїСЂР°РІР»РµРЅРёРµ СЂР°Р±РѕС‚Р°РµС‚ РІ РѕР±С‹С‡РЅРѕРј СЂРµР¶РёРјРµ.",
+                    "[Геймпад] Некоторые функции геймпада упрощены для этой версии игры (%s). Остальное управление работает в обычном режиме.",
                     feat_str
                 )
             end
@@ -1123,7 +1123,7 @@ local function format_startup_player_message(report, lang)
         end
         if ru then
             return string.format(
-                "[Р“РµР№РјРїР°Рґ] РЈСЃС‚Р°РЅРѕРІР»РµРЅРЅР°СЏ СЃР±РѕСЂРєР° РґРІРёР¶РєР° РµС‰С‘ РЅРµ РїРѕРґРґРµСЂР¶РёРІР°РµС‚ С‡Р°СЃС‚СЊ РЅРѕРІС‹С… РѕРєРѕРЅ (%s). Р­С‚Рё РѕРєРЅР° РїРµСЂРµРєР»СЋС‡РµРЅС‹ РЅР° РѕР±С‹С‡РЅРѕРµ СѓРїСЂР°РІР»РµРЅРёРµ.",
+                "[Геймпад] Установленная сборка движка ещё не поддерживает часть новых окон (%s). Эти окна переключены на обычное управление.",
                 feat_str
             )
         end
@@ -1136,29 +1136,29 @@ local function format_startup_player_message(report, lang)
     if mods.state == "conflict" or mods.state == "degraded" then
         if mods.legacy_gamepad_detected then
             if ukr then
-                return "[Р“РµР№РјРїР°Рґ] Р’РёСЏРІР»РµРЅРѕ Р·Р°Р»РёС€РєРё СЃС‚Р°СЂРѕС— РІРµСЂСЃС–С— РјРѕРґР° Gamepad v0.2.2 (modxml_dlss_options.script). РџРѕРІРЅС–СЃС‚СЋ РІРёРјРєРЅС–С‚СЊ Р°Р±Рѕ РІРёРґР°Р»С–С‚СЊ СЃС‚Р°СЂСѓ РїР°РїРєСѓ РјРѕРґР° Gamepad Сѓ Mod Organizer 2."
+                return "[Геймпад] Виявлено залишки старої версії мода Gamepad v0.2.2 (modxml_dlss_options.script). Повністю вимкніть або видаліть стару папку мода Gamepad у Mod Organizer 2."
             elseif ru then
-                return "[Р“РµР№РјРїР°Рґ] РћР±РЅР°СЂСѓР¶РµРЅС‹ РѕСЃС‚Р°С‚РєРё СЃС‚Р°СЂРѕР№ РІРµСЂСЃРёРё РјРѕРґР° Gamepad v0.2.2 (modxml_dlss_options.script). РџРѕР»РЅРѕСЃС‚СЊСЋ РѕС‚РєР»СЋС‡РёС‚Рµ РёР»Рё СѓРґР°Р»РёС‚Рµ СЃС‚Р°СЂСѓСЋ РїР°РїРєСѓ РјРѕРґР° Gamepad РІ Mod Organizer 2."
+                return "[Геймпад] Обнаружены остатки старой версии мода Gamepad v0.2.2 (modxml_dlss_options.script). Полностью отключите или удалите старую папку мода Gamepad в Mod Organizer 2."
             end
             return "[Gamepad] Leftover files from old Gamepad v0.2.2 detected (modxml_dlss_options.script). Completely disable or remove the old 'Gamepad' mod folder in Mod Organizer 2."
         end
         if mods.game_registrator_overwritten and #mods.issues == 1 then
             if ukr then
-                return "[Р“РµР№РјРїР°Рґ] Р†РЅС€РёР№ РјРѕРґ Сѓ MO2 РїРµСЂРµРєСЂРёРІ С„Р°Р№Р» game_registrator.script. РџРµСЂРµРјС–СЃС‚С–С‚СЊ Gamepad At Your Service Universal Сѓ СЃР°РјРёР№ РЅРёР· СЃРїРёСЃРєСѓ MO2."
+                return "[Геймпад] Інший мод у MO2 перекрив файл game_registrator.script. Перемістіть Gamepad At Your Service Universal у самий низ списку MO2."
             elseif ru then
-                return "[Р“РµР№РјРїР°Рґ] Р”СЂСѓРіРѕР№ РјРѕРґ РІ MO2 РїРµСЂРµРєСЂС‹Р» С„Р°Р№Р» game_registrator.script. РџРµСЂРµРјРµСЃС‚РёС‚Рµ Gamepad At Your Service Universal РІ СЃР°РјС‹Р№ РЅРёР· СЃРїРёСЃРєР° MO2."
+                return "[Геймпад] Другой мод в MO2 перекрыл файл game_registrator.script. Переместите Gamepad At Your Service Universal в самый низ списка MO2."
             end
             return "[Gamepad] Another mod in MO2 overwrote game_registrator.script. Move Gamepad At Your Service Universal to the very bottom of MO2."
         end
         local issue_str = table.concat(mods.issues, ", ")
         if ukr then
             return string.format(
-                "[Р“РµР№РјРїР°Рґ] Р’РёСЏРІР»РµРЅРѕ РЅРµСЃСѓРјС–СЃРЅС–СЃС‚СЊ С–Р· Р·РѕРІРЅС–С€РЅС–Рј РјРѕРґРѕРј (%s). РЈРІС–РјРєРЅРµРЅРѕ Р±РµР·РїРµС‡РЅРёР№ Р·Р°РїР°СЃРЅРёР№ СЂРµР¶РёРј Р±РµР· РІРёР»СЊРѕС‚Сѓ.",
+                "[Геймпад] Виявлено несумісність із зовнішнім модом (%s). Увімкнено безпечний запасний режим без вильоту.",
                 issue_str
             )
         elseif ru then
             return string.format(
-                "[Р“РµР№РјРїР°Рґ] РћР±РЅР°СЂСѓР¶РµРЅР° РЅРµСЃРѕРІРјРµСЃС‚РёРјРѕСЃС‚СЊ СЃ РІРЅРµС€РЅРёРј РјРѕРґРѕРј (%s). Р’РєР»СЋС‡С‘РЅ Р±РµР·РѕРїР°СЃРЅС‹Р№ Р·Р°РїР°СЃРЅРѕР№ СЂРµР¶РёРј Р±РµР· РІС‹Р»РµС‚Р°.",
+                "[Геймпад] Обнаружена несовместимость с внешним модом (%s). Включён безопасный запасной режим без вылета.",
                 issue_str
             )
         end
@@ -1522,7 +1522,7 @@ end
 -- Pack detection (ANOM-COMPAT 2026-11-15): one mod build runs on the original G.A.M.M.A.
 -- modpack and on clean Anomaly 1.5.3. The profile is decided once per session from the
 -- G.A.M.M.A. signature modules (GAMMA_SIGNATURE_MODS; vanilla Anomaly 1.5.3 scripts.db0 has none
--- of them, observed in anom_ref, docs/anomaly/deps.md).
+-- of them, observed in D:\GAMMA-Gamepad-Lab\build\anom_ref, docs/anomaly/deps.md).
 --===========================================================================
 local pack_profile_cache = nil
 
@@ -2017,14 +2017,14 @@ function reset_diagnostics_for_test()
 end
 
 --===========================================================================
--- FIX-LIVE2 Рї.21 (СЂРµС€РµРЅРёРµ РњРёС€Рё 21Р°/21.1Р°/21.2Р°, 2026-11-16): Р°РґР°РїС‚РµСЂ Рє СѓСЃС‚Р°РЅРѕРІР»РµРЅРЅРѕРјСѓ Free Zoom
--- (Kute's Free Zoom Rewrite / SlowVibe, РјРѕРґСѓР»СЊ Free_ZoomV2_mcm). РЎРІСЏР·РєР° LT + РєСЂРµСЃС‚РѕРІРёРЅР° РІРІРµСЂС…
--- (СѓС‚РѕС‡РЅРµРЅРёРµ РњРёС€Рё 2026-11-16) Сѓ РѕС‚РєСЂС‹С‚РѕРіРѕ РїСЂРёС†РµР»Р° (РјСѓС€РєР°, РєРѕР»Р»РёРјР°С‚РѕСЂ, Р°Р»СЊС‚РµСЂРЅР°С‚РёРІРЅР°СЏ РјСѓС€РєР°) РІРєР»СЋС‡Р°РµС‚
--- Рё РІС‹РєР»СЋС‡Р°РµС‚ Free Zoom С‚РµРј Р¶Рµ РїСѓР±Р»РёС‡РЅС‹Рј РїСѓС‚С‘Рј, С‡С‚Рѕ Рё РµРіРѕ РєР»Р°РІРёС€Р° (on_key_press / toggleFreezoom).
--- РЈ РѕРїС‚РёРєРё (РїСЂРёС†РµР» СѓСЃС‚Р°РЅРѕРІР»РµРЅ Рё zoom type 0) СЃРІСЏР·РєР° РЅРµ РЅР°С€Р° вЂ” РґРІРёР¶РѕРє РѕСЃС‚Р°РІР»СЏРµС‚ РєСЂР°С‚РЅРѕСЃС‚СЊ 3DSS
--- (GamepadContextDispatcher, РІРµС‚РєР° ADS kWPN_ZOOM_INC). РЎРІРѕР№ Р·Р°С…РІР°С‚ РїРѕРјРЅРёС‚СЃСЏ РѕС‚РґРµР»СЊРЅРѕ:
--- СЃРЅРёРјР°РµРј С‚РѕР»СЊРєРѕ С‚Рѕ, С‡С‚Рѕ РІРєР»СЋС‡РёР»Рё СЃР°РјРё (РѕС‚РїСѓСЃРєР°РЅРёРµ LT, СЃРјРµРЅР° РѕСЂСѓР¶РёСЏ, РїРµСЂРµР·Р°СЂСЏРґРєР°, РјРµРЅСЋ, РїРѕС‚РµСЂСЏ
--- РіРµР№РјРїР°РґР°); СЂСѓС‡РЅРѕР№ Free Zoom СЃ РєР»Р°РІРёР°С‚СѓСЂС‹ Рё MCM-РїРµСЂРµРєР»СЋС‡Р°С‚РµР»СЊ РЅРµ С‚СЂРѕРіР°РµРј. РњРѕРґР° РЅРµС‚ вЂ” РЅРёС‡РµРіРѕ РЅРµ РґРµР»Р°РµРј.
+-- FIX-LIVE2 п.21 (решение Миши 21а/21.1а/21.2а, 2026-11-16): адаптер к установленному Free Zoom
+-- (Kute's Free Zoom Rewrite / SlowVibe, модуль Free_ZoomV2_mcm). Связка LT + крестовина вверх
+-- (уточнение Миши 2026-11-16) у открытого прицела (мушка, коллиматор, альтернативная мушка) включает
+-- и выключает Free Zoom тем же публичным путём, что и его клавиша (on_key_press / toggleFreezoom).
+-- У оптики (прицел установлен и zoom type 0) связка не наша — движок оставляет кратность 3DSS
+-- (GamepadContextDispatcher, ветка ADS kWPN_ZOOM_INC). Свой захват помнится отдельно:
+-- снимаем только то, что включили сами (отпускание LT, смена оружия, перезарядка, меню, потеря
+-- геймпада); ручной Free Zoom с клавиатуры и MCM-переключатель не трогаем. Мода нет — ничего не делаем.
 --===========================================================================
 local fz = {
     own = false,
@@ -2078,9 +2078,9 @@ local function fz_clear_state()
     fz.saved_mouse_sens = nil
 end
 
--- FIX-LIVE4: X-Ray РґРµСЂР¶РёС‚ Р”Р’Рђ РїСЂРѕСЃС‚СЂР°РЅСЃС‚РІР° РёРјС‘РЅ РѕРґРЅРѕРіРѕ С„Р°Р№Р»Р°: `free_zoomv2_mcm` (axr_main РїСЂРё СЃС‚Р°СЂС‚Рµ,
--- РІ РЅС‘Рј Р¶РёРІСѓС‚ РєРѕР»Р±СЌРєРё/MCM-РЅР°СЃС‚СЂРѕР№РєРё) Рё `Free_ZoomV2_mcm` (СЃРѕР·РґР°С‘С‚СЃСЏ РѕР±СЂР°С‰РµРЅРёРµРј free_zoom_hud_fov_patch,
--- РїСѓСЃС‚Р°СЏ РєРѕРїРёСЏ Р±РµР· free_zoom_mult -> on_key_press РїР°РґР°РµС‚). РЎРЅР°С‡Р°Р»Р° Р±РµСЂС‘Рј Р¶РёРІСѓСЋ РєРѕРїРёСЋ.
+-- FIX-LIVE4: X-Ray держит ДВА пространства имён одного файла: `free_zoomv2_mcm` (axr_main при старте,
+-- в нём живут колбэки/MCM-настройки) и `Free_ZoomV2_mcm` (создаётся обращением free_zoom_hud_fov_patch,
+-- пустая копия без free_zoom_mult -> on_key_press падает). Сначала берём живую копию.
 FZ_MODULE_NAMES = { "free_zoomv2_mcm", "Free_ZoomV2_mcm" }
 function free_zoom_module()
     for _, name in ipairs(FZ_MODULE_NAMES) do
@@ -2096,8 +2096,8 @@ local function fz_gamepad_active()
     return is_pad_input_active()
 end
 
--- FIX-LIVE3 Рї.11: Р±РµР· РѕСЂСѓР¶РёСЏ (РїСѓСЃС‚С‹Рµ СЂСѓРєРё, РЅРѕР¶, Р±РѕР»С‚, РґРµС‚РµРєС‚РѕСЂ) Free Zoom С‚РѕР¶Рµ СЂР°Р·СЂРµС€С‘РЅ вЂ” Р·Р°РїСЂРµС‰РµРЅР°
--- С‚РѕР»СЊРєРѕ РѕРїС‚РёРєР° (РїСЂРёС†РµР» СѓСЃС‚Р°РЅРѕРІР»РµРЅ Рё zoom type 0).
+-- FIX-LIVE3 п.11: без оружия (пустые руки, нож, болт, детектор) Free Zoom тоже разрешён — запрещена
+-- только оптика (прицел установлен и zoom type 0).
 local function fz_open_sight(wpn)
     if not wpn or type(wpn.cast_Weapon) ~= "function" then return true end
     local ok_w, w = pcall(wpn.cast_Weapon, wpn)
@@ -2105,7 +2105,7 @@ local function fz_open_sight(wpn)
     local ok_s, scoped = pcall(w.IsScopeAttached, w)
     local ok_t, ztype = pcall(w.GetZoomType, w)
     if ok_s and scoped and ok_t and ztype == 0 then
-        return false -- РѕРїС‚РёРєР°: Free Zoom РЅРµ РІРєР»СЋС‡Р°РµРј (D18, Сѓ РѕРїС‚РёРєРё СЃРІРѕСЏ РєСЂР°С‚РЅРѕСЃС‚СЊ)
+        return false -- оптика: Free Zoom не включаем (D18, у оптики своя кратность)
     end
     return true
 end
@@ -2155,7 +2155,7 @@ function free_zoom_release(reason)
     return reset_free_zoom(reason)
 end
 
--- Р’РѕР·РІСЂР°С‰Р°РµС‚ true, РµСЃР»Рё СЃРІСЏР·РєР° LT + РІРІРµСЂС… СѓС€Р»Р° РІ Free Zoom (РґРІРёР¶РѕРє С‚РѕРіРґР° РЅРµ С€Р»С‘С‚ РєСЂР°С‚РЅРѕСЃС‚СЊ).
+-- Возвращает true, если связка LT + вверх ушла в Free Zoom (движок тогда не шлёт кратность).
 function on_free_zoom_chord()
     if not fz_gamepad_active() then return false end
     if fz.own then
@@ -2166,8 +2166,8 @@ function on_free_zoom_chord()
     if not m then return false end
     local actor = rawget(_G, "db") and db.actor
     local wpn = actor and actor.active_item and actor:active_item()
-    if not fz_open_sight(wpn) then return false end -- РѕРїС‚РёРєР°: РєСЂР°С‚РЅРѕСЃС‚СЊ РїСЂРёС†РµР»Р°
-    if m.freezooming == true then return true end -- СЂСѓС‡РЅРѕР№ Free Zoom СѓР¶Рµ РІРєР»СЋС‡С‘РЅ вЂ” РЅРµ С‚СЂРѕРіР°РµРј, РЅРѕ СЃРІСЏР·РєСѓ РіР°СЃРёРј
+    if not fz_open_sight(wpn) then return false end -- оптика: кратность прицела
+    if m.freezooming == true then return true end -- ручной Free Zoom уже включён — не трогаем, но связку гасим
     local pre_fov = fz_read_console_float("fov")
     local pre_hud_fov = fz_read_console_float("hud_fov")
     local pre_sens = fz_read_console_float("mouse_sens")
@@ -2196,7 +2196,7 @@ function on_free_zoom_update()
     if not fz.own then return end
     local m = free_zoom_module()
     if not m or m.freezooming ~= true then
-        fz_clear_state() -- РјРѕРґСѓР»СЊ СЃР°Рј СЃРЅСЏР» Р·СѓРј (РїРµСЂРµР·Р°СЂСЏРґРєР°, РјРµРЅСЋ, СЃРјРµРЅР° С‚РёРїР°)
+        fz_clear_state() -- модуль сам снял зум (перезарядка, меню, смена типа)
         return
     end
     if not fz_gamepad_active() then
@@ -2319,7 +2319,7 @@ function get_status_entries()
     end
     if diag_state.ran and diag_state.report and diag_state.report.has_problem then
         local cur_lang = detect_startup_lang(diag_state.report.override_lang)
-        local diag_cap = (cur_lang == "en") and "Self-Check" or ((cur_lang == "ukr") and "РЎР°РјРѕРґС–Р°РіРЅРѕСЃС‚РёРєР°" or "РЎР°РјРѕРґРёР°РіРЅРѕСЃС‚РёРєР°")
+        local diag_cap = (cur_lang == "en") and "Self-Check" or ((cur_lang == "ukr") and "Самодіагностика" or "Самодиагностика")
         entries[#entries + 1] = {
             id = "startup_diag",
             cap = diag_cap,

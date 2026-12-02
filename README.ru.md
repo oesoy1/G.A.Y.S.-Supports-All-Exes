@@ -12,7 +12,7 @@
 
 Нативная поддержка геймпадов через SDL3 для S.T.A.L.K.E.R. Anomaly (ваниль 1.5.2/1.5.3 и любые сборки) и G.A.M.M.A. Всё ставится в `gamedata\`, папка `bin\` не трогается вообще.
 
-Скачать единый архив в разделе [Releases](https://github.com/oesoy1/G.A.Y.S.-Supports-All-Exes/releases/latest): `Gamepad-At-Your-Service-Universal-v0.3.0.zip`.
+Скачать единый архив в разделе [Releases](https://github.com/oesoy1/G.A.Y.S.-Supports-All-Exes/releases/latest): `Gamepad-At-Your-Service-Universal-v0.3.1.zip`.
 
 [Посмотреть геймплей на YouTube](https://www.youtube.com/watch?v=1cSvmj2MOhs)
 
@@ -50,7 +50,7 @@
 
 ## Быстрая установка
 
-1. Установите `Gamepad-At-Your-Service-Universal-v0.3.0.zip` через Mod Organizer 2 и поставьте в самый низ левого списка (ниже UI-модов, скриптов и оптимизаторов текстур вроде `ATAK - VRAM Optimization` или `Ordenador`). На чистой Anomaly без MO2 достаточно распаковать `gamedata\` в папку игры.
+1. Установите `Gamepad-At-Your-Service-Universal-v0.3.1.zip` через Mod Organizer 2 и поставьте в самый низ левого списка (ниже UI-модов, скриптов и оптимизаторов текстур вроде `ATAK - VRAM Optimization` или `Ordenador`). На чистой Anomaly без MO2 достаточно распаковать `gamedata\` в папку игры.
 2. Если раньше стояла старая `v0.2.2`, сначала отключите или удалите её папку в MO2 (старые шейдеры сломают `v0.3.0`). Родной `bin\` можно вернуть из бэкапа.
 
 ## Поддерживаемые геймпады

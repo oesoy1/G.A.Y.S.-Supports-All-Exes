@@ -2,14 +2,14 @@
 
 [In English](../en/INSTALL.md) / [На главную](../../README.ru.md)
 
-Скачайте единый архив в разделе [Releases](https://github.com/oesoy1/G.A.Y.S.-Supports-All-Exes/releases/latest): `Gamepad-At-Your-Service-Universal-v0.3.0.zip`.
+Скачайте единый архив в разделе [Releases](https://github.com/oesoy1/G.A.Y.S.-Supports-All-Exes/releases/latest): `Gamepad-At-Your-Service-Universal-v0.3.1.zip`.
 
 Весь мод живёт внутри `gamedata\`. Запускать `Установить_движок.cmd` или заменять файлы в `<Anomaly>\bin\` больше не нужно.
 
 ## Установка через Mod Organizer 2 (G.A.M.M.A., EFP, сборки, Anomaly)
 
 1. Если раньше стояла старая `v0.2.2`, сначала отключите или удалите её папку в MO2 (старые шейдеры и скрипт меню DLSS сломают `v0.3.0`). Если раньше запускали `Установить_движок.cmd`, папку `bin\` можно вернуть из бэкапа.
-2. Перетащите `Gamepad-At-Your-Service-Universal-v0.3.0.zip` в Mod Organizer 2 (`Install a new mod from an archive`) и поставьте в **самый низ** левого списка:
+2. Перетащите `Gamepad-At-Your-Service-Universal-v0.3.1.zip` в Mod Organizer 2 (`Install a new mod from an archive`) и поставьте в **самый низ** левого списка:
    - ниже всех скриптовых и UI-модов;
    - ниже оптимизаторов текстур (`ATAK - VRAM Optimization`, `Ordenador` и похожих), чтобы значки кнопок не затирались.
 3. Отключите систему ввода Steam (`Свойства -> Контроллер -> Отключить систему ввода Steam`) и закройте DS4Windows, reWASD или x360ce при игре по кабелю или через адаптер Xbox, чтобы нажатия не задваивались.

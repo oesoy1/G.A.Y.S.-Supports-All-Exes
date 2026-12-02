@@ -159,6 +159,18 @@ local function wnd_is_shown(w)
     return ok and sh == true
 end
 
+local function is_level_actor_ready()
+    if type(_G.level) ~= "table" or type(_G.level.present) ~= "function" then
+        return false
+    end
+    local ok_lp, present = pcall(_G.level.present)
+    if not ok_lp or present ~= true then
+        return false
+    end
+    local d = rawget(_G, "db")
+    return type(d) == "table" and d.actor ~= nil
+end
+
 local function is_actor_dead()
     local ub = rawget(_G, "gp_universal_bridge")
     if type(ub) == "table" and type(ub.is_actor_dead) == "function" then
@@ -184,7 +196,7 @@ local function is_pda_open()
         local ok, act = pcall(pda_mod.is_active)
         if ok and act == true then return true end
     end
-    if _G.ActorMenu and type(_G.ActorMenu.get_pda_menu) == "function" then
+    if is_level_actor_ready() and _G.ActorMenu and type(_G.ActorMenu.get_pda_menu) == "function" then
         local ok, pm = pcall(_G.ActorMenu.get_pda_menu)
         if ok and wnd_is_shown(pm) then
             return true
@@ -335,7 +347,7 @@ local function has_other_active_dialog()
             end
         end
     end
-    if _G.ActorMenu and type(_G.ActorMenu.get_actor_menu) == "function" then
+    if is_level_actor_ready() and _G.ActorMenu and type(_G.ActorMenu.get_actor_menu) == "function" then
         local ok_am, am = pcall(_G.ActorMenu.get_actor_menu)
         if ok_am and wnd_is_shown(am) then
             return true

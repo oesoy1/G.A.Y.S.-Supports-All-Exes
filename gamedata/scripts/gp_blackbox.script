@@ -1769,52 +1769,52 @@ function evaluate_auto_verdicts(snap)
     if state.prev_crash_stitched then
         if state.prev_crash_culprit == "FOREIGN_SCRIPT" then
             add("PREV_CRASH: FOREIGN_SCRIPT",
-                "Р’ РїСЂРѕС€Р»РѕР№ СЃРµСЃСЃРёРё РёРіСЂР° СѓРїР°Р»Р° РёР·-Р·Р° СЃС‚РѕСЂРѕРЅРЅРµРіРѕ СЃРєСЂРёРїС‚Р° `" .. tostring(state.prev_crash_culprit_detail) .. "` (РѕС€РёР±РєР° РІРЅРµ РіРµР№РјРїР°РґР°).")
+                "В прошлой сессии игра упала из-за стороннего скрипта `" .. tostring(state.prev_crash_culprit_detail) .. "` (ошибка вне геймпада).")
         elseif state.prev_crash_culprit == "GAMEPAD_MOD" then
             add("PREV_CRASH: GAMEPAD_MOD",
-                "Р’ РїСЂРѕС€Р»РѕР№ СЃРµСЃСЃРёРё Р·Р°С„РёРєСЃРёСЂРѕРІР°РЅ СЃР±РѕР№ РІРЅСѓС‚СЂРё РјРѕРґСѓР»СЏ РіРµР№РјРїР°РґР° `" .. tostring(state.prev_crash_culprit_detail) .. "`.")
+                "В прошлой сессии зафиксирован сбой внутри модуля геймпада `" .. tostring(state.prev_crash_culprit_detail) .. "`.")
         else
             add("PREV_CRASH: ENGINE_OR_FREEZE",
-                "Р’ РїСЂРѕС€Р»РѕР№ СЃРµСЃСЃРёРё РёРіСЂР° Р°РІР°СЂРёР№РЅРѕ Р·Р°РєСЂС‹Р»Р°СЃСЊ РёР»Рё Р·Р°РІРёСЃР»Р° (" .. tostring(state.prev_crash_culprit_detail) .. ").")
+                "В прошлой сессии игра аварийно закрылась или зависла (" .. tostring(state.prev_crash_culprit_detail) .. ").")
         end
     end
 
     -- 4: Current session Lua abort
     if state.last_fatal then
         add("FATAL: LUA_ABORT",
-            "Р—Р°С„РёРєСЃРёСЂРѕРІР°РЅ РєСЂРёС‚РёС‡РµСЃРєРёР№ Lua `abort()`: " .. tostring(state.last_fatal.msg))
+            "Зафиксирован критический Lua `abort()`: " .. tostring(state.last_fatal.msg))
     end
 
     -- 5: Emergency failovers
     if #state.failover_events > 0 then
         local last_fo = ring_latest(state.failover_events)
         add("WARN: FAILOVER_TRIGGERED",
-            string.format("РЎСЂР°Р±РѕС‚Р°Р»Рѕ Р°РІР°СЂРёР№РЅРѕРµ РїРµСЂРµРєР»СЋС‡РµРЅРёРµ РЅР° РєР»Р°РІРёР°С‚СѓСЂСѓ Рё РјС‹С€СЊ (%d СЂР°Р·, РїСЂРёС‡РёРЅР°: %s).", #state.failover_events, tostring(last_fo and last_fo.reason or "")))
+            string.format("Сработало аварийное переключение на клавиатуру и мышь (%d раз, причина: %s).", #state.failover_events, tostring(last_fo and last_fo.reason or "")))
     end
 
     -- 6: Caught Lua errors
     if #state.lua_errors > 0 then
         local last_le = ring_latest(state.lua_errors)
         add("WARN: LUA_ERRORS",
-            string.format("Р—Р°С‰РёС‚РѕР№ РїРµСЂРµС…РІР°С‡РµРЅРѕ %d РѕС€РёР±РѕРє Lua (РїРѕСЃР»РµРґРЅСЏСЏ: %s -> %s).", #state.lua_errors, tostring(last_le and last_le.tag or ""), tostring(last_le and last_le.err or "")))
+            string.format("Защитой перехвачено %d ошибок Lua (последняя: %s -> %s).", #state.lua_errors, tostring(last_le and last_le.tag or ""), tostring(last_le and last_le.err or "")))
     end
 
     -- 7: Stuck lam2
     if snap.hands and snap.hands.lam2_running and snap.hands.lam2_dur_ms >= 5000 then
         add("WARN: LAM2_STUCK",
-            string.format("РђРЅРёРјР°С†РёСЏ РїСЂРµРґРјРµС‚Р° `lam2` РґР»РёС‚СЃСЏ %d РјСЃ вЂ” СЌС‚Рѕ Р±Р»РѕРєРёСЂСѓРµС‚ РєРЅРѕРїРєРё РѕСЂСѓР¶РёСЏ Рё РєРѕР»РµСЃР°.", snap.hands.lam2_dur_ms))
+            string.format("Анимация предмета `lam2` длится %d мс — это блокирует кнопки оружия и колеса.", snap.hands.lam2_dur_ms))
     end
 
     -- 8: FDDA input lock
     if snap.hands and snap.hands.fdda_disabled then
         add("WARN: FDDA_INPUT_LOCKED",
-            "РЎРєСЂРёРїС‚ `liz_fdda_input_manager` СЃРµР№С‡Р°СЃ Р±Р»РѕРєРёСЂСѓРµС‚ РІРІРѕРґ РёРіСЂРѕРєР° (`is_input_disabled=true`).")
+            "Скрипт `liz_fdda_input_manager` сейчас блокирует ввод игрока (`is_input_disabled=true`).")
     end
 
     -- 9: Decision blocks summary
     if state.blocked_total > 0 then
         add("WARN: INPUT_DECISIONS_BLOCKED",
-            string.format("РћС‚РєР»РѕРЅРµРЅРѕ РЅР°Р¶Р°С‚РёР№ РіРµР№РјРїР°РґР°: %s.", get_unreached_summary()))
+            string.format("Отклонено нажатий геймпада: %s.", get_unreached_summary()))
     end
 
     -- 10: Callback veto culprit
@@ -1822,33 +1822,33 @@ function evaluate_auto_verdicts(snap)
         local last_b = ring_latest(state.blame_ring)
         if last_b then
             add("WARN: CALLBACK_VETO",
-                string.format("РЎРєСЂРёРїС‚ `%s` Р·Р°Р±Р»РѕРєРёСЂРѕРІР°Р» СЃРѕР±С‹С‚РёРµ `%s` (%s).", tostring(last_b.mod_src), tostring(last_b.cb), tostring(last_b.reason)))
+                string.format("Скрипт `%s` заблокировал событие `%s` (%s).", tostring(last_b.mod_src), tostring(last_b.cb), tostring(last_b.reason)))
         end
     end
 
     -- 11: Zombie windows in _G._GUIs
     if snap.ui and #snap.ui.zombie_guis > 0 then
         add("WARN: ZOMBIE_GUI",
-            "Р’ `_G._GUIs` РѕСЃС‚Р°Р»РёСЃСЊ СЃРєСЂС‹С‚С‹Рµ РѕРєРЅР°-Р·РѕРјР±Рё Р±РµР· Р·Р°РєСЂС‹С‚РёСЏ: " .. table.concat(snap.ui.zombie_guis, ", ") .. ".")
+            "В `_G._GUIs` остались скрытые окна-зомби без закрытия: " .. table.concat(snap.ui.zombie_guis, ", ") .. ".")
     end
 
     -- 12: Unhooked game_registrator
     if snap.compat and snap.compat.game_registrator_ok == false then
         add("WARN: GAME_REGISTRATOR_UNHOOKED",
-            "РЎРєСЂРёРїС‚ `game_registrator` РЅРµ РЅР°Р№РґРµРЅ РёР»Рё РїРµСЂРµРєСЂС‹С‚ СЃС‚РѕСЂРѕРЅРЅРёРј Р°РґРґРѕРЅРѕРј.")
+            "Скрипт `game_registrator` не найден или перекрыт сторонним аддоном.")
     end
 
     -- 13: Broken/stubbed ammo_check or compat provider
     if snap.compat and (snap.compat.ammo_check_stub or #snap.compat.broken_list > 0) then
         local detail = snap.compat.ammo_check_stub and "ammo_check_mcm=stub" or table.concat(snap.compat.broken_list, ", ")
         add("WARN: COMPAT_PROVIDER_BROKEN",
-            "РћРґРёРЅ РёР· СЃРѕРІРјРµСЃС‚РёРјС‹С… РјРѕРґРѕРІ РїРѕРІСЂРµР¶РґС‘РЅ РёР»Рё Р·Р°РјРµРЅС‘РЅ Р·Р°РіР»СѓС€РєРѕР№ (" .. detail .. ").")
+            "Один из совместимых модов повреждён или заменён заглушкой (" .. detail .. ").")
     end
 
     -- 14: VFS marker mismatch
     if snap.compat and (#snap.compat.gp_marker_bad > 0 or snap.compat.integrity.state == "overwritten" or snap.compat.integrity.state == "missing_files") then
         add("WARN: VFS_MARKER_MISMATCH",
-            "РћР±РЅР°СЂСѓР¶РµРЅРѕ СЂР°СЃС…РѕР¶РґРµРЅРёРµ РёР»Рё РїРµСЂРµР·Р°РїРёСЃСЊ С„Р°Р№Р»РѕРІ РјРѕРґР° РіРµР№РјРїР°РґР° (`_GP_FILE_MARKER` / VFS=" .. tostring(snap.compat.integrity.state) .. ").")
+            "Обнаружено расхождение или перезапись файлов мода геймпада (`_GP_FILE_MARKER` / VFS=" .. tostring(snap.compat.integrity.state) .. ").")
     end
 
     -- 15: Heavy third-party mod CPU cost
@@ -1856,7 +1856,7 @@ function evaluate_auto_verdicts(snap)
         for _, m in ipairs(snap.top_mods) do
             if not m.is_gp and (m.avg_us >= CFG.HEAVY_MOD_AVG_US or m.spikes_2ms >= 3) then
                 add("PERF: HEAVY_THIRD_PARTY_MOD",
-                    string.format("РЎС‚РѕСЂРѕРЅРЅРёР№ СЃРєСЂРёРїС‚ `%s` РЅР°РіСЂСѓР¶Р°РµС‚ РєР°РґСЂ (avg=%d us, max=%d us, spikes>=2ms=%d).",
+                    string.format("Сторонний скрипт `%s` нагружает кадр (avg=%d us, max=%d us, spikes>=2ms=%d).",
                         m.src, m.avg_us, m.max_us, m.spikes_2ms))
                 break
             end
@@ -1866,19 +1866,19 @@ function evaluate_auto_verdicts(snap)
     -- 16: LuaJIT memory pressure
     if snap.compat and ((not snap.compat.gc64 and snap.compat.mem_kb >= CFG.MEM_PRESSURE_KB) or snap.compat.mem_growth_kb_min >= CFG.MEM_LEAK_KB_MIN) then
         add("MEM: LUAJIT_PRESSURE",
-            string.format("Р’С‹СЃРѕРєРёР№ СЂР°СЃС…РѕРґ РїР°РјСЏС‚Рё LuaJIT: %d KB (СЂРѕСЃС‚=%d KB/min, gc64=%s).",
+            string.format("Высокий расход памяти LuaJIT: %d KB (рост=%d KB/min, gc64=%s).",
                 snap.compat.mem_kb, snap.compat.mem_growth_kb_min, tostring(snap.compat.gc64)))
     end
 
     -- 17: Un-restored cvars
     if snap.cvars and snap.cvars.unrestored_count > 0 then
         add("WARN: UNRESTORED_CVAR",
-            string.format("РћР±РЅР°СЂСѓР¶РµРЅРѕ %d РЅРµРІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРЅС‹С… РєРѕРЅСЃРѕР»СЊРЅС‹С… РЅР°СЃС‚СЂРѕРµРє РїРѕСЃР»Рµ СЂР°Р±РѕС‚С‹ СЃРєСЂРёРїС‚РѕРІ.", snap.cvars.unrestored_count))
+            string.format("Обнаружено %d невосстановленных консольных настроек после работы скриптов.", snap.cvars.unrestored_count))
     end
 
     if #v == 0 then
         add("OK: LUA_HEALTHY",
-            "РЎРѕСЃС‚РѕСЏРЅРёРµ СЃРєСЂРёРїС‚РѕРІ РіРµР№РјРїР°РґР°, СЂСѓРє, РѕРєРѕРЅ Рё СЃРѕРІРјРµСЃС‚РёРјРѕСЃС‚Рё РІ РЅРѕСЂРјРµ.")
+            "Состояние скриптов геймпада, рук, окон и совместимости в норме.")
     end
     return v
 end
@@ -2131,7 +2131,7 @@ function save_report_bundle(trigger_tag)
         local ok_o, f = pcall(io.open, path, "wb")
         if ok_o and f then
             local full_txt = "================================================================================\n"
-                .. "GAMEPAD AT YOUR SERVICE (UNIVERSAL v0.3.0) - LUA BLACKBOX REPORT\n"
+                .. "GAMEPAD AT YOUR SERVICE (UNIVERSAL v0.3.1) - LUA BLACKBOX REPORT\n"
                 .. "Trigger: " .. tag .. "\n"
                 .. "================================================================================\n\n"
                 .. lua_sections .. "\n"
