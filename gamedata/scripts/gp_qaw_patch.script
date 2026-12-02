@@ -1751,17 +1751,101 @@ local function install()
     return true
 end
 
-function open(button)
-    if not db.actor then return "blocked:no_actor" end
-    if main_hud_shown and not main_hud_shown() then
-        local ub = rawget(_G, "gp_universal_bridge")
-        if type(ub) == "table" and type(ub.prune_stale_menu_guis) == "function" then
-            pcall(ub.prune_stale_menu_guis)
+local function is_wheel_open_blocked()
+    local lvl = rawget(_G, "level")
+    local level_ok = type(lvl) == "table" and type(lvl.present) == "function" and lvl.present() == true
+    local actor = db and db.actor or nil
+    if not (level_ok and actor) then return "blocked:no_actor" end
+    if type(actor.alive) == "function" then
+        local ok_a, alive = pcall(actor.alive, actor)
+        if not ok_a or alive ~= true then return "blocked:actor_dead" end
+    end
+    if shown(qaw and qaw.GUI or nil) then return "wheel_already_open" end
+    local ub = rawget(_G, "gp_universal_bridge")
+    local chk = rawget(_G, "Check_UI")
+    local guis = rawget(_G, "_GUIs")
+    local mhs = rawget(_G, "main_hud_shown")
+    if type(ub) == "table" and type(ub.prune_stale_menu_guis) == "function" then
+        local should_prune = (type(guis) == "table" and next(guis) ~= nil)
+            or (type(mhs) == "function" and not mhs())
+        if not should_prune and type(chk) == "function" then
+            local ok_c, res_c = pcall(chk)
+            should_prune = ok_c and res_c == true
         end
-        if not main_hud_shown() then
-            return "blocked:hud_hidden"
+        if should_prune then pcall(ub.prune_stale_menu_guis) end
+    end
+    local am_script = rawget(_G, "actor_menu")
+    if type(am_script) == "table" and am_script.last_mode and am_script.last_mode ~= 0 then
+        return "blocked:inventory_open"
+    end
+    local am_ns = rawget(_G, "ActorMenu")
+    if level_ok and actor ~= nil and type(am_ns) == "table" then
+        if type(am_ns.get_actor_menu) == "function" then
+            local ok_am, am_wnd = pcall(am_ns.get_actor_menu)
+            if ok_am and shown(am_wnd) then return "blocked:inventory_open" end
+        end
+        if type(am_ns.get_pda_menu) == "function" then
+            local ok_pm, pm_wnd = pcall(am_ns.get_pda_menu)
+            if ok_pm and shown(pm_wnd) then return "blocked:pda_open" end
         end
     end
+    local gp_pda_mod = rawget(_G, "gp_pda")
+    if type(gp_pda_mod) == "table" and type(gp_pda_mod.is_active) == "function" then
+        local ok_pa, pa_active = pcall(gp_pda_mod.is_active)
+        if ok_pa and pa_active == true then return "blocked:pda_open" end
+    end
+    local pda_mod = rawget(_G, "pda")
+    if type(pda_mod) == "table" and pda_mod.dialog_closed == false then
+        return "blocked:dialog_open"
+    end
+    if type(actor.is_talking) == "function" then
+        local ok_t, talking = pcall(actor.is_talking, actor)
+        if ok_t and talking == true then return "blocked:dialog_open" end
+    end
+    if type(ub) == "table" and type(ub.is_main_menu_open) == "function" then
+        local ok_mm, mm_open = pcall(ub.is_main_menu_open)
+        if ok_mm and mm_open == true then return "blocked:main_menu" end
+    end
+    local mm_ns = rawget(_G, "main_menu")
+    if type(mm_ns) == "table" and type(mm_ns.get_main_menu) == "function" then
+        local ok_gmm, mm_obj = pcall(mm_ns.get_main_menu)
+        if ok_gmm and mm_obj ~= nil and type(mm_obj.IsActive) == "function" then
+            local ok_act, act = pcall(mm_obj.IsActive, mm_obj)
+            if ok_act and act == true then return "blocked:main_menu" end
+        end
+    end
+    if type(lvl.main_input_receiver) == "function" then
+        local ok_ir, recv = pcall(lvl.main_input_receiver)
+        if ok_ir and recv ~= nil then return "blocked:main_menu" end
+    end
+    if type(guis) == "table" then
+        for k, v in pairs(guis) do
+            if k ~= "UIHaruQAW" then
+                if type(v) == "table" or type(v) == "userdata" then
+                    if type(v.IsShown) ~= "function" or shown(v) then return "blocked:ui_active" end
+                elseif v ~= nil then
+                    return "blocked:ui_active"
+                end
+            end
+        end
+        if guis.UIHaruQAW ~= nil and not shown(guis.UIHaruQAW) then
+            chk = nil
+        end
+    end
+    if type(chk) == "function" then
+        local ok_c, res_c = pcall(chk)
+        if ok_c and res_c == true then return "blocked:ui_active" end
+    end
+    local axr = rawget(_G, "axr_main")
+    if type(axr) == "table" and (axr.binoc_is_zoomed or axr.scoped_weapon_is_zoomed) then
+        return "blocked:zoomed"
+    end
+    return nil
+end
+
+function open(button)
+    local blocked = is_wheel_open_blocked()
+    if blocked then return blocked end
     local installed, ready = gp_compat.safe_call("qaw_patch", install)
     if not installed or not ready then notify("st_gp_qaw_unavailable"); return "wheel_unavailable" end
     if shown(qaw.GUI) then return "wheel_already_open" end

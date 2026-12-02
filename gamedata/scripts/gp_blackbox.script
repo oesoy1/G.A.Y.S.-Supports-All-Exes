@@ -2131,7 +2131,7 @@ function save_report_bundle(trigger_tag)
         local ok_o, f = pcall(io.open, path, "wb")
         if ok_o and f then
             local full_txt = "================================================================================\n"
-                .. "GAMEPAD AT YOUR SERVICE (UNIVERSAL v0.3.1) - LUA BLACKBOX REPORT\n"
+                .. "GAMEPAD AT YOUR SERVICE (UNIVERSAL v0.3.2) - LUA BLACKBOX REPORT\n"
                 .. "Trigger: " .. tag .. "\n"
                 .. "================================================================================\n\n"
                 .. lua_sections .. "\n"

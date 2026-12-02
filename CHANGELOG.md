@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.2 — Stick hysteresis & hidden HUD wheel hotfix
+
+- Added lower hysteresis (Schmitt trigger) to the KBM/gamepad stick arbitration in `gp_universal.dll` so minor stick drift or noise near the deadzone threshold no longer steals input back from mouse/keyboard (`gp_stick_hold`).
+- Allowed opening the Quick Access Wheel (`Hold LB`) while the HUD is hidden (`hud_draw off` / HUD-hiding mods), while keeping it blocked in inventory, PDA, NPC dialogues, main menu, active UI screens, optic zoom, or when dead.
+
 ## v0.3.1 — Main menu crash hotfix
 
 - Fixed a crash (NULL dereference in ActorMenu.get_pda_menu / get_actor_menu) on the first controller button press in the main menu before a save is loaded (reported on Slop-Ray / Quark builds when the first-launch calibration check ran).

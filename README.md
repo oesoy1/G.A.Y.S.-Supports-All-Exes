@@ -12,7 +12,7 @@
 
 Native SDL3 controller support built for S.T.A.L.K.E.R. Anomaly (vanilla 1.5.2/1.5.3 and custom modpacks), with full support for G.A.M.M.A., EFP, Old World Addon, and modded engines. Everything installs into `gamedata\`, so your `bin\` folder stays untouched.
 
-Download the universal archive from [Releases](https://github.com/oesoy1/G.A.Y.S.-Supports-All-Exes/releases/latest): `Gamepad-At-Your-Service-Universal-v0.3.1.zip`.
+Download the universal archive from [Releases](https://github.com/oesoy1/G.A.Y.S.-Supports-All-Exes/releases/latest): `Gamepad-At-Your-Service-Universal-v0.3.2.zip`.
 
 [Watch the gameplay demo on YouTube](https://www.youtube.com/watch?v=1cSvmj2MOhs)
 
@@ -50,7 +50,7 @@ Download the universal archive from [Releases](https://github.com/oesoy1/G.A.Y.S
 
 ## Quick install
 
-1. Install `Gamepad-At-Your-Service-Universal-v0.3.1.zip` in Mod Organizer 2 and place it at the very bottom of the left load order (below UI mods, scripts, and texture optimizers like `ATAK - VRAM Optimization` or `Ordenador`). On clean Anomaly without MO2, unpack `gamedata\` into your game folder.
+1. Install `Gamepad-At-Your-Service-Universal-v0.3.2.zip` in Mod Organizer 2 and place it at the very bottom of the left load order (below UI mods, scripts, and texture optimizers like `ATAK - VRAM Optimization` or `Ordenador`). On clean Anomaly without MO2, unpack `gamedata\` into your game folder.
 2. If you used old `v0.2.2`, disable or delete the old mod folder in MO2 first (its old shaders break `v0.3.0`). You can restore your stock `bin\` backup if you ran `Install_Engine.cmd` before.
 
 ## Supported controllers
