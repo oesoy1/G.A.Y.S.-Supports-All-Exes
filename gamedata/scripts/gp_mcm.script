@@ -23,20 +23,9 @@ local DIK_ESCAPE_CODE = 1
 local MOUSE_1_CODE    = 337
 local KEY_PRESSED_EV  = 2
 local KEY_RELEASED_EV = 3
-local BTN_CLICKED_EV  = 1
 local EDIT_COMMIT_EV  = 4
 
 local ARGB_CHANNELS = { "a", "r", "g", "b" }
-
--- Standard 6-row physical DIK layout for `kb_overview_mcm` 2D D-pad stepping (В19)
-local KBO_KEY_ROWS = {
-    { 1, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88 },
-    { 41, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 },
-    { 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 43 },
-    { 58, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 28 },
-    { 42, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54 },
-    { 29, 56, 57, 184, 157, 203, 200, 208, 205 },
-}
 
 local BLOCKED_BIND_DIKS = {
     [1]   = true, -- DIK_ESCAPE
@@ -52,14 +41,21 @@ local state = {
     deny_count         = 0,
     osk_open_count     = 0,
     last_action        = "none",
-    kbo_row            = 2,
-    kbo_col            = 2,
-    kbo_filter_idx     = 1,
 }
 
 -- -----------------------------------------------------------------------------
 -- 1. Environment & Safety Helpers
 -- -----------------------------------------------------------------------------
+
+local function is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function safe_vec2(x, y)
+    if not (is_finite_num(x) and is_finite_num(y)) then return nil end
+    if _G.vector2 == nil then return nil end
+    return _G.vector2():set(x, y)
+end
 
 function is_mcm_available()
     local m = rawget(_G, "ui_mcm")
@@ -104,11 +100,26 @@ function is_russian()
     return false
 end
 
+local function get_is_shown_fn(w)
+    return w.IsShown
+end
+
+local function get_is_cursor_over_fn(w)
+    return w.IsCursorOverWindow
+end
+
+local function unwrap_gui_entry(entry)
+    if type(entry) == "table" and not rawequal(entry.instance, nil) then
+        return entry.instance
+    end
+    return entry
+end
+
 function safe_shown(wnd)
     if rawequal(wnd, nil) then
         return false
     end
-    local ok, fn = pcall(function() return wnd.IsShown end)
+    local ok, fn = pcall(get_is_shown_fn, wnd)
     if ok and type(fn) == "function" then
         local ok_s, res = pcall(fn, wnd)
         return ok_s and res == true
@@ -120,7 +131,7 @@ function safe_cursor_over(wnd)
     if not safe_shown(wnd) then
         return false
     end
-    local ok, fn = pcall(function() return wnd.IsCursorOverWindow end)
+    local ok, fn = pcall(get_is_cursor_over_fn, wnd)
     if ok and type(fn) == "function" then
         local ok_c, res = pcall(fn, wnd)
         return ok_c and res == true
@@ -129,28 +140,40 @@ function safe_cursor_over(wnd)
 end
 
 local function move_cursor_to_wnd(wnd)
-    if rawequal(wnd, nil) or type(_G.SetCursorPosition) ~= "function" or type(_G.vector2) ~= "function" then
+    if rawequal(wnd, nil) or type(_G.SetCursorPosition) ~= "function" or _G.vector2 == nil then
         return false
     end
-    if type(_G.Frect) == "function" then
+    if _G.Frect ~= nil then
         local ok_ar, r = pcall(function()
             local fr = _G.Frect():set(0, 0, 0, 0)
             wnd:GetAbsoluteRect(fr)
             return fr
         end)
-        if ok_ar and r and r.x2 and r.x1 and (r.x2 - r.x1) > 0 then
+        if ok_ar and r and is_finite_num(r.x1) and is_finite_num(r.x2) and is_finite_num(r.y1) and is_finite_num(r.y2) and (r.x2 - r.x1) > 0 then
             local cx = (r.x1 + r.x2) * 0.5
             local cy = (r.y1 + r.y2) * 0.5
-            _G.SetCursorPosition(_G.vector2():set(cx, cy))
-            return true
+            local v = safe_vec2(cx, cy)
+            if v then
+                _G.SetCursorPosition(v)
+                return true
+            end
         end
     end
     local ok_p, pos = pcall(function() return wnd:GetWndPos() end)
     local ok_w, w = pcall(function() return wnd:GetWidth() end)
     local ok_h, h = pcall(function() return wnd:GetHeight() end)
     if ok_p and pos and ok_w and ok_h then
-        _G.SetCursorPosition(_G.vector2():set((tonumber(pos.x) or 0) + (tonumber(w) or 0) * 0.5, (tonumber(pos.y) or 0) + (tonumber(h) or 0) * 0.5))
-        return true
+        local px, py = tonumber(pos.x), tonumber(pos.y)
+        local pw, ph = tonumber(w), tonumber(h)
+        if not is_finite_num(px) then px = 0 end
+        if not is_finite_num(py) then py = 0 end
+        if not is_finite_num(pw) then pw = 0 end
+        if not is_finite_num(ph) then ph = 0 end
+        local v = safe_vec2(px + pw * 0.5, py + ph * 0.5)
+        if v then
+            _G.SetCursorPosition(v)
+            return true
+        end
     end
     return false
 end
@@ -179,13 +202,17 @@ function open_osk(ctrl)
     state.last_action = "open_osk"
     local g = rawget(_G, "game")
     if type(g) == "table" and type(g.gamepad_new_game_keyboard) == "function" then
-        local ok, res = pcall(g.gamepad_new_game_keyboard, ctrl)
+        local ok, res = pcall(g.gamepad_new_game_keyboard, ctrl, "auto", nil, { owner = get_gui() })
         if ok and res ~= false then
             return true
         end
     end
-    pcall(function() ctrl:CaptureFocus(true) end)
-    return true
+    if _G.gp_osk and type(_G.gp_osk.focus_edit) == "function" then
+        return _G.gp_osk.focus_edit(ctrl)
+    end
+    if not safe_shown(ctrl) or type(ctrl.CaptureFocus) ~= "function" then return false end
+    local ok, focused = pcall(ctrl.CaptureFocus, ctrl, true)
+    return ok and focused ~= false
 end
 
 -- -----------------------------------------------------------------------------
@@ -269,58 +296,6 @@ function is_search_active(gui)
     return type(sf) == "string" and sf ~= "" and not is_search_placeholder_text(sf)
 end
 
-function clear_search(gui)
-    if rawequal(gui, nil) or rawequal(gui.mod_search, nil) then
-        return false
-    end
-    local ph = get_search_placeholder()
-    gui.search_filter = nil
-    gui._gp_search_editing = false
-    pcall(function() gui.mod_search:SetText(ph) end)
-    if not rawequal(gui._gp_btn_clear_search, nil) then
-        pcall(function() gui._gp_btn_clear_search:Show(false) end)
-    end
-    if type(gui.Reset_last_opt) == "function" then
-        pcall(gui.Reset_last_opt, gui)
-    end
-    if is_gamepad_active() then
-        move_cursor_to_wnd(gui.mod_search)
-    end
-    state.last_action = "clear_search"
-    return true
-end
-
-function ensure_search_clear_btn(gui)
-    if rawequal(gui, nil) or not rawequal(gui._gp_btn_clear_search, nil) then
-        return gui and gui._gp_btn_clear_search or nil
-    end
-    if rawequal(gui.xml, nil) or rawequal(gui.dialog, nil) then
-        return nil
-    end
-    local ok, btn = pcall(function()
-        local b = gui.xml:Init3tButton("elements:btn_all", gui.dialog)
-        b:SetWndPos(_G.vector2():set(124, 22))
-        b:SetWndSize(_G.vector2():set(22, 20))
-        b:TextControl():SetText("x")
-        b:Show(is_search_active(gui))
-        return b
-    end)
-    if not ok or rawequal(btn, nil) then
-        return nil
-    end
-    gui._gp_btn_clear_search = btn
-    local cb_id = "_gp_mcm_clear_search"
-    local ev_click = (_G.ui_events and _G.ui_events.BUTTON_CLICKED) or BTN_CLICKED_EV
-    local function on_clear_click()
-        clear_search(gui)
-    end
-    pcall(function()
-        gui:Register(btn, cb_id)
-        gui:AddCallback(cb_id, ev_click, on_clear_click, gui)
-    end)
-    return btn
-end
-
 function prepare_search_input(gui)
     if rawequal(gui, nil) or rawequal(gui.mod_search, nil) then
         return false
@@ -384,95 +359,6 @@ function cancel_keybind_capture(gui)
     pcall(binder, nil)
     state.last_action = "cancel_keybind_capture"
     return true
-end
-
-local function format_unbound_label()
-    local m = rawget(_G, "ui_mcm")
-    if type(m) == "table" and type(m.display_key) == "function" then
-        local ok, s = pcall(m.display_key, -1)
-        if ok and type(s) == "string" then
-            return s
-        end
-    end
-    return "---"
-end
-
-function clear_keybind_row(gui, row)
-    if rawequal(gui, nil) or type(row) ~= "table" then
-        return false
-    end
-    if type(gui.k_binder) == "function" then
-        local kb = gui.k_binder
-        gui.k_binder = nil
-        pcall(kb, -1)
-    else
-        pcall(gui.CacheValue, gui, row.path, row.opt, -1, row.v)
-        if not rawequal(row.txt, nil) then
-            pcall(function() row.txt:TextControl():SetText(format_unbound_label()) end)
-        end
-    end
-    if not rawequal(row.clear_btn, nil) then
-        pcall(function() row.clear_btn:Show(false) end)
-    end
-    if is_gamepad_active() and not rawequal(row.ctrl, nil) then
-        move_cursor_to_wnd(row.ctrl)
-    end
-    state.last_action = "clear_keybind:" .. tostring(row.opt or "")
-    return true
-end
-
-function clear_active_keybind(gui)
-    if rawequal(gui, nil) then
-        return false
-    end
-    if type(gui.k_binder) == "function" then
-        local kb = gui.k_binder
-        gui.k_binder = nil
-        gui._gp_ignore_mouse1_release = false
-        pcall(kb, -1)
-        if type(gui._gp_active_kb_row) == "table" and not rawequal(gui._gp_active_kb_row.clear_btn, nil) then
-            pcall(function() gui._gp_active_kb_row.clear_btn:Show(false) end)
-        end
-        state.last_action = "clear_active_keybind"
-        return true
-    end
-    for _, row in ipairs(gui._gp_opt_rows or {}) do
-        if row.etype == "key_bind" and (safe_cursor_over(row.ctrl) or safe_cursor_over(row.clear_btn)) then
-            return clear_keybind_row(gui, row)
-        end
-    end
-    return false
-end
-
-local function attach_keybind_clear_btn(gui, xml, handler, row)
-    if rawequal(gui, nil) or rawequal(xml, nil) or rawequal(handler, nil) then
-        return nil
-    end
-    local cur_val = -1
-    pcall(function() cur_val = gui:GetValue(row.path, row.opt, row.v, row.flags) end)
-    local ok, btn = pcall(function()
-        local b = xml:Init3tButton("elements:btn_all", handler)
-        b:SetWndPos(_G.vector2():set(398, 7))
-        b:SetWndSize(_G.vector2():set(26, 26))
-        b:TextControl():SetText("x")
-        b:Show(cur_val ~= -1 and cur_val ~= nil)
-        return b
-    end)
-    if not ok or rawequal(btn, nil) then
-        return nil
-    end
-    row.clear_btn = btn
-    row.ctrls[#row.ctrls + 1] = btn
-    local cb_id = "_gp_kb_clr_" .. tostring(#(gui._gp_opt_rows or {}) + 1) .. "_" .. tostring(row.opt or "")
-    local ev_click = (_G.ui_events and _G.ui_events.BUTTON_CLICKED) or BTN_CLICKED_EV
-    local function on_clr()
-        clear_keybind_row(gui, row)
-    end
-    pcall(function()
-        gui:Register(btn, cb_id)
-        gui:AddCallback(cb_id, ev_click, on_clr, gui)
-    end)
-    return btn
 end
 
 -- -----------------------------------------------------------------------------
@@ -571,11 +457,15 @@ function update_gamepad_hints_and_tracks(gui)
                 tip = (tip ~= "") and (tip .. "\n" .. range_str) or range_str
             end
             if tip ~= "" then
-                pcall(function() gui.hint_wnd:Update(tip) end)
+                if gui._gp_last_hint_tip ~= tip then
+                    gui._gp_last_hint_tip = tip
+                    pcall(gui.hint_wnd.Update, gui.hint_wnd, tip)
+                end
                 return true
             end
         end
     end
+    gui._gp_last_hint_tip = nil
     return false
 end
 
@@ -853,138 +743,6 @@ function install_pos_preview_hooks()
 end
 
 -- -----------------------------------------------------------------------------
--- 8. Plugin 3: `kb_overview_mcm` (`mcm/kb_overview`, В19)
--- -----------------------------------------------------------------------------
-
-function kbo_step_key(gui, dir_code)
-    local target_gui = gui or get_gui()
-    if rawequal(target_gui, nil) then
-        return false
-    end
-    local r = state.kbo_row or 2
-    local c = state.kbo_col or 2
-    if dir_code == 1 then
-        r = math.max(1, r - 1)
-    elseif dir_code == 2 then
-        r = math.min(#KBO_KEY_ROWS, r + 1)
-    elseif dir_code == 3 then
-        c = c - 1
-    elseif dir_code == 4 then
-        c = c + 1
-    end
-    local row_keys = KBO_KEY_ROWS[r]
-    if c < 1 then
-        c = #row_keys
-    elseif c > #row_keys then
-        c = 1
-    end
-    state.kbo_row = r
-    state.kbo_col = c
-    local dik = row_keys[c]
-    local ev_press = (_G.ui_events and _G.ui_events.WINDOW_KEY_PRESSED) or KEY_PRESSED_EV
-    if type(target_gui.OnKeyboard) == "function" then
-        pcall(target_gui.OnKeyboard, target_gui, dik, ev_press)
-    end
-    state.last_action = "kbo_key:" .. tostring(dik)
-    return true, dik
-end
-
-function kbo_step_filter(gui, delta)
-    local target_gui = gui or get_gui()
-    if rawequal(target_gui, nil) then
-        return false
-    end
-    local step = (tonumber(delta) or 0) < 0 and -1 or 1
-    local idx = ((state.kbo_filter_idx or 1) - 1 + step) % 5 + 1
-    state.kbo_filter_idx = idx
-    -- Header pills sit along top of scroll_opt (`pos.x + 12..460, pos.y + 12`)
-    if not rawequal(target_gui.scroll_opt, nil) and type(_G.SetCursorPosition) == "function" and type(_G.vector2) == "function" then
-        local ok_p, sp = pcall(function() return target_gui.scroll_opt:GetWndPos() end)
-        local ok_d, dp = pcall(function() return target_gui.dialog:GetWndPos() end)
-        local bx = ((ok_d and dp and tonumber(dp.x)) or 51) + ((ok_p and sp and tonumber(sp.x)) or 340) + (idx - 1) * 90 + 36
-        local by = ((ok_d and dp and tonumber(dp.y)) or 23) + ((ok_p and sp and tonumber(sp.y)) or 60) + 12
-        _G.SetCursorPosition(_G.vector2():set(bx, by))
-        local cap_hover = type(target_gui._Cap) == "table" and target_gui._Cap["kbo_hover"] or nil
-        if type(cap_hover) == "table" and type(cap_hover.IsCursorOverWindow) == "function" then
-            pcall(cap_hover.IsCursorOverWindow, cap_hover)
-        end
-        local m1 = (_G.DIK_keys and _G.DIK_keys.MOUSE_1) or MOUSE_1_CODE
-        local ev_press = (_G.ui_events and _G.ui_events.WINDOW_KEY_PRESSED) or KEY_PRESSED_EV
-        if type(target_gui.OnKeyboard) == "function" then
-            pcall(target_gui.OnKeyboard, target_gui, m1, ev_press)
-        end
-    end
-    state.last_action = "kbo_filter:" .. tostring(idx)
-    return true, idx
-end
-
-function kbo_scroll_panel(gui, wheel_dir)
-    local target_gui = gui or get_gui()
-    if rawequal(target_gui, nil) then
-        return false
-    end
-    local sv = target_gui._gp_kbo_panel or target_gui.scroll_opt
-    if rawequal(sv, nil) then
-        return false
-    end
-    local ok_cur, cur = pcall(function() return sv:GetCurrentScrollPos() end)
-    local ok_min, lo  = pcall(function() return sv:GetMinScrollPos() end)
-    local ok_max, hi  = pcall(function() return sv:GetMaxScrollPos() end)
-    if not ok_cur or type(cur) ~= "number" then
-        return false
-    end
-    local step = ((tonumber(wheel_dir) or -1) < 0) and 45 or -45
-    local next_pos = cur + step
-    if ok_min and type(lo) == "number" and next_pos < lo then next_pos = lo end
-    if ok_max and type(hi) == "number" and next_pos > hi then next_pos = hi end
-    pcall(function() sv:SetScrollPos(next_pos) end)
-    state.last_action = "kbo_scroll:" .. tostring(next_pos)
-    return true, next_pos
-end
-
-function setup_kb_overview_bar(gui)
-    if rawequal(gui, nil) or gui.last_path ~= "mcm/kb_overview" then
-        return false
-    end
-    if rawequal(gui.scroll_opt, nil) or rawequal(gui.xml, nil) then
-        return false
-    end
-    local ru = is_russian()
-    local specs = {
-        { id = "prev",   txt = "<",                  fn = function() kbo_step_key(gui, 3) end },
-        { id = "next",   txt = ">",                  fn = function() kbo_step_key(gui, 4) end },
-        { id = "up",     txt = "^",                  fn = function() kbo_step_key(gui, 1) end },
-        { id = "down",   txt = "v",                  fn = function() kbo_step_key(gui, 2) end },
-        { id = "filter", txt = ru and "Фильтр" or "Filter", fn = function() kbo_step_filter(gui, 1) end },
-    }
-    local ok, created = pcall(function()
-        local st = gui.xml:InitStatic("main:st", nil)
-        st:SetWndSize(_G.vector2():set(573, 30))
-        local ev_click = (_G.ui_events and _G.ui_events.BUTTON_CLICKED) or BTN_CLICKED_EV
-        local btns = {}
-        for i, sp in ipairs(specs) do
-            local b = gui.xml:Init3tButton("elements:btn_all", st)
-            b:SetWndPos(_G.vector2():set(8 + (i - 1) * 70, 3))
-            b:SetWndSize(_G.vector2():set(64, 24))
-            b:TextControl():SetText(sp.txt)
-            local cid = "_gp_kbo_btn_" .. sp.id
-            gui:Register(b, cid)
-            gui:AddCallback(cid, ev_click, sp.fn, gui)
-            btns[#btns + 1] = b
-        end
-        gui.scroll_opt:AddWindow(st, true)
-        st:SetAutoDelete(true)
-        return btns
-    end)
-    if ok and type(created) == "table" and #created > 0 then
-        gui._gp_kbo_btns = created
-        gui._gp_interactive_count = (gui._gp_interactive_count or 0) + #created
-        return true
-    end
-    return false
-end
-
--- -----------------------------------------------------------------------------
 -- 9. Core `UI_MCM` Method Wrappers
 -- -----------------------------------------------------------------------------
 
@@ -1047,7 +805,6 @@ function install_mcm_hooks()
         local function wrapped_init(self, ...)
             orig_init(self, ...)
             sync_gui_mirror(self, true)
-            ensure_search_clear_btn(self)
         end
         cls.__init = wrapped_init
     end
@@ -1057,7 +814,6 @@ function install_mcm_hooks()
         local function wrapped_open_to(self, ...)
             local res = orig_open_to(self, ...)
             sync_gui_mirror(self, true)
-            ensure_search_clear_btn(self)
             return res
         end
         cls.Open_to = wrapped_open_to
@@ -1068,9 +824,6 @@ function install_mcm_hooks()
         local function wrapped_reset_last_opt(self, ...)
             local res = orig_reset_last(self, ...)
             sync_gui_mirror(self, safe_shown(self))
-            if not rawequal(self._gp_btn_clear_search, nil) then
-                pcall(function() self._gp_btn_clear_search:Show(is_search_active(self)) end)
-            end
             return res
         end
         cls.Reset_last_opt = wrapped_reset_last_opt
@@ -1086,13 +839,12 @@ function install_mcm_hooks()
             self._gp_argb_controls = {}
             self._gp_pos_previewers = {}
             self._gp_scroll_anchor = nil
-            self._gp_kbo_btns = nil
             self._gp_active_kb_row = nil
             -- Guard `UIMCMPosPreview:CheckSelectedValue` during `Reset_opt` (fixes `pos_previewer_mcm.script:391` `UIMCM` typo)
             self._gp_in_reset_opt = true
             local res = orig_reset_opt(self, curr_tree, path, flags)
             self._gp_in_reset_opt = false
-            setup_kb_overview_bar(self)
+            self._gp_last_hint_tip = nil
             ensure_scroll_anchor(self)
             return res
         end
@@ -1100,6 +852,21 @@ function install_mcm_hooks()
     end
 
     -- Wrap interactive widget builders so all 9 interactive MCM widget types are tracked
+    local shifted_checks = setmetatable({}, { __mode = "k" })
+    local function shift_check_y(w)
+        if rawequal(w, nil) or shifted_checks[w] then return end
+        shifted_checks[w] = true
+        if type(w.GetWndPos) == "function" and type(w.SetWndPos) == "function" and _G.vector2 then
+            local ok_p, pos = pcall(w.GetWndPos, w)
+            if ok_p and pos and is_finite_num(pos.x) and is_finite_num(pos.y) then
+                local vp = safe_vec2(pos.x, pos.y - 3.26)
+                if vp then
+                    pcall(w.SetWndPos, w, vp)
+                end
+            end
+        end
+    end
+
     local function wrap_builder(method_name, etype)
         local orig_fn = cls[method_name]
         if type(orig_fn) ~= "function" then
@@ -1117,11 +884,11 @@ function install_mcm_hooks()
             local captured = self._gp_reg_capture or {}
             self._gp_reg_capture = nil
             if not ok_b then error(h, 0) end
+            if etype == "check" and captured[1] then
+                shift_check_y(captured[1])
+            end
             local flags = (etype == "radio") and a7 or a6
             local row = record_opt_row(self, etype, captured, path, opt, v, flags)
-            if etype == "key_bind" and row then
-                attach_keybind_clear_btn(self, xml, handler, row)
-            end
             return h
         end
         cls[method_name] = wrapped_builder
@@ -1189,14 +956,6 @@ function install_mcm_hooks()
         local function wrapped_key_binder(self, ctrl, path, opt, v, key, txt)
             local res = orig_key_binder(self, ctrl, path, opt, v, key, txt)
             self._gp_ignore_mouse1_release = false
-            for _, row in ipairs(self._gp_opt_rows or {}) do
-                if row.etype == "key_bind" and rawequal(row.ctrl, ctrl) and not rawequal(row.clear_btn, nil) then
-                    local cur_val = -1
-                    pcall(function() cur_val = self:GetValue(path, opt, v) end)
-                    pcall(function() row.clear_btn:Show(cur_val ~= -1 and cur_val ~= nil) end)
-                    break
-                end
-            end
             return res
         end
         cls.Key_Binder = wrapped_key_binder
@@ -1205,7 +964,6 @@ function install_mcm_hooks()
     local orig_on_search = cls.OnSearch
     if type(orig_on_search) == "function" then
         local function wrapped_on_search(self)
-            ensure_search_clear_btn(self)
             local val = ""
             if not rawequal(self.mod_search, nil) then
                 pcall(function() val = self.mod_search:GetText() or "" end)
@@ -1223,16 +981,10 @@ function install_mcm_hooks()
                 if type(self.Reset_last_opt) == "function" then
                     pcall(self.Reset_last_opt, self)
                 end
-                if not rawequal(self._gp_btn_clear_search, nil) then
-                    pcall(function() self._gp_btn_clear_search:Show(false) end)
-                end
                 return res
             end
             self._gp_search_editing = false
             local res = orig_on_search(self)
-            if not rawequal(self._gp_btn_clear_search, nil) then
-                pcall(function() self._gp_btn_clear_search:Show(true) end)
-            end
             state.last_action = "search:" .. tostring(val)
             return res
         end
@@ -1271,6 +1023,16 @@ function install_mcm_hooks()
             end
             sync_gui_mirror(self, false)
             if not ok_c then
+                local still_shown = false
+                if type(self.IsShown) == "function" then
+                    local ok_s, s = pcall(self.IsShown, self)
+                    still_shown = (ok_s and s == true)
+                end
+                if not still_shown then
+                    if type(Unregister_UI) == "function" then
+                        pcall(Unregister_UI, "UI_MCM")
+                    end
+                end
                 error(res, 0)
             end
             return res
@@ -1361,12 +1123,12 @@ function on_gui_show(name, wnd)
     end
     install_mcm_hooks()
     if name == "UI_MCM" or name == "UIMCM" then
-        local g = (not rawequal(wnd, nil) and type(wnd) ~= "string") and wnd
-            or (type(_G._GUIs) == "table" and (_G._GUIs["UI_MCM"] or _G._GUIs["UIMCM"]))
+        local cand = (not rawequal(wnd, nil) and type(wnd) ~= "string") and unwrap_gui_entry(wnd)
+            or (type(_G._GUIs) == "table" and unwrap_gui_entry(_G._GUIs["UI_MCM"] or _G._GUIs["UIMCM"]))
             or nil
+        local g = (not rawequal(cand, nil) and safe_shown(cand)) and cand or nil
         if not rawequal(g, nil) then
             sync_gui_mirror(g, true)
-            ensure_search_clear_btn(g)
         end
         state.last_action = "gui_show:UI_MCM"
         return true
@@ -1401,9 +1163,6 @@ function reset_state()
     state.deny_count         = 0
     state.osk_open_count     = 0
     state.last_action        = "none"
-    state.kbo_row            = 2
-    state.kbo_col            = 2
-    state.kbo_filter_idx     = 1
     local m = rawget(_G, "ui_mcm")
     if type(m) == "table" then
         m.GUI = nil

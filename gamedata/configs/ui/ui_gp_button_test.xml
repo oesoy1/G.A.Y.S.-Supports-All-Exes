@@ -3,7 +3,7 @@
 	<card_frame x="272" y="114" width="480" height="540">
 		<texture>ui_inGame2_servers_list_frame</texture>
 	</card_frame>
-	<cap_bar x="0" y="0" width="480" height="22">
+	<cap_bar x="0" y="0" width="480" height="15">
 		<texture a="170">ui_inGame2_servers_list_button</texture>
 	</cap_bar>
 	<t_title x="12" y="1" width="456" height="20">

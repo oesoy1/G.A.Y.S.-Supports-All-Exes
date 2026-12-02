@@ -24,14 +24,12 @@ local TARGET_MODULES = {
     "gp_compat",
     "gp_field",
     "gp_weapon",
-    "gp_wheel_arm",
     "gp_wheel",
     "gp_pda",
     "gp_screens",
     "gp_inv_pause",
     "gp_lifecycle",
     "gp_toasts",
-    "gp_testkit",
 }
 
 local CLASS_METHODS_TO_GUARD = {
@@ -47,13 +45,10 @@ local CLASS_METHODS_TO_GUARD = {
         QDetectorWheelOption  = { "update", "execute", "is_enabled", "get_text" },
         AmmoWheelOption       = { "update", "execute", "is_enabled", "get_text" },
         ActionWheelOption     = { "update", "execute", "is_enabled", "get_text" },
-        CompanionWheelOption  = { "update", "execute", "is_enabled", "get_text" },
-    },
-    gp_testkit = {
-        UIGpTestTicker      = { "Update" },
-        UIGpTestQuestionWnd = { "Update", "OnKeyboard", "SelectOption", "OnAbortClicked", "CloseWindow" },
     },
 }
+
+local EMPTY_TABLE_FALLBACK = {}
 
 local FALLBACK_RETURNS = {
     -- Boolean-returning C++ functor entry points & predicates
@@ -61,10 +56,40 @@ local FALLBACK_RETURNS = {
     ["gp_bridge.is_gamepad_active"]         = false,
     ["gp_bridge.inv_is_lb_modifier_active"] = false,
     ["gp_bridge.txn_is_item_locked"]        = false,
+    ["gp_bridge.txn_is_local_item_locked"]  = false,
     ["gp_bridge.txn_begin"]                 = false,
     ["gp_bridge.txn_confirm_event"]         = false,
     ["gp_bridge.txn_verify_and_commit_c"]   = false,
     ["gp_bridge.txn_cancel"]                = false,
+    ["gp_bridge.txn_clear"]                 = false,
+    ["gp_bridge.register_source_listener"]  = false,
+    ["gp_bridge.unregister_source_listener"] = false,
+    ["gp_bridge.set_glyph_override"]        = false,
+    ["gp_bridge.set_custom_binding_profile_path"] = false,
+    ["gp_bridge.set_custom_binding_profile_text"] = false,
+    ["gp_bridge.sync_headless_containers_for_equip"] = false,
+    ["gp_bridge.hook_start_menu"]           = false,
+    ["gp_bridge.validate_stable_item_id"]   = false,
+    ["gp_bridge.rw_allow"]                  = true,
+    ["gp_bridge.inv_focus_frame_active"]    = false,
+    ["gp_bridge.cursor_locked"]             = false,
+    ["gp_bridge.cursor_hidden"]             = false,
+    ["gp_bridge.sheet_button"]              = false,
+    ["gp_bridge.sheet_scroll"]              = false,
+    ["gp_bridge.cursor_rs_analog"]          = false,
+    ["gp_bridge.cursor_rs_override"]        = false,
+    ["gp_bridge.cc_hidden_beyond"]          = false,
+    ["gp_bridge.cursor_prepare_scroll"]     = false,
+    ["gp_bridge.install_d54_sortingplus_safeguard"] = false,
+    ["gp_bridge.ensure_dynamic_functors_flushed"] = false,
+    ["gp_bridge.invoke_item_action"]        = false,
+    ["gp_bridge.check_pair_compatibility_readonly"] = false,
+    ["gp_bridge.is_item_in_bag_for_apply"]  = false,
+    ["gp_bridge.confirm_apply_to"]          = false,
+    ["gp_bridge.ensure_fg2_cc_hooks"]       = false,
+    ["gp_bridge.get_source_switches_1m"]    = 0,
+    ["gp_bridge.inv_set_props_selected_row"] = 0,
+    ["gp_bridge.txn_step_timeouts"]         = 0,
     ["gp_pda.on_pda_a_extra"]               = false,
     ["gp_pda.is_paw_modal_open"]            = false,
     ["gp_pda.close_paw_modal_if_open"]      = false,
@@ -72,6 +97,12 @@ local FALLBACK_RETURNS = {
     ["gp_pda.handle_npc_pda_back"]          = false,
     ["gp_pda.on_pda_right_stick_scroll"]    = false,
     ["gp_pda.on_map_quick_paw"]             = false,
+    ["gp_pda.close_paw_sidebar"]            = false,
+    ["gp_pda.on_map_context_menu_x"]        = false,
+    ["gp_pda.context_menu"]                 = false,
+    ["gp_pda.collect_paw_ind_targets"]      = EMPTY_TABLE_FALLBACK,
+    ["gp_pda.collect_paw_modal_targets"]    = EMPTY_TABLE_FALLBACK,
+    ["gp_pda.collect_active_pda_lua_targets"] = EMPTY_TABLE_FALLBACK,
     ["gp_screens.is_managed_screen_active"] = false,
     ["gp_screens.on_dpad"]                  = false,
     ["gp_screens.on_stick_scroll"]          = false,
@@ -84,7 +115,6 @@ local FALLBACK_RETURNS = {
     ["gp_screens.on_btn_start"]             = false,
     ["gp_inv_pause.is_pause_enabled"]       = false,
     ["gp_inv_pause.is_paused_by_inventory"] = false,
-    ["gp_inv_pause.is_fullscreen_ui_selected"] = false,
     ["gp_lifecycle.is_device_paused"]       = false,
     ["gp_lifecycle.is_game_paused"]         = false,
     ["gp_lifecycle.are_hands_free"]         = true,
@@ -115,17 +145,49 @@ local FALLBACK_RETURNS = {
     ["gp_field.on_world_item_pickup"]       = "err:safe_guard_skip",
     ["gp_bridge.cursor_query_target"]       = "hit:0",
     ["gp_bridge.cursor_dpad_snap"]          = "snap:0",
+    ["gp_bridge.rw_no_hit"]                 = "hit:0",
+    ["gp_bridge.rw_stay"]                   = "snap:0",
     ["gp_bridge.inv_switch_panel_view"]     = "panel:0",
+    ["gp_bridge.inv_exec_switch_panel_view"] = "panel:0",
     ["gp_bridge.inv_cycle_sort_tab"]        = "err:safe_guard_skip",
+    ["gp_bridge.inv_exec_cycle_sort_tab"]   = "err:safe_guard_skip",
     ["gp_bridge.inv_on_button_y"]           = "err:safe_guard_skip",
+    ["gp_bridge.inv_exec_quick_action"]     = "err:safe_guard_skip",
     ["gp_bridge.inv_on_button_x"]           = "err:safe_guard_skip",
+    ["gp_bridge.inv_exec_context_menu"]     = "err:safe_guard_skip",
+    ["gp_bridge.open_extras_menu"]          = "err:safe_guard_skip",
     ["gp_bridge.inv_on_button_a_in_props"]  = "pass",
+    ["gp_bridge.inv_exec_confirm_in_props"] = "pass",
     ["gp_bridge.inv_on_button_b"]           = "pass_close_inventory",
+    ["gp_bridge.inv_exec_back"]             = "pass_close_inventory",
+    ["gp_bridge.inv_on_button_rb"]          = "err:safe_guard_skip",
     ["gp_bridge.inv_set_lb_modifier"]       = "ok:lb=0",
+    ["gp_bridge.inv_exec_lb_modifier"]      = "ok:lb=0",
+    ["gp_bridge.inv_set_full_stats"]        = "ok:full_stats=0",
+    ["gp_bridge.inv_assign_quick_slot_dpad"] = "err:safe_guard_skip",
     ["gp_bridge.execute_focus_test_op"]     = "err:safe_guard_skip",
+    ["gp_bridge.dispatch_world_action"]     = "err:safe_guard_skip",
+    ["gp_bridge.dispatch_world_trigger"]    = "err:safe_guard_skip",
+    ["gp_bridge.dispatch_menu_action"]      = "err:safe_guard_skip",
+    ["gp_bridge.dispatch_menu_trigger"]     = "err:safe_guard_skip",
+    ["gp_bridge.on_input_source_changed"]   = "err:safe_guard_skip",
+    ["gp_bridge.get_bridge_status"]         = "err:safe_guard_skip",
+    ["gp_bridge.get_context_hints_status"]  = "err:safe_guard_skip",
+    ["gp_bridge.get_fg2_status"]            = "err:safe_guard_skip",
+    ["gp_bridge.get_txn_status"]            = "err:safe_guard_skip",
+    ["gp_bridge.gp_live_reload_inventory"]  = "err:safe_guard_skip",
     ["gp_bridge.get_active_source"]         = "kbm",
     ["gp_bridge.get_glyph_set"]             = "xbox",
     ["gp_bridge.get_glyph_override"]        = "auto",
+    ["gp_bridge.get_action_glyph"]          = "",
+    ["gp_bridge.get_action_icon"]           = "",
+    ["gp_bridge.resolve_menu_button_for_hint"] = "",
+    ["gp_bridge.normalize_binding_context"] = "World_Gameplay",
+    ["gp_bridge.resolve_binding_profile_path"] = "appdata\\gamepad\\profile.ltx",
+    ["gp_bridge.get_no_apply_targets_toast_text"] = "",
+    ["gp_bridge.emit_bridge_toast"]         = "",
+    ["gp_bridge.classify_item_widget_category"] = "misc",
+    ["gp_bridge.detect_item_stats_group"]   = "misc",
     ["gp_pda.cursor_query_target"]          = "0",
     ["gp_pda.cursor_dpad_snap"]             = "0",
     ["gp_screens.cursor_query_target"]      = "0",
@@ -140,7 +202,6 @@ local FALLBACK_RETURNS = {
     ["gp_wheel.on_gamepad_confirm"]         = "err:safe_guard_skip",
     ["gp_wheel.on_gamepad_cancel"]          = "err:safe_guard_skip",
     ["gp_wheel.on_gamepad_lb_released"]     = "err:safe_guard_skip",
-    ["gp_wheel.on_gamepad_secondary"]       = "err:safe_guard_skip",
     ["gp_pda.pda_button"]                   = "",
     ["gp_pda.query"]                        = "hit:0",
     ["gp_pda.snap"]                         = "snap:0",
@@ -155,12 +216,10 @@ local FALLBACK_RETURNS = {
     ["gp_inv_rework.x_hold_tap"]            = "x:0",
     ["gp_inv_rework.x_hold_fire"]           = "x:0",
     ["gp_inv_rework.a_hold_press"]          = "hold:0",
-    ["gp_inv_rework.a_hold_release"]        = "hold:0",
     ["gp_inv_rework.a_hold_tap"]            = "hold:0",
     ["gp_inv_rework.a_hold_fire"]           = "hold:0",
     ["gp_inv_rework.view_hold_press"]       = "vhold:0",
     ["gp_inv_rework.view_hold_fire"]        = "vhold:0",
-    ["gp_inv_rework.l3_press"]              = false,
     ["gp_inv_rework.is_active"]             = false,
     ["gp_inv_rework.cc_scroll_analog"]      = false,
     ["gp_inv_rework.desc_scroll_analog"]    = false,
@@ -177,9 +236,126 @@ local SKIP_WRAP_FUNCTIONS = {
 }
 
 local wrapped_fn_marker = setmetatable({}, { __mode = "k" })
-local orig_fn_by_wrapper = setmetatable({}, { __mode = "k" })
-local orig_to_default_wrapper = setmetatable({}, { __mode = "k" })
-local wrapped_env_map = setmetatable({}, { __mode = "k" })
+local orig_fn_by_wrapper = setmetatable({}, { __mode = "kv" })
+local orig_to_default_wrapper = setmetatable({}, { __mode = "kv" })
+local orig_to_true_wrapper = setmetatable({}, { __mode = "kv" })
+local wrapped_env_map = setmetatable({}, { __mode = "kv" })
+
+local EXCLUDED_INFRA_SCRIPTS = {
+    gp_blackbox   = true,
+    gp_safe_guard = true,
+    gp_failover   = true,
+    gp_error_log  = true,
+}
+
+local function is_gp_module_prefix(name)
+    if type(name) ~= "string" then return false end
+    return string.sub(name, 1, 3) == "gp_" or string.sub(name, 1, 6) == "ui_gp_"
+end
+
+local function get_cb_registry()
+    local reg = rawget(_G, "__gp_cb_registry")
+    if type(reg) ~= "table" then
+        reg = {
+            pinned_names        = {},
+            orig_script_by_fn   = setmetatable({}, { __mode = "kv" }),
+            wrapper_orig_fn     = setmetatable({}, { __mode = "kv" }),
+            wrapper_orig_script = setmetatable({}, { __mode = "kv" }),
+            wrapper_kind        = setmetatable({}, { __mode = "kv" }),
+            sg_by_cb            = {},
+            bb_by_cb            = {},
+        }
+        _G.__gp_cb_registry = reg
+    end
+    return reg
+end
+
+local function pin_reg_str(reg, s)
+    if type(s) == "string" and s ~= "" then
+        reg.pinned_names[s] = s
+    end
+    return s
+end
+
+local function detect_raw_script_name(raw_fn)
+    if type(raw_fn) ~= "function" then return "" end
+    local ok_env, env = pcall(getfenv, raw_fn)
+    if ok_env and type(env) == "table" and not rawequal(env, _G) then
+        local sn_fn = rawget(env, "script_name")
+        if type(sn_fn) == "function" then
+            local ok_sn, sname = pcall(sn_fn)
+            if ok_sn and type(sname) == "string" and sname ~= "" then
+                return sname
+            end
+        end
+    end
+    if type(debug) == "table" and type(debug.getinfo) == "function" then
+        local ok_i, info = pcall(debug.getinfo, raw_fn, "S")
+        if ok_i and type(info) == "table" then
+            local raw_src = tostring(info.short_src or info.source or "")
+            raw_src = string.gsub(raw_src, "^@", "")
+            local base = string.match(raw_src, "([^/\\]+)$") or raw_src
+            local mod_name = string.match(base, "^([^%.]+)") or base
+            if mod_name ~= "" and mod_name ~= "=[C]" and string.sub(mod_name, 1, 1) ~= "[" then
+                return mod_name
+            end
+        end
+    end
+    return ""
+end
+
+local function resolve_orig_fn_and_script(fn)
+    if type(fn) ~= "function" then return fn, "" end
+    local reg = get_cb_registry()
+    local cur = fn
+    local seen = nil
+    local sname = reg.wrapper_orig_script[cur] or reg.orig_script_by_fn[cur]
+    for _ = 1, 8 do
+        local next_fn = reg.wrapper_orig_fn[cur] or orig_fn_by_wrapper[cur]
+        if type(next_fn) ~= "function" or rawequal(next_fn, cur) then
+            break
+        end
+        if not seen then seen = {} end
+        if seen[next_fn] then break end
+        seen[next_fn] = true
+        cur = next_fn
+        if not sname or sname == "" then
+            sname = reg.wrapper_orig_script[cur] or reg.orig_script_by_fn[cur]
+        end
+    end
+    if not sname or sname == "" then
+        sname = detect_raw_script_name(cur)
+        if sname ~= "" then
+            reg.orig_script_by_fn[cur] = pin_reg_str(reg, sname)
+        end
+    end
+    return cur, sname
+end
+
+local function record_cb_wrapper_in_registry(wrapper, input_fn, orig_fn, orig_script_name, kind, cb_key)
+    local reg = get_cb_registry()
+    if type(orig_fn) == "function" and type(orig_script_name) == "string" and orig_script_name ~= "" then
+        pin_reg_str(reg, orig_script_name)
+        reg.orig_script_by_fn[orig_fn] = orig_script_name
+        reg.wrapper_orig_script[wrapper] = orig_script_name
+    end
+    reg.wrapper_orig_fn[wrapper] = input_fn
+    reg.wrapper_kind[wrapper] = pin_reg_str(reg, kind)
+    if cb_key then
+        local bucket = (kind == "blackbox") and reg.bb_by_cb or reg.sg_by_cb
+        local by_cb = bucket[cb_key]
+        if not by_cb then
+            by_cb = setmetatable({}, { __mode = "kv" })
+            bucket[cb_key] = by_cb
+        end
+        by_cb[orig_fn] = wrapper
+        if type(input_fn) == "function" and not rawequal(input_fn, orig_fn) then
+            by_cb[input_fn] = wrapper
+        end
+    end
+end
+
+local MAX_ERROR_BUCKETS = 128
 
 local state = {
     enabled              = true,
@@ -196,11 +372,13 @@ local state = {
     suppressed_logs      = 0,
     failover_notified    = 0,
     error_log_notified   = 0,
+    blackbox_notified    = 0,
     last_error_tag       = "",
     last_error_msg       = "",
     last_error_ms        = -1,
     last_error_frame     = -1,
     error_buckets        = {},
+    bucket_keys          = {},
 }
 
 function get_now_ms()
@@ -234,6 +412,9 @@ function resolve_fallback(tag, custom_fallback)
         return custom_fallback
     end
     local fb = FALLBACK_RETURNS[tostring(tag or "")]
+    if rawequal(fb, EMPTY_TABLE_FALLBACK) then
+        return {}
+    end
     if fb ~= nil then
         return fb
     end
@@ -261,19 +442,53 @@ function emit_guard_log(tag, err_str, count, suppressed_since_last)
     return msg
 end
 
-function notify_companions(tag, err_str, info)
-    if state.in_notify then
-        state.reentrant_skips = state.reentrant_skips + 1
-        return false
-    end
-    state.in_notify = true
+local SCREEN_ADAPTER_PREFIXES = {
+    { prefix = "gp_pda",             screen = "pda" },
+    { prefix = "gp_workshop",        screen = "workshop" },
+    { prefix = "gp_inv_rework",      screen = "inv" },
+    { prefix = "gp_inv_pause",       screen = "inv" },
+    { prefix = "gp_inv_highlight",   screen = "inv" },
+    { prefix = "gp_inv",             screen = "inv" },
+    { prefix = "gp_sys_dialogs",     screen = "sys_dialogs" },
+    { prefix = "gp_menu_dialogs",    screen = "sys_dialogs" },
+    { prefix = "gp_companions_furn", screen = "companions" },
+    { prefix = "gp_companions",      screen = "companions" },
+    { prefix = "gp_hideout",         screen = "hideout" },
+    { prefix = "gp_progression",     screen = "progression" },
+    { prefix = "gp_new_game",        screen = "new_game" },
+    { prefix = "gp_qaw_patch",       screen = "qaw" },
+    { prefix = "gp_qaw_picker",      screen = "qaw" },
+    { prefix = "gp_qaw_tabs",        screen = "qaw" },
+    { prefix = "gp_qaw_fallback_arm", screen = "qaw" },
+    { prefix = "gp_qaw_fallback",     screen = "qaw" },
+    { prefix = "ui_gp_qaw_settings",  screen = "qaw" },
+    { prefix = "gp_qaw",              screen = "qaw" },
+    { prefix = "gp_cfa_fallback",     screen = "inv" },
+    { prefix = "ui_gp_inv_footer",    screen = "inv" },
+    { prefix = "gp_ui_generic",       screen = "generic" },
+}
 
-    local mod_name, fn_name = string.match(tostring(tag or ""), "^([^%.]+)%.")
+function resolve_error_scope(tag)
+    local s = tostring(tag or "")
+    if string.sub(s, 1, 6) == "timer:" then
+        s = string.sub(s, 7)
+    end
+    local mod = string.match(s, "^([^%.@:]+)") or s
+    for _, entry in ipairs(SCREEN_ADAPTER_PREFIXES) do
+        if mod == entry.prefix then
+            return "screen", entry.screen
+        end
+    end
+    return "core", nil
+end
+
+local function notify_companions_inner(tag, err_str, info)
+    local raw_tag = tostring(tag or "")
+    local norm_tag = (string.sub(raw_tag, 1, 6) == "timer:") and string.sub(raw_tag, 7) or raw_tag
+    local mod_name, fn_name = string.match(norm_tag, "^([^%.@:]+)[%.@:](.+)$")
     if not mod_name then
-        mod_name = tostring(tag or "unknown")
-        fn_name = tostring(tag or "unknown")
-    else
-        fn_name = string.match(tostring(tag or ""), "^[^%.]+%.(.+)$") or tostring(tag)
+        mod_name = raw_tag ~= "" and raw_tag or "unknown"
+        fn_name = mod_name
     end
 
     -- 1. Forward to gp_error_log if present (Step S3)
@@ -296,6 +511,12 @@ function notify_companions(tag, err_str, info)
         end
     end
 
+    local scope, screen_id = resolve_error_scope(tag)
+    if type(info) == "table" then
+        info.scope = scope
+        info.screen_id = screen_id
+    end
+
     -- 2. Forward to gp_failover if present (Step S2)
     local fail_mod = rawget(_G, "gp_failover")
     if type(fail_mod) == "table" then
@@ -304,7 +525,7 @@ function notify_companions(tag, err_str, info)
         for _, mname in ipairs(candidate_fns) do
             local fn = unwrap_handler(rawget(fail_mod, mname))
             if type(fn) == "function" then
-                local ok = pcall(fn, tag, err_str, info, mod_name, fn_name)
+                local ok = pcall(fn, tag, err_str, info, mod_name, fn_name, scope, screen_id)
                 if ok then
                     notified = true
                     break
@@ -316,21 +537,42 @@ function notify_companions(tag, err_str, info)
         end
     end
 
-    state.in_notify = false
+    -- 3. Forward to gp_blackbox if present (deep profiler & traceback archive)
+    local bb_mod = rawget(_G, "gp_blackbox")
+    if type(bb_mod) == "table" then
+        local bb_fn = unwrap_handler(rawget(bb_mod, "on_lua_error"))
+        if type(bb_fn) == "function" then
+            local err_sum = (type(info) == "table" and info.err_summary) or err_str
+            local tb_full = (type(info) == "table" and info.traceback) or err_str
+            local ok_bb = pcall(bb_fn, tag, err_sum, tb_full, info)
+            if ok_bb then
+                state.blackbox_notified = state.blackbox_notified + 1
+            end
+        end
+    end
     return true
 end
 
-function record_caught_error(tag, raw_err)
-    if state.in_record then
-        state.total_errors = state.total_errors + 1
+function notify_companions(tag, err_str, info)
+    if state.in_notify then
         state.reentrant_skips = state.reentrant_skips + 1
-        return nil
+        return false
     end
-    state.in_record = true
+    state.in_notify = true
+    local ok, res = pcall(notify_companions_inner, tag, err_str, info)
+    state.in_notify = false
+    if not ok then
+        return false
+    end
+    return res
+end
+
+local function record_caught_error_inner(tag, raw_err)
     local now_ms = get_now_ms()
     local now_frame = get_now_frame()
     local err_str = tostring(raw_err or "unknown_error")
-    local key = tostring(tag or "unknown") .. "|" .. err_str
+    local first_line = string.match(err_str, "^([^\r\n]+)") or err_str
+    local key = tostring(tag or "unknown") .. "|" .. first_line
 
     state.total_errors = state.total_errors + 1
     state.last_error_tag = tostring(tag or "unknown")
@@ -340,9 +582,18 @@ function record_caught_error(tag, raw_err)
 
     local b = state.error_buckets[key]
     if not b then
+        if #state.bucket_keys >= MAX_ERROR_BUCKETS then
+            local oldest_key = table.remove(state.bucket_keys, 1)
+            if oldest_key ~= nil then
+                state.error_buckets[oldest_key] = nil
+            end
+        end
+        state.bucket_keys[#state.bucket_keys + 1] = key
         b = {
             tag = tostring(tag or "unknown"),
             err = err_str,
+            err_summary = first_line,
+            traceback = err_str,
             count = 0,
             suppressed = 0,
             first_ms = now_ms,
@@ -367,7 +618,7 @@ function record_caught_error(tag, raw_err)
     end
 
     if should_log then
-        emit_guard_log(b.tag, b.err, b.count, b.suppressed)
+        emit_guard_log(b.tag, b.err_summary, b.count, b.suppressed)
         b.last_log_ms = now_ms
         b.suppressed = 0
     else
@@ -375,17 +626,32 @@ function record_caught_error(tag, raw_err)
         state.suppressed_logs = state.suppressed_logs + 1
     end
 
-    local info = {
+    return {
         tag = b.tag,
         err = b.err,
+        err_summary = b.err_summary,
+        traceback = b.traceback,
         count = b.count,
         suppressed = b.suppressed,
         time_ms = now_ms,
         frame = now_frame,
     }
+end
+
+function record_caught_error(tag, raw_err)
+    if state.in_record then
+        state.total_errors = state.total_errors + 1
+        state.reentrant_skips = state.reentrant_skips + 1
+        return nil
+    end
+    state.in_record = true
+    local ok, info = pcall(record_caught_error_inner, tag, raw_err)
     state.in_record = false
+    if not ok or not info then
+        return nil
+    end
     if not state.in_notify then
-        notify_companions(b.tag, b.err, info)
+        notify_companions(info.tag, info.err, info)
     else
         state.reentrant_skips = state.reentrant_skips + 1
     end
@@ -408,6 +674,19 @@ local function finish_wrapped_pcall(tag, custom_fallback, ok, ...)
     return ...
 end
 
+local function safe_traceback_err(err)
+    local msg = tostring(err or "unknown_error")
+    if type(debug) == "table" and type(debug.traceback) == "function" then
+        return debug.traceback(msg, 2)
+    end
+    return msg
+end
+
+local function xpcall_with_args(fn, ...)
+    -- LuaJIT 2.0.4 natively passes varargs through xpcall with zero table/closure allocations
+    return xpcall(fn, safe_traceback_err, ...)
+end
+
 function safe_call(tag, fn, ...)
     if type(fn) ~= "function" then
         return false, resolve_fallback(tag, nil)
@@ -415,29 +694,42 @@ function safe_call(tag, fn, ...)
     if not state.enabled then
         return true, fn(...)
     end
-    return finish_safe_call(tag, pcall(fn, ...))
+    return finish_safe_call(tag, xpcall_with_args(fn, ...))
 end
 
 function wrap_handler(tag, fn, custom_fallback)
     if type(fn) ~= "function" then
         return fn
     end
-    if wrapped_fn_marker[fn] then
-        return fn
-    end
-    if custom_fallback == nil and orig_to_default_wrapper[fn] then
-        return orig_to_default_wrapper[fn]
+    local input_fn = fn
+    if custom_fallback == true then
+        while wrapped_fn_marker[fn] do
+            local u = unwrap_handler(fn)
+            if type(u) ~= "function" or rawequal(u, fn) then break end
+            fn = u
+        end
+        if orig_to_true_wrapper[fn] then
+            return orig_to_true_wrapper[fn]
+        end
+    else
+        if wrapped_fn_marker[fn] then
+            return fn
+        end
+        if custom_fallback == nil and orig_to_default_wrapper[fn] then
+            return orig_to_default_wrapper[fn]
+        end
     end
 
-    -- Save the environment of `fn` (module table `this` in X-Ray) before wrapping
-    local ok_env, fn_env = pcall(getfenv, fn)
+    local orig_fn, orig_sname = resolve_orig_fn_and_script(fn)
+    -- Save the environment of `orig_fn` (module table `this` in X-Ray) before wrapping
+    local ok_env, fn_env = pcall(getfenv, orig_fn)
     local has_mod_env = (ok_env and type(fn_env) == "table" and not rawequal(fn_env, _G))
 
     local wrapper = function(...)
         if not state.enabled then
             return fn(...)
         end
-        return finish_wrapped_pcall(tag, custom_fallback, pcall(fn, ...))
+        return finish_wrapped_pcall(tag, custom_fallback, xpcall_with_args(fn, ...))
     end
 
     if has_mod_env then
@@ -446,7 +738,10 @@ function wrap_handler(tag, fn, custom_fallback)
 
     wrapped_fn_marker[wrapper] = tostring(tag or "handler")
     orig_fn_by_wrapper[wrapper] = fn
-    if custom_fallback == nil then
+    record_cb_wrapper_in_registry(wrapper, input_fn, orig_fn, orig_sname, "safe_guard", nil)
+    if custom_fallback == true then
+        orig_to_true_wrapper[fn] = wrapper
+    elseif custom_fallback == nil then
         orig_to_default_wrapper[fn] = wrapper
     end
     state.wrapped_count = state.wrapped_count + 1
@@ -464,23 +759,65 @@ function unwrap_handler(fn)
     return fn
 end
 
+function get_wrapper_meta(fn)
+    if type(fn) ~= "function" then return nil end
+    local reg = get_cb_registry()
+    local kind = reg.wrapper_kind[fn]
+    if not kind and not wrapped_fn_marker[fn] and not orig_fn_by_wrapper[fn] then
+        return nil
+    end
+    local orig_fn, orig_sname = resolve_orig_fn_and_script(fn)
+    return {
+        orig_fn = orig_fn,
+        orig_script_name = orig_sname,
+        kind = kind or "safe_guard",
+    }
+end
+
 function is_gp_function(fn)
     if type(fn) ~= "function" then
         return false, nil
     end
+    local reg = get_cb_registry()
+    local orig_fn, orig_sname = resolve_orig_fn_and_script(fn)
+    local wkind = reg.wrapper_kind[fn]
+    if wkind == "blackbox" or (wkind ~= nil and wkind ~= "safe_guard") then
+        if type(orig_sname) == "string" and orig_sname ~= "" then
+            if EXCLUDED_INFRA_SCRIPTS[orig_sname] then
+                return false, nil
+            end
+            if is_gp_module_prefix(orig_sname) then
+                return true, orig_sname
+            end
+        end
+        return false, nil
+    end
     if wrapped_fn_marker[fn] then
+        local tag_s = tostring(wrapped_fn_marker[fn])
+        local mod_s = string.match(tag_s, "^([^%.@:]+)") or tag_s
+        if EXCLUDED_INFRA_SCRIPTS[mod_s] then
+            return false, nil
+        end
         return true, wrapped_fn_marker[fn]
     end
-    local env = wrapped_env_map[fn]
+    local env = wrapped_env_map[orig_fn] or wrapped_env_map[fn]
     if not env then
-        local ok_env, e = pcall(getfenv, fn)
+        local ok_env, e = pcall(getfenv, orig_fn)
         if ok_env then env = e end
     end
     if type(env) == "table" and type(rawget(env, "script_name")) == "function" then
         local ok_sn, sname = pcall(rawget(env, "script_name"))
-        if ok_sn and type(sname) == "string" and string.sub(sname, 1, 3) == "gp_" then
-            return true, sname
+        if ok_sn and type(sname) == "string" then
+            if EXCLUDED_INFRA_SCRIPTS[sname] then
+                return false, nil
+            end
+            if is_gp_module_prefix(sname) then
+                return true, sname
+            end
         end
+    end
+    if type(orig_sname) == "string" and not EXCLUDED_INFRA_SCRIPTS[orig_sname] and is_gp_module_prefix(orig_sname) then
+        return true, orig_sname
     end
     return false, nil
 end
@@ -514,7 +851,7 @@ function wrap_class_methods(mod_name, mod_tbl)
 end
 
 function guard_module(mod_name, mod_tbl_opt)
-    if type(mod_name) ~= "string" or mod_name == "gp_safe_guard" or mod_name == "gp_error_log" or mod_name == "gp_failover" then
+    if type(mod_name) ~= "string" or mod_name == "gp_safe_guard" or mod_name == "gp_error_log" or mod_name == "gp_failover" or mod_name == "gp_blackbox" then
         return 0
     end
     local mod_tbl = mod_tbl_opt or rawget(_G, mod_name)
@@ -552,13 +889,18 @@ function install_callback_and_timer_guards()
                 if is_gp then
                     local cb_key = tostring(name or "cb")
                     if not state.cb_wrapper_map[cb_key] then
-                        state.cb_wrapper_map[cb_key] = setmetatable({}, { __mode = "k" })
+                        state.cb_wrapper_map[cb_key] = setmetatable({}, { __mode = "kv" })
                     end
+                    local orig_fn = resolve_orig_fn_and_script(fn_or_obj)
                     local existing = state.cb_wrapper_map[cb_key][fn_or_obj]
                     if not existing then
                         local tag = tostring(src_tag) .. "@" .. cb_key
                         existing = wrap_handler(tag, fn_or_obj)
                         state.cb_wrapper_map[cb_key][fn_or_obj] = existing
+                        if not rawequal(orig_fn, fn_or_obj) then
+                            state.cb_wrapper_map[cb_key][orig_fn] = existing
+                        end
+                        record_cb_wrapper_in_registry(existing, fn_or_obj, orig_fn, src_tag, "safe_guard", cb_key)
                     end
                     return orig_reg(name, existing)
                 end
@@ -574,11 +916,39 @@ function install_callback_and_timer_guards()
         state.orig_unreg_cb = orig_unreg
         local unreg_hook = function(name, fn_or_obj)
             local cb_key = tostring(name or "cb")
-            local map = state.cb_wrapper_map[cb_key]
-            local wrapped = (type(fn_or_obj) == "function" and map and map[fn_or_obj]) or nil
-            if wrapped then
-                map[fn_or_obj] = nil
-                orig_unreg(name, wrapped)
+            if type(fn_or_obj) == "function" then
+                local reg = get_cb_registry()
+                local orig_fn = resolve_orig_fn_and_script(fn_or_obj)
+                local to_unreg = {}
+                local map = state.cb_wrapper_map[cb_key]
+                if map then
+                    if map[fn_or_obj] then
+                        to_unreg[map[fn_or_obj]] = true
+                        map[fn_or_obj] = nil
+                    end
+                    if not rawequal(orig_fn, fn_or_obj) and map[orig_fn] then
+                        to_unreg[map[orig_fn]] = true
+                        map[orig_fn] = nil
+                    end
+                end
+                for _, bucket in ipairs({ reg.sg_by_cb, reg.bb_by_cb }) do
+                    local bmap = bucket[cb_key]
+                    if bmap then
+                        if bmap[orig_fn] then
+                            to_unreg[bmap[orig_fn]] = true
+                            bmap[orig_fn] = nil
+                        end
+                        if not rawequal(orig_fn, fn_or_obj) and bmap[fn_or_obj] then
+                            to_unreg[bmap[fn_or_obj]] = true
+                            bmap[fn_or_obj] = nil
+                        end
+                    end
+                end
+                for w in pairs(to_unreg) do
+                    if not rawequal(w, fn_or_obj) then
+                        orig_unreg(name, w)
+                    end
+                end
             end
             return orig_unreg(name, fn_or_obj)
         end
@@ -593,7 +963,7 @@ function install_callback_and_timer_guards()
             if type(fn) == "function" then
                 local ev_str = tostring(ev_id or "")
                 local is_gp, src_tag = is_gp_function(fn)
-                if string.sub(ev_str, 1, 3) == "gp_" or is_gp then
+                if is_gp_module_prefix(ev_str) or is_gp then
                     local tag = string.format("timer:%s:%s", ev_str ~= "" and ev_str or tostring(src_tag or "gp"), tostring(act_id or "act"))
                     -- For CreateTimeEvent, returning `true` on error removes the faulty timer so it does not hang/spam every frame!
                     local guarded_timer = wrap_handler(tag, fn, true)
@@ -608,6 +978,78 @@ function install_callback_and_timer_guards()
 
     state.hooks_installed = true
     return true
+end
+
+local function collect_axr_callback_tables()
+    local tables = {}
+    local seen = {}
+    local function add_tbl(t)
+        if type(t) == "table" and not seen[t] then
+            seen[t] = true
+            tables[#tables + 1] = t
+        end
+    end
+    local axr = rawget(_G, "axr_main")
+    if type(axr) ~= "table" then
+        return tables
+    end
+    add_tbl(rawget(axr, "intercepts"))
+    add_tbl(rawget(axr, "callbacks"))
+    if type(axr.callback_set) == "function" and type(debug) == "table" and type(debug.getupvalue) == "function" then
+        for i = 1, 16 do
+            local ok_u, uname, uval = pcall(debug.getupvalue, axr.callback_set, i)
+            if not ok_u or not uname then break end
+            if (uname == "intercepts" or uname == "callbacks") and type(uval) == "table" then
+                add_tbl(uval)
+            end
+        end
+    end
+    return tables
+end
+
+function retro_guard_axr_callbacks()
+    local tbls = collect_axr_callback_tables()
+    local count = 0
+    for _, root_tbl in ipairs(tbls) do
+        for cb_name, cb_tbl in pairs(root_tbl) do
+            if type(cb_tbl) == "table" then
+                local cb_key = tostring(cb_name or "cb")
+                local to_replace = {}
+                for fn_k, flag_v in pairs(cb_tbl) do
+                    if type(fn_k) == "function" and not wrapped_fn_marker[fn_k] then
+                        local is_gp, src_tag = is_gp_function(fn_k)
+                        if is_gp then
+                            to_replace[#to_replace + 1] = {
+                                fn = fn_k,
+                                val = flag_v,
+                                src_tag = src_tag,
+                            }
+                        end
+                    end
+                end
+                for _, item in ipairs(to_replace) do
+                    local orig_fn = resolve_orig_fn_and_script(item.fn)
+                    if not state.cb_wrapper_map[cb_key] then
+                        state.cb_wrapper_map[cb_key] = setmetatable({}, { __mode = "kv" })
+                    end
+                    local w_sg = state.cb_wrapper_map[cb_key][item.fn]
+                    if not w_sg then
+                        local tag = tostring(item.src_tag or "gp") .. "@" .. cb_key
+                        w_sg = wrap_handler(tag, item.fn)
+                        state.cb_wrapper_map[cb_key][item.fn] = w_sg
+                        if not rawequal(orig_fn, item.fn) then
+                            state.cb_wrapper_map[cb_key][orig_fn] = w_sg
+                        end
+                        record_cb_wrapper_in_registry(w_sg, item.fn, orig_fn, item.src_tag, "safe_guard", cb_key)
+                    end
+                    cb_tbl[item.fn] = nil
+                    cb_tbl[w_sg] = item.val
+                    count = count + 1
+                end
+            end
+        end
+    end
+    return count
 end
 
 function uninstall_callback_and_timer_guards()
@@ -630,14 +1072,25 @@ function uninstall_callback_and_timer_guards()
     return true
 end
 
-function guard_all_modules()
+local function resolve_target_module(mod_name, allow_autoload)
+    local mod_tbl = rawget(_G, mod_name)
+    if mod_tbl == nil and allow_autoload == true then
+        mod_tbl = _G[mod_name]
+    end
+    return mod_tbl
+end
+
+function guard_all_modules(allow_autoload)
     local total = 0
     for _, mod_name in ipairs(TARGET_MODULES) do
-        total = total + guard_module(mod_name)
+        local ok_m, mod_tbl = pcall(resolve_target_module, mod_name, allow_autoload == true)
+        if ok_m and type(mod_tbl) == "table" then
+            total = total + guard_module(mod_name, mod_tbl)
+        end
     end
     -- Also discover any newly added `gp_*.script` tables in `_G` (excluding companion armor modules gp_failover / gp_error_log)
     for k, v in pairs(_G) do
-        if type(k) == "string" and (string.sub(k, 1, 3) == "gp_" or string.sub(k, 1, 6) == "ui_gp_") and k ~= "gp_safe_guard" and k ~= "gp_error_log" and k ~= "gp_failover" and type(v) == "table" then
+        if type(k) == "string" and (string.sub(k, 1, 3) == "gp_" or string.sub(k, 1, 6) == "ui_gp_") and k ~= "gp_safe_guard" and k ~= "gp_error_log" and k ~= "gp_failover" and k ~= "gp_blackbox" and type(v) == "table" then
             if rawget(v, "script_name") ~= nil or rawget(v, "on_game_start") ~= nil or rawget(v, "selftest") ~= nil or rawget(v, "install") ~= nil then
                 total = total + guard_module(k, v)
             end
@@ -662,7 +1115,7 @@ end
 
 function get_status_summary()
     return string.format(
-        "enabled=%s;hooks=%s;wrapped=%d;errors=%d;suppressed=%d;failover_notified=%d;error_log_notified=%d;last_tag=%s",
+        "enabled=%s;hooks=%s;wrapped=%d;errors=%d;suppressed=%d;failover_notified=%d;error_log_notified=%d;blackbox_notified=%d;last_tag=%s",
         state.enabled and "1" or "0",
         state.hooks_installed and "1" or "0",
         state.wrapped_count,
@@ -670,6 +1123,7 @@ function get_status_summary()
         state.suppressed_logs,
         state.failover_notified,
         state.error_log_notified,
+        state.blackbox_notified,
         state.last_error_tag ~= "" and state.last_error_tag or "none"
     )
 end
@@ -682,15 +1136,23 @@ function reset_stats()
     state.suppressed_logs = 0
     state.failover_notified = 0
     state.error_log_notified = 0
+    state.blackbox_notified = 0
     state.last_error_tag = ""
     state.last_error_msg = ""
     state.last_error_ms = -1
     state.last_error_frame = -1
     state.error_buckets = {}
+    state.bucket_keys = {}
+end
+
+function install()
+    guard_all_modules(true)
+    retro_guard_axr_callbacks()
+    return true
 end
 
 function on_game_start()
-    guard_all_modules()
+    return install()
 end
 
 --===========================================================================
@@ -715,7 +1177,8 @@ function selftest()
     -- 1. Verify all loaded gp_* modules have their entry points wrapped
     check(state.hooks_installed == true, "hooks_installed")
     check(state.wrapped_count > 0, "wrapped_count_positive")
-    if type(_G.gp_bridge) == "table" and type(_G.gp_bridge.cursor_dpad_snap) == "function" then
+    local _sgb = rawget(_G, "gp_bridge")
+    if type(_sgb) == "table" and type(_sgb.cursor_dpad_snap) == "function" then
         check(is_wrapped(_G.gp_bridge.cursor_dpad_snap), "gp_bridge_cursor_dpad_snap_wrapped")
     end
 
@@ -813,5 +1276,5 @@ function selftest()
     return "PASS"
 end
 
--- Install guards immediately at script load time so any module already in _G is armored right away
-guard_all_modules()
+-- Install guards immediately at script load time so any module already in _G is armored right away (no VFS autoload in Main Menu)
+guard_all_modules(false)

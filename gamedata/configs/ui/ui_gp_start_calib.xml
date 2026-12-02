@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<w>
+	<!-- First-launch calibration modal window (16:9 base on 1024x768 grid) -->
+	<backdrop x="0" y="0" width="1024" height="768" stretch="1">
+		<texture r="8" g="9" b="11" a="195">ui_gp_white</texture>
+	</backdrop>
+
+	<panel x="182" y="169" width="660" height="430">
+		<texture>ui_inGame2_servers_list_frame</texture>
+	</panel>
+
+	<header_bar x="16" y="12" width="628" height="26">
+		<texture a="170">ui_inGame2_servers_list_button</texture>
+	</header_bar>
+	<header_text x="16" y="13" width="628" height="24">
+		<text r="240" g="240" b="240" font="letterica18" align="c" vert_align="c">ui_gp_sc_title</text>
+	</header_text>
+	<device_dot x="206" y="48" width="6" height="8" stretch="1">
+		<texture r="110" g="220" b="130" a="255">ui_gp_white</texture>
+	</device_dot>
+	<device_text x="220" y="42" width="390" height="20">
+		<text r="195" g="212" b="195" font="letterica16" align="l" vert_align="c"/>
+	</device_text>
+
+	<body_frame x="16" y="70" width="628" height="270">
+		<texture>ui_inGame2_servers_list_frame</texture>
+	</body_frame>
+
+	<!-- Left stick -->
+	<lbl_ls x="40" y="82" width="190" height="20">
+		<text r="210" g="210" b="210" font="letterica16" align="c" vert_align="c">ui_gp_sc_ls</text>
+	</lbl_ls>
+	<ls_box x="79" y="108" width="113" height="150" stretch="1">
+		<texture r="18" g="20" b="24" a="230">ui_gp_white</texture>
+	</ls_box>
+	<ls_dz x="118" y="166" width="34" height="34" stretch="1">
+		<texture r="80" g="90" b="105" a="95">ui_gp_white</texture>
+	</ls_dz>
+	<ls_ch_h x="79" y="183" width="113" height="1" stretch="1">
+		<texture r="110" g="118" b="128" a="140">ui_gp_white</texture>
+	</ls_ch_h>
+	<ls_ch_v x="135" y="108" width="1" height="150" stretch="1">
+		<texture r="110" g="118" b="128" a="140">ui_gp_white</texture>
+	</ls_ch_v>
+	<ls_dot x="131" y="177" width="9" height="12" stretch="1">
+		<texture r="245" g="245" b="245" a="255">ui_gp_white</texture>
+	</ls_dot>
+	<ls_val x="40" y="266" width="190" height="20">
+		<text r="185" g="185" b="185" font="letterica16" align="c" vert_align="c"/>
+	</ls_val>
+
+	<!-- Right stick -->
+	<lbl_rs x="230" y="82" width="190" height="20">
+		<text r="210" g="210" b="210" font="letterica16" align="c" vert_align="c">ui_gp_sc_rs</text>
+	</lbl_rs>
+	<rs_box x="269" y="108" width="113" height="150" stretch="1">
+		<texture r="18" g="20" b="24" a="230">ui_gp_white</texture>
+	</rs_box>
+	<rs_dz x="308" y="166" width="34" height="34" stretch="1">
+		<texture r="80" g="90" b="105" a="95">ui_gp_white</texture>
+	</rs_dz>
+	<rs_ch_h x="269" y="183" width="113" height="1" stretch="1">
+		<texture r="110" g="118" b="128" a="140">ui_gp_white</texture>
+	</rs_ch_h>
+	<rs_ch_v x="325" y="108" width="1" height="150" stretch="1">
+		<texture r="110" g="118" b="128" a="140">ui_gp_white</texture>
+	</rs_ch_v>
+	<rs_dot x="321" y="177" width="9" height="12" stretch="1">
+		<texture r="245" g="245" b="245" a="255">ui_gp_white</texture>
+	</rs_dot>
+	<rs_val x="230" y="266" width="190" height="20">
+		<text r="185" g="185" b="185" font="letterica16" align="c" vert_align="c"/>
+	</rs_val>
+
+	<!-- Triggers LT / RT (two vertical bars side-by-side) -->
+	<lbl_lt x="482" y="82" width="36" height="20">
+		<text r="210" g="210" b="210" font="letterica16" align="c" vert_align="c">ui_gp_sc_lt</text>
+	</lbl_lt>
+	<lt_bar x="486" y="108" width="28" height="150" stretch="1">
+		<texture r="16" g="18" b="22" a="220">ui_gp_white</texture>
+	</lt_bar>
+	<lt_fill x="486" y="258" width="28" height="0" stretch="1">
+		<texture r="210" g="170" b="90" a="240">ui_gp_white</texture>
+	</lt_fill>
+	<lt_val x="478" y="266" width="44" height="20">
+		<text r="185" g="185" b="185" font="letterica16" align="c" vert_align="c"/>
+	</lt_val>
+
+	<lbl_rt x="528" y="82" width="36" height="20">
+		<text r="210" g="210" b="210" font="letterica16" align="c" vert_align="c">ui_gp_sc_rt</text>
+	</lbl_rt>
+	<rt_bar x="532" y="108" width="28" height="150" stretch="1">
+		<texture r="16" g="18" b="22" a="220">ui_gp_white</texture>
+	</rt_bar>
+	<rt_fill x="532" y="258" width="28" height="0" stretch="1">
+		<texture r="210" g="170" b="90" a="240">ui_gp_white</texture>
+	</rt_fill>
+	<rt_val x="524" y="266" width="44" height="20">
+		<text r="185" g="185" b="185" font="letterica16" align="c" vert_align="c"/>
+	</rt_val>
+
+	<trig_hint x="428" y="294" width="190" height="36">
+		<text r="170" g="170" b="170" font="letterica16" align="c" vert_align="t" complex_mode="1">ui_gp_sc_trig_hint</text>
+	</trig_hint>
+
+	<footer_hint x="24" y="348" width="612" height="24">
+		<text r="195" g="195" b="195" font="letterica16" align="c" vert_align="c" complex_mode="1">ui_gp_sc_hint</text>
+	</footer_hint>
+
+	<btn_done x="186" y="382" width="136" height="30" stretch="1">
+		<texture>ui_button_ordinary</texture>
+		<text font="letterica16" align="c" vert_align="c">ui_gp_sc_done</text>
+	</btn_done>
+	<btn_done_icon x="198" y="389" width="12" height="16" stretch="1"/>
+
+	<btn_skip x="338" y="382" width="136" height="30" stretch="1">
+		<texture>ui_button_ordinary</texture>
+		<text font="letterica16" align="c" vert_align="c">ui_gp_sc_skip</text>
+	</btn_skip>
+	<btn_skip_icon x="350" y="389" width="12" height="16" stretch="1"/>
+</w>

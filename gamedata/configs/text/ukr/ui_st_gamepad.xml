@@ -117,14 +117,17 @@
 	<string id="ui_mm_control_gamepad_x_target_angle_desc">
 		<text>Наскільки близько до підказки (сховок, тіло, НПС, двері) має бути приціл, щоб коротке X не перезаряджало зброю. 0 = лише точно на підказці. Лише для геймпада: у цьому радіусі підказка гри та Dot Marks уже показують об'єкт, X/F його використовують без точного наведення. З мишею та клавіатурою все як в оригіналі.</text>
 	</string>
-	<string id="ui_mm_control_gamepad_ammo_wheel_max_types">
-		<text>Колесо набоїв: максимум видів набоїв</text>
-	</string>
-	<string id="ui_mm_control_gamepad_ammo_wheel_max_types_desc">
-		<text>Скільки підхожих видів набоїв показувати в колесі набоїв для поточної зброї (від 1 до 6, за замовчуванням 3). Колесо набоїв увімкнене за замовчуванням. Якщо підхожих набоїв більше цього числа, спочатку показується зараз заряджений тип, а потім набої з рюкзака та споряджених магазинів за спаданням кількості.</text>
-	</string>
 	<string id="ui_mm_desc_gamepad_qaw_warn">
 		<text>Попередження під час встановлення: наше колесо швидкого доступу замінює Quick Action Wheel від HarukaSai та G.A.M.M.A. Quick Action Wheel Balance. Вимкніть обидва зовнішні моди колеса в Mod Organizer 2.</text>
+	</string>
+	<string id="ui_mm_desc_gamepad_unavailable_b2">
+		<text>Керування з геймпада зараз вимкнено: ця збірка гри ще не підтримується модом, тому ввімкнено безпечний режим без втручання у гру. Клавіатура й миша працюють як зазвичай. Звіт для розробника збережено у файлі appdata\gp_universal_diag.log.</text>
+	</string>
+	<string id="ui_mm_desc_gamepad_unavailable_dll">
+		<text>Керування з геймпада зараз недоступне: не вдалося завантажити модуль геймпада з папки мода (gamedata\plugins\win64\gp_universal.dll). Перевірте встановлення мода в Mod Organizer 2 і за потреби перегляньте файл appdata\gp_universal_diag.log. Клавіатура й миша працюють як зазвичай.</text>
+	</string>
+	<string id="ui_mm_desc_gamepad_unavailable_engine">
+		<text>Керування з геймпада зараз недоступне: запущено несумісну версію гри або не знайдено модуль підтримки геймпада. Налаштування геймпада тимчасово приховано, клавіатура й миша працюють як зазвичай. Подробиці збережено у файлі appdata\gp_universal_diag.log.</text>
 	</string>
 	<string id="ui_mm_desc_gamepad_mod_status_header">
 		<text>Сумісність модів (можливість -&gt; мод -&gt; стан):</text>
@@ -434,7 +437,7 @@
 		<text>Біг</text>
 	</string>
 	<string id="ui_gp_act_MeleeQuick">
-		<text>Удар ножем</text>
+		<text>Швидкий ніж</text>
 	</string>
 	<string id="ui_gp_act_Freelook">
 		<text>Вільний огляд</text>
@@ -446,19 +449,19 @@
 		<text>Прицілитися</text>
 	</string>
 	<string id="ui_gp_act_ContextUseReload">
-		<text>Перезаряджання / дія</text>
+		<text>Перезарядка / Дія</text>
 	</string>
 	<string id="ui_gp_act_AmmoCheck">
-		<text>Перевірка магазина</text>
+		<text>Розумна дія / Набої</text>
 	</string>
 	<string id="ui_gp_act_FastReload">
 		<text>Швидке перезаряджання</text>
 	</string>
 	<string id="ui_gp_act_NextWeapon">
-		<text>Зміна зброї</text>
+		<text>Наст. зброя</text>
 	</string>
 	<string id="ui_gp_act_WeaponWheel">
-		<text>Колесо зброї</text>
+		<text>Колесо доступу</text>
 	</string>
 	<string id="ui_gp_act_GrenadeQuick">
 		<text>Швидка граната</text>
@@ -532,9 +535,6 @@
 	<string id="ui_gp_act_PanelSwitch">
 		<text>Рюкзак / спорядження</text>
 	</string>
-	<string id="ui_gp_act_CancelQueue">
-		<text>Прибрати останнє з черги</text>
-	</string>
 	<string id="ui_gp_act_CursorStick">
 		<text>Курсор</text>
 	</string>
@@ -556,6 +556,12 @@
 	<string id="ui_gp_act_QuickSlotAssign">
 		<text>У слот F1–F4</text>
 	</string>
+	<string id="ui_gp_act_QuickSlotUse">
+		<text>Швидкі слоти F1–F4</text>
+	</string>
+	<string id="ui_gp_qaw_hold_dpad_assign">
+		<text>Утрим. хрестовину — призначити F1–F4</text>
+	</string>
 	<string id="ui_gp_chord_lb_dpad">
 		<text>LB + хрестовина</text>
 	</string>
@@ -569,7 +575,7 @@
 		<text>Натисніть кнопку...</text>
 	</string>
 	<string id="ui_gp_ctrl_reset_confirm">
-		<text>Скинути вкладку до стандартних налаштувань?  [A] Так   [B] Скасувати</text>
+		<text>Скинути вкладку до стандартних налаштувань?  [X] Так   [B] Скасувати</text>
 	</string>
 	<string id="ui_gp_ctrl_reset_done">
 		<text>Стандартні налаштування вкладки відновлено</text>
@@ -584,7 +590,7 @@
 		<text>Не можна залишити меню без кнопки «Назад»</text>
 	</string>
 	<string id="ui_gp_act_QuickBoltOrSlot">
-		<text>Швидкі витратники (пізніше)</text>
+		<text>Розумний слот</text>
 	</string>
 	<string id="ui_gp_act_SwitchPanel">
 		<text>Рюкзак / спорядження</text>
@@ -690,6 +696,24 @@
 	</string>
 	<string id="ui_gp_aim_scope">
 		<text>Вимикати в оптиці та 3D-прицілах</text>
+	</string>
+	<string id="ui_gp_aim_cover_peek">
+		<text>Автовиглядання з укриття</text>
+	</string>
+	<string id="ui_gp_aim_dark_filter">
+		<text>Не наводитися в темряві</text>
+	</string>
+	<string id="ui_gp_aim_easy_aim_recoil">
+		<text>Полегшена стрільба (-15%)</text>
+	</string>
+	<string id="ui_gp_n_aim_easy_aim_recoil">
+		<text>Полегшена стрільба</text>
+	</string>
+	<string id="ui_gp_aim_easy_aim_recoil_desc">
+		<text>Під час гри з геймпадом віддача при стрільбі через приціл на 15% слабша. З мишею й клавіатурою віддача звичайна.</text>
+	</string>
+	<string id="ui_gp_aim_micro_tracking">
+		<text>Мікродоведення</text>
 	</string>
 	<string id="ui_gp_aim_curve_lin">
 		<text>Лінійна</text>
@@ -808,12 +832,6 @@
 	<string id="ui_mm_control_gamepad_inv_hl_deep_desc">
 		<text>Вимкнено: виділення всюди (рюкзак і слоти спорядження) як у рюкзаку — світле бірюзове. Увімкнено: всюди трохи глибший синій, як на слотах спорядження в минулій збірці. Лише для геймпада.</text>
 	</string>
-	<string id="ui_mm_control_gamepad_ui_editor">
-		<text>Редактор інтерфейсу</text>
-	</string>
-	<string id="ui_mm_control_gamepad_ui_editor_desc">
-		<text>Прихована функція: відкриває «Редактор інтерфейсу» в оверлеї (F10, меню Debug). Дозволяє рухати, розтягувати та перефарбовувати елементи екранів. Правки зберігаються в appdata\gamepad\ui-layout\user.ltx.</text>
-	</string>
 	<string id="ui_mm_control_gamepad_reset_ui_layout">
 		<text>Скинути інтерфейс</text>
 	</string>
@@ -833,7 +851,7 @@
 		<text>Болт</text>
 	</string>
 	<string id="ui_gp_act_WeaponSelect">
-		<text>Вибір зброї</text>
+		<text>Прибрати зброю</text>
 	</string>
 	<string id="ui_gp_act_ForceReload">
 		<text>Перезаряджання (примусово)</text>
@@ -978,25 +996,13 @@
 		<text>Перевірка кнопок</text>
 	</string>
 	<string id="ui_gp_oth_btn_test_desc">
-		<text>Відкриває схему геймпада, де кожна натиснута кнопка, курок, хрестовина та стік одразу підсвічуються білим. Вихід — утримання B 1 секунду.</text>
-	</string>
-	<string id="ui_gp_oth_dbg_calib_open">
-		<text>Калібрування стіків і курків</text>
-	</string>
-	<string id="ui_gp_oth_dbg_calib_open_desc">
-		<text>Покрокове калібрування центру та мертвих зон стіків і ходу курків для геймпадів з уводом осі.</text>
+		<text>Відкриває схему геймпада, де кожна натиснута кнопка, курок, хрестовина та стік одразу підсвічуються білим. Вихід — утримання B.</text>
 	</string>
 	<string id="ui_gp_oth_dbg_calib_reset">
 		<text>Скидання калібрування</text>
 	</string>
 	<string id="ui_gp_oth_dbg_calib_reset_desc">
 		<text>Повертає заводські пороги стіків і курків за замовчуванням і одразу зберігає їх у профіль.</text>
-	</string>
-	<string id="ui_gp_oth_dbg_remap_open">
-		<text>Налагоджувальне перепризначення</text>
-	</string>
-	<string id="ui_gp_oth_dbg_remap_open_desc">
-		<text>Відкриває службове вікно низькорівневого перепризначення входів рушія (для діагностики нестандартних пристроїв).</text>
 	</string>
 	<string id="ui_gp_oth_dbg_wizard_c">
 		<text>Майстер налаштування (Рівень C)</text>
@@ -1052,23 +1058,11 @@
 	<string id="ui_gp_oth_inv_hl_blue">
 		<text>Глибокий синій</text>
 	</string>
-	<string id="ui_gp_oth_ui_editor">
-		<text>Редактор інтерфейсу</text>
-	</string>
-	<string id="ui_gp_oth_ui_editor_desc">
-		<text>Дозволяє налагоджувальну панель підгонки положення елементів інтерфейсу в оверлеї F10.</text>
-	</string>
 	<string id="ui_gp_oth_dbg_ui_reset">
 		<text>Скидання правок інтерфейсу</text>
 	</string>
 	<string id="ui_gp_oth_dbg_ui_reset_desc">
 		<text>Зберігає резервну копію користувацьких зсувів інтерфейсу та повертає всі елементи на штатні місця.</text>
-	</string>
-	<string id="ui_gp_oth_dbg_compat">
-		<text>Сумісність із модами</text>
-	</string>
-	<string id="ui_gp_oth_dbg_compat_desc">
-		<text>Показує зведення виявлених збройових та інтерфейсних модів G.A.M.M.A. Натисніть A або Y для перегляду повного звіту.</text>
 	</string>
 	<string id="ui_gp_oth_reload_guard">
 		<text>Захист від випадкового перезаряджання</text>
@@ -1109,15 +1103,6 @@
 	<string id="ui_gp_oth_press_a_run">
 		<text>A — виконати дію</text>
 	</string>
-	<string id="ui_gp_oth_hint_short">
-		<text>Y — детальна довідка. Зміни зберігаються за кнопкою «Застосувати».</text>
-	</string>
-	<string id="ui_gp_oth_hint_short_rumble">
-		<text>X — перевірити вібрацію на цьому рядку. Y — детальна довідка.</text>
-	</string>
-	<string id="ui_gp_oth_f_test">
-		<text>Перевірити</text>
-	</string>
 	<string id="ui_gp_oth_status_rumble_test">
 		<text>Пробу вібрації запущено</text>
 	</string>
@@ -1140,7 +1125,7 @@
 		<text>Коротке натискання B перевіряє саму кнопку B і не закриває вікно</text>
 	</string>
 	<string id="ui_gp_btntest_exit_hold">
-		<text>Утримуйте B (1 сек) для виходу</text>
+		<text>Утримуйте B для виходу</text>
 	</string>
 	<string id="ui_gp_btntest_guide">
 		<text>Кнопка Guide</text>
@@ -1169,10 +1154,121 @@
 		<text>Утрим.</text>
 	</string>
 	<!-- CURSOR1_END -->
-	<string id="ui_gp_act_WheelMaskClean">
-		<text>Протерти маску (колесо)</text>
+	<string id="ui_gp_oth_pda_reticle">
+		<text>Мітка на мапі КПК</text>
 	</string>
-	<string id="ui_gp_act_WheelLaser">
-		<text>ЛЦВ (колесо)</text>
+	<string id="ui_gp_oth_pda_reticle_desc">
+		<text>Форма мітки в центрі мапи КПК. Мітка стоїть на місці, лівий стік рухає мапу під нею, правий наближає і віддаляє, поруч із завданням мітка прилипає до нього.</text>
+	</string>
+	<string id="ui_gp_oth_pda_reticle_square">
+		<text>Квадрат</text>
+	</string>
+	<string id="ui_gp_oth_pda_reticle_circle">
+		<text>Коло</text>
+	</string>
+	<string id="ui_gp_oth_pda_reticle_cross">
+		<text>Хрест</text>
+	</string>
+	<string id="ui_gp_oth_pda_reticle_size">
+		<text>Розмір мітки на мапі КПК</text>
+	</string>
+	<string id="ui_gp_oth_pda_reticle_size_desc">
+		<text>Розмір мітки в центрі мапи КПК. Чим більша мітка, тим далі вона помічає завдання і прилипає до них.</text>
+	</string>
+	<string id="ui_gp_act_ExoPower">
+		<text>Екзоскелет</text>
+	</string>
+	<string id="ui_gp_act_DragObject">
+		<text>Тягнути об'єкт</text>
+	</string>
+	<string id="ui_gp_act_SwitchSight">
+		<text>Зміна прицілу</text>
+	</string>
+	<string id="ui_gp_act_ScopeZoom">
+		<text>Зум прицілу</text>
+	</string>
+	<string id="ui_gp_act_ScopeReticleNV">
+		<text>Марка / ПНБ прицілу</text>
+	</string>
+	<string id="ui_gp_oth_smart_quick">
+		<text>Розумний швидкий слот</text>
+	</string>
+	<string id="ui_gp_oth_smart_quick_desc">
+		<text>У розумному режимі коротке натискання LB саме обирає бинт при кровотечі, аптечку при пораненні або антирад при опроміненні, а в нормі використовує закріплений предмет. У ручному режимі LB завжди використовує закріплений предмет.</text>
+	</string>
+	<string id="ui_gp_oth_smart_quick_smart">
+		<text>Розумний</text>
+	</string>
+	<string id="ui_gp_oth_smart_quick_manual">
+		<text>Ручний</text>
+	</string>
+	<string id="ui_gp_oth_grp_context">
+		<text>Контекстні дії</text>
+	</string>
+	<string id="ui_gp_oth_ctx_smart_x">
+		<text>Розумна кнопка X</text>
+	</string>
+	<string id="ui_gp_oth_ctx_smart_x_desc">
+		<text>Увімкнено: X підсвічує або підбирає здобич, коли нічого перезаряджати або коли дивишся вниз на доступний предмет поза боєм. У бою X насамперед заряджає порожню зброю або усуває клин. Вимкнено: звичайна поведінка X.</text>
+	</string>
+	<string id="ui_gp_oth_ctx_partial_reload">
+		<text>Дозаряджання неповного магазину на X</text>
+	</string>
+	<string id="ui_gp_oth_ctx_partial_reload_desc">
+		<text>Увімкнено: коротке натискання X поповнює неповний магазин, якщо немає взаємодії. Вимкнено: X заряджає лише порожню зброю або усуває клин. LT + X завжди заряджає вручну.</text>
+	</string>
+	<string id="ui_gp_oth_ctx_auto_reload">
+		<text>Автоперезаряджання при порожньому магазині</text>
+	</string>
+	<string id="ui_gp_oth_ctx_auto_reload_desc">
+		<text>Увімкнено: порожня зброя перезаряджається сама, щойно вона готова і є запас набоїв. Клин усувається кнопкою X. Вимкнено: перезарядка лише вручну.</text>
+	</string>
+	<string id="ui_gp_oth_ctx_action_queue">
+		<text>Черга дій</text>
+	</string>
+	<string id="ui_gp_oth_ctx_action_queue_desc">
+		<text>Увімкнено: запам'ятовує натискання зміни зброї, вибір у меню Y, перевірку магазину та швидке перезаряджання під час анімацій і виконує їх одразу, щойно звільняться руки. Вимкнено: коли руки зайняті, ці дії не ставляться в чергу.</text>
+	</string>
+	<string id="ui_gp_compat_b2_toast">
+		<text>Ця версія гри ще невідома моду. Увімкнено базовий режим сумісності — клавіатура і миша працюють як зазвичай.</text>
+	</string>
+	<string id="ui_gp_compat_partial_toast">
+		<text>Деякі функції геймпада спрощено для цієї версії гри (%s). Інше керування працює у звичайному режимі.</text>
+	</string>
+	<string id="ui_gp_health_status_label">
+		<text>Стан систем</text>
+	</string>
+	<string id="ui_gp_health_status_ok">
+		<text>Усі системи геймпада працюють у повному режимі</text>
+	</string>
+	<string id="ui_gp_health_status_degraded">
+		<text>Режим сумісності (спрощено: %s)</text>
+	</string>
+	<string id="ui_gp_health_status_b2">
+		<text>Базовий режим сумісності (невідома версія гри)</text>
+	</string>
+	<string id="ui_gp_btn_collect_report">
+		<text>Зібрати звіт про помилку</text>
+	</string>
+	<string id="ui_gp_btn_collect_report_help">
+		<text>Зберігає детальний файл із даними про роботу геймпада, щоб його можна було додати до повідомлення про помилку.</text>
+	</string>
+	<string id="ui_gp_oth_dbg_diag_trace">
+		<text>Детальний запис</text>
+	</string>
+	<string id="ui_gp_oth_dbg_diag_trace_desc">
+		<text>Записує розширену історію кнопок, стіків та сусідніх модів для пошуку рідкісних плаваючих помилок. Залишається увімкненою між запусками гри, доки ви не вимкнете її вручну, і може знижувати частоту кадрів на 3-5%.</text>
+	</string>
+	<string id="ui_gp_report_copied_msg">
+		<text>Звіт збережено! Шлях скопійовано в буфер обміну (Ctrl+V)</text>
+	</string>
+	<string id="ui_gp_report_saved_fallback_msg">
+		<text>Звіт збережено в appdata\logs\gamepad_report_latest.txt</text>
+	</string>
+	<string id="ui_gp_report_help_copied">
+		<text>Шлях до файлу вже в буфері обміну — натисніть Ctrl+V у Discord або вікні вибору файлу:</text>
+	</string>
+	<string id="ui_gp_report_help_saved">
+		<text>Звіт збережено (не вдалося скопіювати в буфер обміну):</text>
 	</string>
 </string_table>

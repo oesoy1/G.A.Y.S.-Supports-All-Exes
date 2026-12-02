@@ -8,7 +8,7 @@ local gui = nil
 local on_close_cb = nil
 
 local HOLD_DELAY_MS = 300
-local HOLD_ANIM_MS  = 700
+local HOLD_ANIM_MS  = 400
 local HOLD_TOTAL_MS = HOLD_DELAY_MS + HOLD_ANIM_MS
 
 local CARD_X, CARD_Y, CARD_W, CARD_H = 272, 114, 480, 540
@@ -116,8 +116,17 @@ local function now_ms()
 end
 
 local function set_rect(w, x, y, width, height)
-    w:SetWndPos(vector2():set(x, y))
-    w:SetWndSize(vector2():set(width, height))
+    if not w then return end
+    local rx = tonumber(x) or 0
+    local ry = tonumber(y) or 0
+    local rw = tonumber(width) or 1
+    local rh = tonumber(height) or 1
+    if rx ~= rx or rx == math.huge or rx == -math.huge then rx = 0 end
+    if ry ~= ry or ry == math.huge or ry == -math.huge then ry = 0 end
+    if rw ~= rw or rw == math.huge or rw == -math.huge or rw < 1 then rw = 1 end
+    if rh ~= rh or rh == math.huge or rh == -math.huge or rh < 1 then rh = 1 end
+    w:SetWndPos(vector2():set(rx, ry))
+    w:SetWndSize(vector2():set(rw, rh))
 end
 
 local function make_fill(parent, x, y, width, height, color)
@@ -151,7 +160,7 @@ local function b_icon_tex(family)
             local _, _, tw, th = _G.gp_icons.dims("B", "round")
             if tw and th and th > 0 then asp = tw / th end
         end
-        return _G.gp_icons.tex("B", "round"), asp
+        return _G.gp_icons.tex("B", "round", true), asp
     end
     local tag = (family == "playstation") and "ps"
         or (family == "nintendo" and "nintendo" or (family == "generic" and "generic" or "xbox"))
@@ -397,6 +406,23 @@ function UIGpButtonTest:Tick(cur_ms)
         or (vis_now ~= self._last_show_ic)
     self.stick_rs_active = rs_now
 
+    local live_b = false
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.get_last_snapshot) == "function" then
+        local ok_s, snap = pcall(ub.get_last_snapshot)
+        if ok_s and type(snap) == "table" and type(snap.buttons) == "number" then
+            live_b = (math.floor(snap.buttons / 2) % 2 == 1)
+        end
+    end
+    if live_b then
+        self.pressed["B"] = true
+        if self.b_down_ms == nil then
+            self.b_down_ms = t
+            self.b_hold_progress = 0
+            dirty = true
+        end
+    end
+
     if self.b_down_ms ~= nil and _G.game and type(_G.game.is_gamepad_active_source) == "function" and not _G.game.is_gamepad_active_source() then
         self.pressed["B"] = nil
         self.b_down_ms = nil
@@ -405,6 +431,7 @@ function UIGpButtonTest:Tick(cur_ms)
     end
 
     if self.b_down_ms ~= nil then
+        if self.b_down_ms > t then self.b_down_ms = t end
         local elapsed = math.max(0, t - self.b_down_ms)
         if elapsed >= HOLD_TOTAL_MS then
             if _G.game and type(_G.game.gamepad_menu_pulse) == "function" then
@@ -452,6 +479,10 @@ function get_gui()
     return gui
 end
 
+function is_embedded_in(host_dialog)
+    return gui ~= nil and host_dialog ~= nil and rawequal(gui.host_dialog, host_dialog)
+end
+
 function open(host_dialog, close_callback)
     if not gui then
         gui = UIGpButtonTest()
@@ -460,7 +491,7 @@ function open(host_dialog, close_callback)
     if host_dialog and host_dialog.AttachChild then
         if not rawequal(gui.host_dialog, host_dialog) then
             if gui.host_dialog and gui.host_dialog.DetachChild then
-                gui.host_dialog:DetachChild(gui)
+                pcall(gui.host_dialog.DetachChild, gui.host_dialog, gui)
             end
             gui:SetAutoDelete(false)
             host_dialog:AttachChild(gui)
@@ -470,6 +501,9 @@ function open(host_dialog, close_callback)
         gui:Show(true)
         gui:Enable(true)
     else
+        if gui.host_dialog and gui.host_dialog.DetachChild then
+            pcall(gui.host_dialog.DetachChild, gui.host_dialog, gui)
+        end
         gui.host_dialog = nil
         gui:ResetState()
         gui:ShowDialog(true)
@@ -487,13 +521,19 @@ function close()
     gui.b_down_ms = nil
     gui.b_hold_progress = 0
     if gui.host_dialog then
+        local hd = gui.host_dialog
+        gui.host_dialog = nil
+        if hd.DetachChild then
+            pcall(hd.DetachChild, hd, gui)
+        end
         gui:Show(false)
     else
         if was_shown and gui.HideDialog then
-            gui:HideDialog()
+            local ok_hd = pcall(gui.HideDialog, gui)
+            if not ok_hd and gui.Show then pcall(gui.Show, gui, false) end
         end
         if _G.Unregister_UI then
-            _G.Unregister_UI("UIGpButtonTest")
+            pcall(_G.Unregister_UI, "UIGpButtonTest")
         end
     end
     local cb = on_close_cb
@@ -509,8 +549,18 @@ function on_gamepad_button(btn_name, phase, timestamp_ms)
     local id = normalize_button(btn_name)
     if not id then return false end
     local ph = string.lower(tostring(phase or "down"))
-    local ts = tonumber(timestamp_ms) or now_ms()
-    if ph == "up" then
+    local cur = now_ms()
+    local ts = tonumber(timestamp_ms)
+    if not ts or (cur > 0 and math.abs(ts - cur) > 5000) then
+        ts = cur
+    end
+    if id == "B" and ph == "hold" then
+        if _G.game and type(_G.game.gamepad_menu_pulse) == "function" then
+            pcall(_G.game.gamepad_menu_pulse, "btntest_close")
+        end
+        close()
+        return true
+    elseif ph == "up" or ph == "release" or ph == "cancel" then
         gui.pressed[id] = nil
         if id == "B" then
             gui.b_down_ms = nil
@@ -535,4 +585,30 @@ function selftest()
         return false, "normalize_button broken"
     end
     return true, "ok"
+end
+
+local callbacks_registered = false
+function cleanup_on_exit()
+    if gui then
+        pcall(close)
+        gui = nil
+    end
+    if type(_G.Unregister_UI) == "function" then
+        pcall(_G.Unregister_UI, "UIGpButtonTest")
+    end
+end
+
+function on_localization_change()
+    if gui and not is_open() then
+        gui = nil
+    end
+end
+
+function on_game_start()
+    if not callbacks_registered and type(_G.RegisterScriptCallback) == "function" then
+        callbacks_registered = true
+        pcall(_G.RegisterScriptCallback, "actor_on_net_destroy", cleanup_on_exit)
+        pcall(_G.RegisterScriptCallback, "main_menu_on_quit", cleanup_on_exit)
+        pcall(_G.RegisterScriptCallback, "on_localization_change", on_localization_change)
+    end
 end

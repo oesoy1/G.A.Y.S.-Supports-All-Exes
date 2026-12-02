@@ -103,29 +103,40 @@ end
 -- -----------------------------------------------------------------------------
 -- 2. Passive Lifecycle Tracking (for gp_ui_tune.detect_active_screen only)
 -- -----------------------------------------------------------------------------
+local function unwrap_gui_wnd(wnd)
+    if rawequal(wnd, nil) or type(wnd) == "string" then
+        return nil
+    end
+    if type(wnd) == "table" and not rawequal(wnd.instance, nil) then
+        return wnd.instance
+    end
+    return wnd
+end
+
 function set_active_options_dlg(dlg)
-    state.active_options_dlg = dlg
+    state.active_options_dlg = unwrap_gui_wnd(dlg)
 end
 
 function set_active_mcm_dlg(dlg)
-    state.active_mcm_dlg = dlg
+    state.active_mcm_dlg = unwrap_gui_wnd(dlg)
 end
 
 function set_active_argb_dlg(dlg)
-    state.active_argb_dlg = dlg
+    state.active_argb_dlg = unwrap_gui_wnd(dlg)
 end
 
 function on_ext_gui_show(name, wnd)
+    local uw = unwrap_gui_wnd(wnd)
     if name == "UIOptions" then
-        set_active_options_dlg(wnd)
+        set_active_options_dlg(uw)
         state.last_action = "gui_show:UIOptions"
         return true
     elseif name == "UIMCM" or name == "UI_MCM" then
-        set_active_mcm_dlg(wnd)
+        set_active_mcm_dlg(uw)
         state.last_action = "gui_show:" .. tostring(name)
         return true
     elseif name == "UIARGBControl" then
-        set_active_argb_dlg(wnd)
+        set_active_argb_dlg(uw)
         state.last_action = "gui_show:UIARGBControl"
         return true
     end
@@ -133,13 +144,14 @@ function on_ext_gui_show(name, wnd)
 end
 
 function on_ext_gui_hide(name, wnd)
-    if name == "UIOptions" or ui_eq(wnd, state.active_options_dlg) then
+    local uw = unwrap_gui_wnd(wnd)
+    if name == "UIOptions" or (not rawequal(uw, nil) and ui_eq(uw, state.active_options_dlg)) then
         state.active_options_dlg = nil
     end
-    if name == "UIMCM" or name == "UI_MCM" or ui_eq(wnd, state.active_mcm_dlg) then
+    if name == "UIMCM" or name == "UI_MCM" or (not rawequal(uw, nil) and ui_eq(uw, state.active_mcm_dlg)) then
         state.active_mcm_dlg = nil
     end
-    if name == "UIARGBControl" or ui_eq(wnd, state.active_argb_dlg) then
+    if name == "UIARGBControl" or (not rawequal(uw, nil) and ui_eq(uw, state.active_argb_dlg)) then
         state.active_argb_dlg = nil
     end
 end
@@ -173,7 +185,7 @@ function detect_options_or_mcm_screen()
         mcm_dlg = rawget(_G.ui_mcm, "GUI")
     end
     if not is_wnd_shown(mcm_dlg) and type(rawget(_G, "_GUIs")) == "table" then
-        mcm_dlg = _G._GUIs["UI_MCM"]
+        mcm_dlg = unwrap_gui_wnd(_G._GUIs["UI_MCM"] or _G._GUIs["UIMCM"])
     end
     local argb_dlg = detect_active_argb_dlg(mcm_dlg)
     if not rawequal(argb_dlg, nil) then
@@ -187,7 +199,7 @@ function detect_options_or_mcm_screen()
         opt_dlg = safe_get(_G.ui_options, "GUI")
     end
     if not is_wnd_shown(opt_dlg) and type(rawget(_G, "_GUIs")) == "table" then
-        opt_dlg = _G._GUIs["UIOptions"]
+        opt_dlg = unwrap_gui_wnd(_G._GUIs["UIOptions"])
     end
     if is_wnd_shown(opt_dlg) then
         return "options", opt_dlg
@@ -208,22 +220,17 @@ function get_active_ext_screen()
 end
 
 function bhs_close(gui)
-    if not safe_call(gui, "Close") then
-        safe_call(gui, "HideDialog")
+    for _, method in ipairs({ "Close", "HideDialog" }) do
+        local kind, active = get_active_ext_screen()
+        if kind ~= "bhs" or not rawequal(gui, active) then return false end
+        safe_call(gui, method)
+        local known, visible = safe_call(gui, "IsShown")
+        if not known then return false end
+        if visible == false then
+            state.last_action = "bhs_close"
+            return true
+        end
     end
-    state.last_action = "bhs_close"
-    return true
-end
-
-function dispatch_ext_dpad(kind, gui, dir_code)
-    return false
-end
-
-function dispatch_ext_stick_scroll(kind, gui, wheel_dir)
-    return false
-end
-
-function dispatch_ext_btn_a(kind, gui)
     return false
 end
 
@@ -231,26 +238,6 @@ function dispatch_ext_btn_b(kind, gui)
     if kind == "bhs" and not rawequal(gui, nil) then
         return bhs_close(gui)
     end
-    return false
-end
-
-function dispatch_ext_btn_x(kind, gui)
-    return false
-end
-
-function dispatch_ext_btn_y(kind, gui)
-    return false
-end
-
-function dispatch_ext_btn_lb_rb(kind, gui, step)
-    return false
-end
-
-function dispatch_ext_btn_view(kind, gui)
-    return false
-end
-
-function dispatch_ext_btn_start(kind, gui)
     return false
 end
 

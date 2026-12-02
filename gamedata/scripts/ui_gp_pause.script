@@ -17,7 +17,7 @@ _GP_FILE_MARKER = "GAYS_REL1_20261114"
 --    text "token_pending" with the seconds left. Hidden: never shown in any hint.
 -- 3. Settings and MCM: "LT/RT Колонки · View К кнопкам" inside the empty plate above the bottom buttons
 --    (the stock "pending changes" line; hidden while that line has text).
--- Save messages in the world ("Игра сохранена" / "Автосохранение") are engine side: configs/ui/ui_gp_toasts.xml.
+-- Save messages in the world ("Игра сохранена" / "Автосохранение") are engine side: ui_gp_toasts.xml.
 
 local STRIP_Y = 700          -- P16b: midway between "Выйти в Windows" (712/843) and the credits line (820/843)
 local STRIP_H = 26
@@ -45,6 +45,7 @@ local pending_save           -- "quick" | "emergency", run on the next actor_on_
 
 local function now() return device():time_continual() end
 local function tr(id) return game.translate_string(id) end
+local function lang_sig() return tr("ui_mm_apply") .. "\0" .. tr("st_gp_hint_columns") end
 local function gamepad() return game and game.is_gamepad_active_source and game.is_gamepad_active_source() and true or false end
 local function pulse() if game and game.gamepad_menu_pulse then game.gamepad_menu_pulse() end end
 local function in_game() return level.present() and db.actor ~= nil and db.actor:alive() end
@@ -128,14 +129,15 @@ local FALLBACK_TEX = {
     south = "ui_gp_xbox_south",
     east = "ui_gp_xbox_east",
     north = "ui_gp_xbox_north",
+    west = "ui_gp_xbox_west",
     ltrigger = "ui_gp_xbox_ltrigger",
     rtrigger = "ui_gp_xbox_rtrigger",
     back = "ui_gp_xbox_view_round",
 }
 
-local function resolve_tex(slot)
+local function resolve_tex(slot, is_hold)
     local ic = _G.gp_icons
-    if ic and ic.tex then return ic.tex(slot, "round") end
+    if ic and ic.tex then return ic.tex(slot, "round", is_hold == true) end
     return FALLBACK_TEX[slot] or ("ui_gp_xbox_" .. tostring(slot))
 end
 
@@ -166,7 +168,7 @@ end
 
 local function refresh_item_icons(it)
     for i, slot in ipairs(it.slots) do
-        local tex = resolve_tex(slot)
+        local tex = resolve_tex(slot, it.hold == true)
         if it.texs[i] ~= tex then
             it.texs[i] = tex
             it.icons[i]:InitTexture(tex)
@@ -174,10 +176,18 @@ local function refresh_item_icons(it)
     end
 end
 
-local function make_item(x, parent, slots, text, small)
-    local it = { icons = {}, small = small, slots = slots, texs = {} }
+local function refresh_item_text(it)
+    if it.text_id then
+        it.label:SetText(tr(it.text_id))
+        it.label:AdjustWidthToText()
+    end
+end
+
+local function make_item(x, parent, slots, text, small, is_hold)
+    local hold_flag = is_hold == true
+    local it = { icons = {}, small = small, slots = slots, texs = {}, text_id = text, hold = hold_flag }
     for i, slot in ipairs(slots) do
-        local tex = resolve_tex(slot)
+        local tex = resolve_tex(slot, hold_flag)
         it.texs[i] = tex
         it.icons[i] = x:InitStatic("icon", parent)
         it.icons[i]:InitTexture(tex)
@@ -205,7 +215,7 @@ LABEL_FONT = { [false] = "graffiti19", [true] = "letterica18" }
 function icon_box(h, cy, tex, slot)
     h = h * icon_scale_k()
     local ratio = icon_tex_ratio(slot)
-    local a = _G.gp_hint_align
+    local a = rawget(_G, "gp_hint_align")
     if not a then return h * ratio * aspect(), h, cy - h / 2 end
     if tex and a.icon_scale then h = a.icon_scale(tex) * h end
     local px_h = math.max(8, math.floor(h * device().height / 768 + 0.5))
@@ -215,9 +225,19 @@ function icon_box(h, cy, tex, slot)
 end
 
 function label_top(it, mid)
-    local a = _G.gp_hint_align
+    local a = rawget(_G, "gp_hint_align")
     if not a then return mid - 12 end
     return a.label_y(mid, 24, LABEL_FONT[it.small == true])
+end
+
+local function is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function safe_vec2(x, y)
+    if not (is_finite_num(x) and is_finite_num(y)) then return nil end
+    if vector2 == nil then return nil end
+    return vector2():set(x, y)
 end
 
 local function place_item(it, x0, cy, color, visible)
@@ -228,15 +248,19 @@ local function place_item(it, x0, cy, color, visible)
     local x = x0
     for i, icon in ipairs(it.icons) do
         local w, ih, iy = icon_box(h, mid, it.texs[i], it.slots[i])
-        icon:SetWndPos(vector2():set(x, iy))
-        icon:SetWndSize(vector2():set(w, ih))
+        local vp = safe_vec2(x, iy)
+        local vs = safe_vec2(w, ih)
+        if vp then icon:SetWndPos(vp) end
+        if vs then icon:SetWndSize(vs) end
         icon:SetTextureColor(argb(color[4] or 255, { 255, 255, 255 }))
         icon:Show(visible)
         x = x + w + sp
     end
     x = x - sp + (it.small and SMALL_GAP or GAP)
-    it.label:SetWndPos(vector2():set(x, label_top(it, mid)))
-    it.label:SetWndSize(vector2():set(it.label:GetWidth(), 24))
+    local vlp = safe_vec2(x, label_top(it, mid))
+    if vlp then it.label:SetWndPos(vlp) end
+    local vls = safe_vec2(it.label:GetWidth(), 24)
+    if vls then it.label:SetWndSize(vls) end
     it.label:SetTextColor(argb(color[4] or 255, color))
     it.label:Show(visible)
 end
@@ -249,7 +273,7 @@ local function make_sep(x, parent, small)
 end
 
 local function place_sep(s, x0, cy, visible, w)
-    local a = _G.gp_hint_align
+    local a = rawget(_G, "gp_hint_align")
     local y = a and a.label_y(cy, 24, w and "letterica18" or "graffiti19") or (cy - 12)
     s:SetWndPos(vector2():set(x0 + ((w or SEP_W) - s:GetWidth()) / 2, y))
     s:SetTextColor(argb(255, { 125, 130, 127 }))
@@ -261,10 +285,10 @@ end
 function build_strip(parent, specs)
     if not parent then return nil end
     local x = xmlh()
-    local h = { items = {}, seps = {}, icon_rev = icon_revision() }
+    local h = { items = {}, seps = {}, icon_rev = icon_revision(), lang_sig = lang_sig() }
     h.strip = x:InitStatic("strip", parent)
     for i, spec in ipairs(specs) do
-        h.items[i] = make_item(x, parent, spec.slots or { spec.slot }, spec.text)
+        h.items[i] = make_item(x, parent, spec.slots or { spec.slot }, spec.text, nil, spec.hold == true)
         if i > 1 then h.seps[i] = make_sep(x, parent) end
     end
     return h
@@ -277,6 +301,11 @@ function update_strip(h, visible, cy)
     if h.icon_rev ~= rev then
         h.icon_rev = rev
         for _, it in ipairs(h.items) do refresh_item_icons(it) end
+    end
+    local lsig = lang_sig()
+    if h.lang_sig ~= lsig then
+        h.lang_sig = lsig
+        for _, it in ipairs(h.items) do refresh_item_text(it) end
     end
     local list, total = {}, 0
     for i, it in ipairs(h.items) do
@@ -323,10 +352,10 @@ end
 function build_pause(menu)
     if not menu then return nil end
     local x = xmlh()
-    local h = { items = {}, seps = {}, icon_rev = icon_revision() }
+    local h = { items = {}, seps = {}, icon_rev = icon_revision(), lang_sig = lang_sig() }
     h.strip = x:InitStatic("strip", menu)
     for i, spec in ipairs(HINTS) do
-        h.items[i] = make_item(x, menu, { spec.slot }, spec.text)
+        h.items[i] = make_item(x, menu, { spec.slot }, spec.text, nil, spec.hold == true)
         if i > 1 then h.seps[i] = make_sep(x, menu) end
     end
     h.toast = x:InitStatic("toast", menu)
@@ -369,10 +398,33 @@ function update_pause(menu)
         h.icon_rev = rev
         for _, it in ipairs(h.items) do refresh_item_icons(it) end
     end
-    local show = gamepad() and menu_hints_visible()
+    local lsig = lang_sig()
+    if h.lang_sig ~= lsig then
+        h.lang_sig = lsig
+        for _, it in ipairs(h.items) do refresh_item_text(it) end
+    end
+    local gp_active = gamepad()
+    if gp_active then
+        local ub = rawget(_G, "gp_universal_bridge")
+        local mouse_mode = type(ub) == "table" and type(ub.is_mouse_mode_active) == "function"
+            and select(2, pcall(ub.is_mouse_mode_active)) == true
+        if not mouse_mode and type(_G.GetUICursor) == "function" then
+            local ok_c, cur = pcall(_G.GetUICursor)
+            if ok_c and cur and type(cur.Hide) == "function" then
+                pcall(cur.Hide, cur)
+            end
+        end
+    end
+    local show = gp_active and menu_hints_visible()
     local on_level = level.present() and true or false
     local playing = in_game()
-    local list = {}
+    local list = h._list
+    if not list then
+        list = {}
+        h._list = list
+    else
+        for k = #list, 1, -1 do list[k] = nil end
+    end
     for i, spec in ipairs(HINTS) do
         -- W5-MENU В6: over a dead actor on a loaded level (on_level == true, playing == false),
         -- neither "B В игру" (game=true) nor "B Выход" (game=false, main menu only) is valid.
@@ -387,33 +439,95 @@ function update_pause(menu)
     for n, i in ipairs(list) do
         total = total + h.items[i]:width() + (n > 1 and SEP_W or 0)
     end
-    local x = 512 - total / 2
     local shake = shake_offset(h.shake_at and (now() - h.shake_at))
+    local dev = device and device() or nil
+    local w_px = (dev and tonumber(dev.width)) or 1920
+    local h_px = (dev and tonumber(dev.height)) or 1080
+    local fp_mod = rawget(_G, "gp_ui_fingerprint")
+    local fp_fn = (type(fp_mod) == "table" and type(fp_mod.resolve_screen_profile) == "function")
+        and fp_mod.resolve_screen_profile or nil
+    if h.prof_cached == nil or h.prof_w ~= w_px or h.prof_h ~= h_px or h.prof_fp_fn ~= fp_fn then
+        local prof_res = nil
+        if fp_fn then
+            local ok_p, res_p = pcall(fp_fn, "main_menu", menu)
+            if ok_p and type(res_p) == "table" then
+                prof_res = res_p
+            end
+        end
+        h.prof_cached = prof_res or false
+        h.prof_w = w_px
+        h.prof_h = h_px
+        h.prof_fp_fn = fp_fn
+    end
+    local prof = h.prof_cached or nil
+    local strip_y = STRIP_Y
+    local avoid_disclaimer = true
+    if prof and type(prof.spec) == "table" then
+        local sy = tonumber(prof.spec.strip_y)
+        if sy and sy > 0 then
+            strip_y = sy
+        end
+        if prof.spec.avoid_disclaimer == false then
+            avoid_disclaimer = false
+        end
+    end
+    local pid = prof and (prof.profile_id or prof.id) or nil
+    local spec_strip_y = (prof and type(prof.spec) == "table") and tonumber(prof.spec.strip_y) or nil
+    local has_gamma_mods = (rawget(_G, "ui_mcm") ~= nil) or (rawget(_G, "actor_status") ~= nil)
+    local is_gamma_strip = (pid == "gamma_095") or has_gamma_mods
+        or (spec_strip_y ~= nil and spec_strip_y > 0 and spec_strip_y < 740)
+    if is_gamma_strip then
+        strip_y = 700
+    end
+    local disc = menu and (menu.static_disclaimer or menu.disclaimer)
+    local disc_shown = (disc ~= nil) and (not disc.IsShown or disc:IsShown())
+    if avoid_disclaimer and not is_gamma_strip then
+        local is_vanilla_like = (pid == "vanilla_anomaly_153")
+            or (strip_y >= 740)
+            or (disc_shown == true)
+            or (menu and menu.shniaga ~= nil)
+        if is_vanilla_like then
+            strip_y = math.max(strip_y, 746)
+        end
+    end
+    local cx = 512
+    local ratio = (h_px > 0) and (w_px / h_px) or (16 / 9)
+    local left_edge = cx - total / 2 - STRIP_PAD
+    if strip_y >= 742 and ratio < 2.0 and left_edge < 372 then
+        cx = math.min(372 + total / 2 + STRIP_PAD, 1012 - total / 2 - STRIP_PAD)
+    end
+    local x = cx - total / 2
     for i, spec in ipairs(HINTS) do
         local it = h.items[i]
         if h.seps[i] then h.seps[i]:Show(false) end
         if it.visible then
             if i ~= list[1] and h.seps[i] then
-                place_sep(h.seps[i], x, STRIP_Y, true)
+                place_sep(h.seps[i], x, strip_y, true)
                 x = x + SEP_W
             end
             local color = (spec.save and not menu._gp_can_save) and GREY or NORMAL
-            place_item(it, x + (spec.save and shake or 0), STRIP_Y, color, true)
+            place_item(it, x + (spec.save and shake or 0), strip_y, color, true)
             x = x + it:width()
         else
-            place_item(it, 0, STRIP_Y, NORMAL, false)
+            place_item(it, 0, strip_y, NORMAL, false)
         end
     end
-    local strip_h = math.max(STRIP_H, math.ceil(ICON_H * icon_scale_k() + 8))
-    h.strip:SetWndPos(vector2():set(512 - total / 2 - STRIP_PAD, STRIP_Y - strip_h / 2))
-    h.strip:SetWndSize(vector2():set(total + STRIP_PAD * 2, strip_h))
+    local strip_h = (strip_y >= 742)
+        and math.min(24, math.max(22, math.ceil(ICON_H * icon_scale_k() + 4)))
+        or math.max(STRIP_H, math.ceil(ICON_H * icon_scale_k() + 8))
+    local vsp = safe_vec2(cx - total / 2 - STRIP_PAD, strip_y - strip_h / 2)
+    local vss = safe_vec2(total + STRIP_PAD * 2, strip_h)
+    if vsp then h.strip:SetWndPos(vsp) end
+    if vss then h.strip:SetWndSize(vss) end
     h.strip:Show(show and #list > 0)
 
     local a = toast_alpha(h.toast_at and (now() - h.toast_at))
     h.toast:Show(a > 0)
     if a > 0 then
-        h.toast:SetTextureColor(argb(255 * a, { 255, 255, 255 }))
-        h.toast:TextControl():SetTextColor(argb(255 * a, { 240, 240, 240 }))
+        local cbg = h._toast_bg; if not cbg then cbg = { 255, 255, 255 }; h._toast_bg = cbg end
+        local cfg = h._toast_fg; if not cfg then cfg = { 240, 240, 240 }; h._toast_fg = cfg end
+        h.toast:SetTextureColor(argb(255 * a, cbg))
+        h.toast:TextControl():SetTextColor(argb(255 * a, cfg))
     end
 end
 
@@ -438,6 +552,10 @@ function actor_on_update()
     local kind = pending_save
     if not kind then return end
     pending_save = nil
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.prune_stale_menu_guis) == "function" then
+        pcall(ub.prune_stale_menu_guis)
+    end
     if kind == "emergency" then
         local yacs = rawget(_G, "ish_campfire_saving")
         if yacs and yacs.create_emergency_save then yacs.create_emergency_save() end
@@ -458,6 +576,19 @@ end
 
 -- Engine entry (GamepadContextDispatcher.cpp, PauseMenuQuickSave). true = the press is used.
 function menu_quick_save(with_lb)
+    local mm_fn = rawget(_G, "MainMenu")
+    if type(mm_fn) == "function" then
+        local ok_mm, mm = pcall(mm_fn)
+        local active = false
+        if ok_mm and mm and type(mm.IsActive) == "function" then
+            local ok_act, is_act = pcall(mm.IsActive, mm)
+            active = (ok_act and is_act == true)
+        end
+        if not active then
+            menu_ref = nil
+            return false
+        end
+    end
     local menu = menu_ref
     if not (menu and in_game()) then return false end
     if with_lb and emergency_ready() then
@@ -478,7 +609,7 @@ function menu_quick_save(with_lb)
 end
 
 ------------------------------------------------------------------------------------------------------------------------
--- Settings and MCM: "LT/RT Колонки · View К кнопкам" in the plate above the bottom buttons
+-- Settings and MCM: "LT/RT Колонки" in the plate above the bottom buttons
 ------------------------------------------------------------------------------------------------------------------------
 
 function build_columns_hint(wnd)
@@ -488,10 +619,9 @@ function build_columns_hint(wnd)
     local x = xmlh()
     local h = {
         cols = make_item(x, parent, { "ltrigger", "rtrigger" }, "st_gp_hint_columns", true),
-        view = make_item(x, parent, { "back" }, "st_gp_hint_to_buttons", true), -- INV-REWORK-24, ICONS-1
         icon_rev = icon_revision(),
+        lang_sig = lang_sig(),
     }
-    h.sep = make_sep(x, parent, true)
     wnd._gp_cols = h
     update_columns_hint(wnd)
     return h
@@ -509,17 +639,19 @@ function update_columns_hint(wnd)
     if h.icon_rev ~= rev then
         h.icon_rev = rev
         refresh_item_icons(h.cols)
-        refresh_item_icons(h.view)
+    end
+    local lsig = lang_sig()
+    if h.lang_sig ~= lsig then
+        h.lang_sig = lsig
+        refresh_item_text(h.cols)
     end
     local pending = wnd.pending
     local visible = gamepad() and menu_hints_visible() and pending_text(pending) == ""
     local pos = pending:GetWndPos()
-    local total = h.cols:width() + SMALL_SEP_W + h.view:width()
+    local total = h.cols:width()
     local x = pos.x + (pending:GetWidth() - total) / 2
     local cy = pos.y + pending:GetHeight() / 2
     place_item(h.cols, x, cy, NORMAL, visible)
-    place_sep(h.sep, x + h.cols:width(), cy, visible, SMALL_SEP_W)
-    place_item(h.view, x + h.cols:width() + SMALL_SEP_W, cy, NORMAL, visible)
 end
 
 ------------------------------------------------------------------------------------------------------------------------
@@ -552,11 +684,43 @@ function install()
     if dlg and dlg.install then pcall(dlg.install) end
     local sys_dlg = _G.gp_sys_dialogs
     if sys_dlg and sys_dlg.install then pcall(sys_dlg.install) end
-    local mcm_mod = _G.gp_mcm
+    local mcm_mod = (rawget(_G, "ui_mcm") ~= nil) and _G.gp_mcm or rawget(_G, "gp_mcm")
     if mcm_mod and mcm_mod.install_mcm_hooks then pcall(mcm_mod.install_mcm_hooks) end
+    if rawget(_G, "ui_save_dialog") then installed.save_dlg = true end
+    local cg_init = rawget(_G, "callbacks_gameobject")
+    if rawget(_G, "LuaFatalErrorUI") or (type(cg_init) == "table" and rawget(cg_init, "LuaFatalErrorUI")) then
+        installed.fatal_ui = true
+    end
     local mm = rawget(_G, "ui_main_menu")
     wrap_update(mm and mm.main_menu, "main_menu", function(self)
-        install() -- Settings/MCM scripts may load after the first menu
+        -- Lazy one-shot hookup for scripts loaded after the initial start-up menu (no per-frame install() churn)
+        if not installed.options then
+            local opt = rawget(_G, "ui_options")
+            if opt and opt.UIOptions then
+                wrap_update(opt.UIOptions, "options", columns_tick)
+            end
+        end
+        if not installed.mcm then
+            local mcm = rawget(_G, "ui_mcm")
+            if mcm and mcm.UI_MCM then
+                wrap_update(mcm.UI_MCM, "mcm", columns_tick)
+                local mcm_mod = _G.gp_mcm
+                if mcm_mod and mcm_mod.install_mcm_hooks then pcall(mcm_mod.install_mcm_hooks) end
+            end
+        end
+        if not installed.save_dlg and rawget(_G, "ui_save_dialog") then
+            installed.save_dlg = true
+            local dlg_m = _G.gp_menu_dialogs
+            if dlg_m and dlg_m.install then pcall(dlg_m.install) end
+        end
+        if not installed.fatal_ui then
+            local cg_mod = rawget(_G, "callbacks_gameobject")
+            if rawget(_G, "LuaFatalErrorUI") or (type(cg_mod) == "table" and rawget(cg_mod, "LuaFatalErrorUI")) then
+                installed.fatal_ui = true
+                local dlg_m = _G.gp_menu_dialogs
+                if dlg_m and dlg_m.install then pcall(dlg_m.install) end
+            end
+        end
         if not self._gp_pause and not self._gp_pause_failed then
             menu_ref = self -- start-up menu: created before main_menu_on_init was registered
             local ok, err = pcall(build_pause, self)
@@ -581,6 +745,10 @@ function main_menu_on_init(menu)
     if not ok then printf("! [ui_gp_pause] build: %s", tostring(err)) end
 end
 
+function main_menu_on_quit()
+    menu_ref = nil
+end
+
 -- Outside the game B (engine: GP_BTN_EAST -> DIK_ESCAPE in the main menu) asks the stock "quit to Windows" question;
 -- over a dead actor on a loaded level (В6), B cannot return to the game and gives a light deny pulse without acting.
 function main_menu_on_keyboard(dik, action, menu, present)
@@ -596,11 +764,14 @@ function main_menu_on_keyboard(dik, action, menu, present)
 end
 
 function on_game_start()
-    RegisterScriptCallback("main_menu_on_init", main_menu_on_init)
-    RegisterScriptCallback("on_console_execute", on_console_execute)
-    RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
-    RegisterScriptCallback("actor_on_update", actor_on_update)
-    RegisterScriptCallback("main_menu_on_keyboard", main_menu_on_keyboard)
+    if type(RegisterScriptCallback) == "function" then
+        pcall(RegisterScriptCallback, "main_menu_on_init", main_menu_on_init)
+        pcall(RegisterScriptCallback, "main_menu_on_quit", main_menu_on_quit)
+        pcall(RegisterScriptCallback, "on_console_execute", on_console_execute)
+        pcall(RegisterScriptCallback, "actor_on_first_update", actor_on_first_update)
+        pcall(RegisterScriptCallback, "actor_on_update", actor_on_update)
+        pcall(RegisterScriptCallback, "main_menu_on_keyboard", main_menu_on_keyboard)
+    end
     local dlg = _G.gp_menu_dialogs
     if dlg and dlg.on_game_start then pcall(dlg.on_game_start) end
     install() -- the start-up menu already exists: hook its Update now

@@ -1,0 +1,1378 @@
+_GP_FILE_MARKER = "GAYS_REL1_20261114"
+-- gp_osk.script — Stage 2 Universal Lua On-Screen Keyboard (replaces engine GamepadOnScreenKeyboard.cpp).
+-- Coal Dot Marks style, 6-row grid (templates, digits, 3 letter rows RU/EN, 6 action buttons),
+-- full 66 Russian CP1251 letters (А..Я, а..я, Ё, ё), D-pad/X auto-repeat (320/90 ms),
+-- blinking cursor (450 ms), target classification, SaveDialog sanitizer and NumericArgb clamping.
+
+local PANEL_X = 92
+local PANEL_Y = 82
+local PANEL_W = 840
+local PANEL_H = 560
+
+local GRID_X  = 118
+local GRID_W  = 788
+local TMPL_Y  = 212
+local TMPL_H  = 34
+local KEYS_Y  = 260
+local KEY_H   = 44
+local KEY_GAP = 4
+local ACT_Y   = 460
+local ACT_H   = 42
+
+local TOTAL_ROWS        = 6
+local REPEAT_INITIAL_MS = 320
+local REPEAT_STEP_MS    = 90
+local CURSOR_BLINK_MS   = 450
+local MAX_BUFFER_LEN    = 128
+
+local VALID_KINDS = {
+    SaveDialog     = "SaveDialog",
+    StashDialog    = "StashDialog",
+    WaypointPin    = "WaypointPin",
+    NewGameName    = "NewGameName",
+    NumericArgb    = "NumericArgb",
+    WorkshopSearch = "WorkshopSearch",
+    GenericEdit    = "GenericEdit",
+}
+
+local KIND_ALIASES = {
+    savedialog     = "SaveDialog",
+    save           = "SaveDialog",
+    stashdialog    = "StashDialog",
+    stash          = "StashDialog",
+    waypointpin    = "WaypointPin",
+    waypoint       = "WaypointPin",
+    pin            = "WaypointPin",
+    newgamename    = "NewGameName",
+    newgame        = "NewGameName",
+    numericargb    = "NumericArgb",
+    numeric        = "NumericArgb",
+    workshopsearch = "WorkshopSearch",
+    workshop       = "WorkshopSearch",
+    craft          = "WorkshopSearch",
+    search         = "WorkshopSearch",
+    genericedit    = "GenericEdit",
+    generic        = "GenericEdit",
+}
+
+local KIND_TITLES = {
+    SaveDialog     = "Сохранение игры",
+    StashDialog    = "Название тайника",
+    WaypointPin    = "Метка КПК / Путевая точка",
+    NewGameName    = "Имя персонажа",
+    NumericArgb    = "Числовое значение (0..255)",
+    WorkshopSearch = "Поиск в мастерской",
+    GenericEdit    = "Ввод текста",
+}
+
+local ROW_DIGITS_LOWER = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "_" }
+local ROW_DIGITS_UPPER = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "+", "=" }
+
+local RU_ROWS_LOWER = {
+    [2] = { "й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х", "ъ" },
+    [3] = { "ф", "ы", "в", "а", "п", "р", "о", "л", "д", "ж", "э", "ё" },
+    [4] = { "я", "ч", "с", "м", "и", "т", "ь", "б", "ю", ".", ",", "!" },
+}
+
+local RU_ROWS_UPPER = {
+    [2] = { "Й", "Ц", "У", "К", "Е", "Н", "Г", "Ш", "Щ", "З", "Х", "Ъ" },
+    [3] = { "Ф", "Ы", "В", "А", "П", "Р", "О", "Л", "Д", "Ж", "Э", "Ё" },
+    [4] = { "Я", "Ч", "С", "М", "И", "Т", "Ь", "Б", "Ю", "-", "_", "?" },
+}
+
+local EN_ROWS_LOWER = {
+    [2] = { "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]" },
+    [3] = { "a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'", "/" },
+    [4] = { "z", "x", "c", "v", "b", "n", "m", ",", ".", "-", "_", "!" },
+}
+
+local EN_ROWS_UPPER = {
+    [2] = { "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "(", ")" },
+    [3] = { "A", "S", "D", "F", "G", "H", "J", "K", "L", ":", "\"", "?" },
+    [4] = { "Z", "X", "C", "V", "B", "N", "M", "<", ">", "+", "=", "#" },
+}
+
+local TEMPLATES_BY_KIND = {
+    SaveDialog     = { "Зона - День 1", "Перед боем", "После выброса", "У костра", "Перед вылазкой", "База и торговля" },
+    StashDialog    = { "Оружие", "Детали", "Медицина", "Боеприпасы", "Броня", "Артефакты" },
+    WaypointPin    = { "Тайник", "Опасно", "Проверить", "Лагерь", "Торговец", "Цель" },
+    NewGameName    = { "Сталкер", "Меченый", "Стрелок", "Дегтярёв", "Шрам", "Бродяга" },
+    NumericArgb    = { "255", "200", "128", "64", "32", "0" },
+    WorkshopSearch = { "Патроны", "Медицина", "Броня", "Оружие", "Детали", "Артефакты" },
+    GenericEdit    = { "Оружие", "Медицина", "Детали", "Тайник", "Перед боем", "Сталкер" },
+}
+
+local FOOTER_HINTS = {
+    { btn = "a",     tag = "A",     label = "Выбрать" },
+    { btn = "x",     tag = "X",     label = "Забой" },
+    { btn = "y",     tag = "Y",     label = "Пробел" },
+    { btn = "l3",    tag = "L3",    label = "Регистр" },
+    { btn = "r3",    tag = "R3",    label = "Язык" },
+    { btn = "start", tag = "Start", label = "Готово" },
+    { btn = "b",     tag = "B",     label = "Отмена" },
+}
+
+local enabled_override = nil
+local gui_inst = nil
+
+local state = {
+    open           = false,
+    kind           = "GenericEdit",
+    lang           = "ru",
+    upper          = false,
+    row            = 2,
+    col            = 0,
+    last_key_col12 = 0,
+    pause_token_id = 0,
+    orig_text      = "",
+    buffer         = "",
+    committed_text = "",
+    last_result    = "idle",
+    cursor_on      = true,
+    last_tick_ms   = 0,
+    edit_wnd       = nil,
+    on_commit_cb   = nil,
+    x_hold         = { active = false, next_ms = 0 },
+    dir_hold       = { active = false, dx = 0, dy = 0, next_ms = 0 },
+}
+
+local function now_time_ms()
+    if _G.game and type(_G.game.get_time_continual) == "function" then
+        local ok, t = pcall(_G.game.get_time_continual)
+        if ok and type(t) == "number" then return t end
+    end
+    if _G.device then
+        local ok, dev = pcall(_G.device)
+        if ok and dev and type(dev.time_continual) == "function" then
+            local ok2, t = pcall(dev.time_continual, dev)
+            if ok2 and type(t) == "number" then return t end
+        end
+    end
+    return 0
+end
+
+local function make_argb(a, r, g, b)
+    if _G.GetARGB then
+        return _G.GetARGB(a, r, g, b)
+    end
+    return a * 16777216 + r * 65536 + g * 256 + b
+end
+
+local function get_row_cols(row)
+    if row == 0 or row == 5 then
+        return 6
+    end
+    if row >= 1 and row <= 4 then
+        return 12
+    end
+    return 0
+end
+
+local function get_cell_rect(row, col)
+    local cols = get_row_cols(row)
+    if cols <= 0 then
+        return GRID_X, KEYS_Y, 60, KEY_H
+    end
+    local gap = (row == 0 or row == 5) and 6 or KEY_GAP
+    local cell_w = math.floor((GRID_W - gap * (cols - 1)) / cols)
+    local x = GRID_X + col * (cell_w + gap)
+    if row == 0 then
+        return x, TMPL_Y, cell_w, TMPL_H
+    elseif row == 5 then
+        return x, ACT_Y, cell_w, ACT_H
+    else
+        local y = KEYS_Y + (row - 1) * (KEY_H + gap)
+        return x, y, cell_w, KEY_H
+    end
+end
+
+local function tr_osk(id, fallback)
+    if _G.game and type(_G.game.translate_string) == "function" then
+        local ok, s = pcall(_G.game.translate_string, id)
+        if ok and type(s) == "string" and s ~= "" and s ~= id then
+            return s
+        end
+    end
+    return fallback
+end
+
+local function kx_aspect()
+    if _G.device then
+        local ok, dev = pcall(_G.device)
+        if ok and dev then
+            local dw = tonumber(dev.width) or 0
+            local dh = tonumber(dev.height) or 0
+            if dw > 0 and dh > 0 then
+                return (dh / dw) * (1024.0 / 768.0)
+            end
+        end
+    end
+    return 1.0
+end
+
+local function is_ctor(x)
+    local t = type(x)
+    return t == "function" or t == "userdata" or t == "table"
+end
+
+local function safe_vec2(x, y)
+    if not is_ctor(_G.vector2) then return nil end
+    if type(x) ~= "number" or x ~= x or x == math.huge or x == -math.huge then return nil end
+    if type(y) ~= "number" or y ~= y or y == math.huge or y == -math.huge then return nil end
+    return vector2():set(x, y)
+end
+
+local function create_box(parent, x, y, w, h, argb)
+    if not is_ctor(_G.CUIStatic) or not is_ctor(_G.vector2) then return nil end
+    local st = CUIStatic()
+    if st.SetAutoDelete then st:SetAutoDelete(true) end
+    st:InitTexture("ui_gp_white")
+    st:SetStretchTexture(true)
+    st:SetTextureColor(argb)
+    local vpos = safe_vec2(x, y)
+    if vpos then st:SetWndPos(vpos) end
+    local vsz = safe_vec2(w, h)
+    if vsz then st:SetWndSize(vsz) end
+    if st.TextControl then
+        local ok_tc, tc = pcall(st.TextControl, st)
+        if ok_tc and tc and tc.SetWndSize then
+            local tsz = safe_vec2(w, h)
+            if tsz then pcall(tc.SetWndSize, tc, tsz) end
+        end
+    end
+    parent:AttachChild(st)
+    return st
+end
+
+local function create_border_frame(parent, x, y, w, h, thick, argb)
+    local top    = create_box(parent, x, y, w, thick, argb)
+    local bottom = create_box(parent, x, y + h - thick, w, thick, argb)
+    local left   = create_box(parent, x, y, thick, h, argb)
+    local right  = create_box(parent, x + w - thick, y, thick, h, argb)
+    return { top = top, bottom = bottom, left = left, right = right, thick = thick }
+end
+
+local function move_border_frame(frame, x, y, w, h)
+    if not frame then return end
+    local t = frame.thick or 2
+    if not (safe_vec2(x, y) and safe_vec2(w, h) and safe_vec2(t, t)) then return end
+    local p_top = safe_vec2(x, y)
+    local s_top = safe_vec2(w, t)
+    local p_bot = safe_vec2(x, y + h - t)
+    local s_bot = safe_vec2(w, t)
+    local p_lft = safe_vec2(x, y)
+    local s_lft = safe_vec2(t, h)
+    local p_rgt = safe_vec2(x + w - t, y)
+    local s_rgt = safe_vec2(t, h)
+    if p_top then frame.top:SetWndPos(p_top) end
+    if s_top then frame.top:SetWndSize(s_top) end
+    if p_bot then frame.bottom:SetWndPos(p_bot) end
+    if s_bot then frame.bottom:SetWndSize(s_bot) end
+    if p_lft then frame.left:SetWndPos(p_lft) end
+    if s_lft then frame.left:SetWndSize(s_lft) end
+    if p_rgt then frame.right:SetWndPos(p_rgt) end
+    if s_rgt then frame.right:SetWndSize(s_rgt) end
+end
+
+local function set_static_label(st, text, font, color)
+    if not st or not st.TextControl then return end
+    local tc = st:TextControl()
+    if not tc then return end
+    if font and tc.SetFont then tc:SetFont(font) end
+    if color and tc.SetTextColor then tc:SetTextColor(color) end
+    if tc.SetText then tc:SetText(tostring(text or "")) end
+end
+
+local function refresh_gui(now_ms)
+    if gui_inst and gui_inst.Refresh then
+        gui_inst._dirty = true
+        gui_inst:Refresh(now_ms or now_time_ms())
+    end
+end
+
+-- ============================================================================
+-- Public configuration: is_enabled / set_enabled
+-- ============================================================================
+
+function is_enabled()
+    if enabled_override ~= nil then
+        return enabled_override == true
+    end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.profile_get_value) == "function" then
+        local ok, v = pcall(ub.profile_get_value, "other", "osk_enabled")
+        if ok and type(v) == "string" and v ~= "" then
+            local low = string.lower(v)
+            if low == "0" or low == "false" or low == "off" or low == "no" then
+                return false
+            end
+            return true
+        end
+    end
+    return true
+end
+
+function set_enabled(flag, no_save)
+    local val = (flag == true)
+    enabled_override = val
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" then
+        if type(ub.profile_set_value) == "function" then
+            pcall(ub.profile_set_value, "other", "osk_enabled", val and "1" or "0")
+        end
+        if not no_save and type(ub.profile_save) == "function" then
+            pcall(ub.profile_save)
+        end
+    end
+    if not val and state.open then
+        close(false)
+    end
+    return val
+end
+
+-- ============================================================================
+-- Target classification, templates, keys, sanitizers
+-- ============================================================================
+
+function classify_target(edit_wnd, kind_hint)
+    if type(kind_hint) == "string" and kind_hint ~= "" then
+        if VALID_KINDS[kind_hint] then
+            return VALID_KINDS[kind_hint]
+        end
+        local alias = KIND_ALIASES[string.lower(kind_hint)]
+        if alias then
+            return alias
+        end
+    end
+
+    local win_name = ""
+    local numbers_only = false
+    if edit_wnd then
+        if type(edit_wnd.WindowName) == "function" then
+            local ok, n = pcall(edit_wnd.WindowName, edit_wnd)
+            if ok and type(n) == "string" then
+                win_name = string.lower(n)
+            end
+        end
+        if type(edit_wnd.IsNumbersOnly) == "function" then
+            local ok, b = pcall(edit_wnd.IsNumbersOnly, edit_wnd)
+            if ok and b == true then
+                numbers_only = true
+            end
+        end
+    end
+
+    if numbers_only
+        or win_name == "fld_input_a"
+        or win_name == "fld_input_r"
+        or win_name == "fld_input_g"
+        or win_name == "fld_input_b"
+    then
+        return "NumericArgb"
+    end
+
+    if win_name == "edit_filename" then
+        return "SaveDialog"
+    end
+
+    if win_name == "fld_input_name" or win_name == "fld_input_desc" then
+        return "WaypointPin"
+    end
+
+    if win_name == "fld_input" then
+        return "StashDialog"
+    end
+
+    if win_name == "input_name" then
+        return "NewGameName"
+    end
+
+    if string.find(win_name, "workshop", 1, true)
+        or string.find(win_name, "craft", 1, true)
+        or string.find(win_name, "search", 1, true)
+    then
+        return "WorkshopSearch"
+    end
+
+    return "GenericEdit"
+end
+
+local TEMPLATE_L10N_KEYS = {
+    SaveDialog     = { "", "ui_gp_eng_osk_tmpl_before_fight", "ui_gp_eng_osk_tmpl_after_emission", "ui_gp_eng_osk_tmpl_campfire", "ui_gp_eng_osk_tmpl_before_raid", "ui_gp_eng_osk_tmpl_base_trade" },
+    StashDialog    = { "ui_gp_eng_osk_tmpl_weapons", "ui_gp_eng_osk_tmpl_parts", "ui_gp_eng_osk_tmpl_meds", "ui_gp_eng_osk_tmpl_ammo", "ui_gp_eng_osk_tmpl_armor", "ui_gp_eng_osk_tmpl_artefacts" },
+    WaypointPin    = { "ui_gp_eng_osk_tmpl_stash", "ui_gp_eng_osk_tmpl_danger", "ui_gp_eng_osk_tmpl_check", "ui_gp_eng_osk_tmpl_camp", "ui_gp_eng_osk_tmpl_trader", "ui_gp_eng_osk_tmpl_target" },
+    NewGameName    = { "ui_gp_eng_osk_tmpl_stalker", "ui_gp_eng_osk_tmpl_marked_one", "ui_gp_eng_osk_tmpl_strelok", "ui_gp_eng_osk_tmpl_degtyarev", "ui_gp_eng_osk_tmpl_scar", "ui_gp_eng_osk_tmpl_strider" },
+}
+
+local function build_dynamic_save_template()
+    local md = rawget(_G, "gp_menu_dialogs")
+    if type(md) == "table" and type(md.default_save_name) == "function" and _G.level and type(_G.level.present) == "function" then
+        local ok_p, pres = pcall(_G.level.present)
+        if ok_p and pres == true then
+            local ok_n, dyn = pcall(md.default_save_name)
+            if ok_n and type(dyn) == "string" and dyn ~= "" then
+                return sanitize_save_name(dyn)
+            end
+        end
+    end
+    local zone = tr_osk("ui_gp_eng_osk_default_zone", "Зона")
+    local dt = tr_osk("ui_gp_eng_osk_default_day_time", "День 1")
+    return sanitize_save_name(zone .. " - " .. dt)
+end
+
+function get_templates(kind)
+    local k = VALID_KINDS[kind] or KIND_ALIASES[string.lower(tostring(kind or ""))] or "GenericEdit"
+    local src = TEMPLATES_BY_KIND[k] or TEMPLATES_BY_KIND.GenericEdit
+    local l10n = TEMPLATE_L10N_KEYS[k]
+    local out = {}
+    for i = 1, #src do
+        if k == "SaveDialog" and i == 1 then
+            out[i] = build_dynamic_save_template()
+        elseif l10n and l10n[i] and l10n[i] ~= "" then
+            out[i] = tr_osk(l10n[i], src[i])
+        else
+            out[i] = src[i]
+        end
+    end
+    return out
+end
+
+function get_row_keys(row, lang, upper, kind)
+    local r = tonumber(row) or 0
+    local is_en = (string.lower(tostring(lang or state.lang or "ru")) == "en")
+    local is_upper = (upper == true)
+    local k = VALID_KINDS[kind or state.kind] or KIND_ALIASES[string.lower(tostring(kind or state.kind or ""))] or "GenericEdit"
+
+    if r == 0 then
+        return get_templates(k)
+    end
+    if r == 1 then
+        local src = is_upper and ROW_DIGITS_UPPER or ROW_DIGITS_LOWER
+        local out = {}
+        for i = 1, #src do out[i] = src[i] end
+        return out
+    end
+    if r >= 2 and r <= 4 then
+        local tbl = is_en
+            and (is_upper and EN_ROWS_UPPER or EN_ROWS_LOWER)
+            or  (is_upper and RU_ROWS_UPPER or RU_ROWS_LOWER)
+        local src = tbl[r]
+        local out = {}
+        for i = 1, #src do out[i] = src[i] end
+        return out
+    end
+    if r == 5 then
+        local numeric = (k == "NumericArgb")
+        return {
+            numeric and "" or tr_osk(is_en and "ui_gp_eng_osk_act_lang_en" or "ui_gp_eng_osk_act_lang_ru", is_en and "Язык: EN" or "Язык: RU"),
+            tr_osk(is_upper and "ui_gp_eng_osk_act_case_upper" or "ui_gp_eng_osk_act_case_lower", is_upper and "Регистр: АБВ" or "Регистр: абв"),
+            numeric and "" or tr_osk("ui_gp_eng_osk_act_space", "Пробел"),
+            tr_osk("ui_gp_eng_osk_act_backspace", "<- Забой"),
+            tr_osk("ui_gp_eng_osk_act_clear", "Очистить"),
+            tr_osk("ui_gp_eng_osk_act_done", "Готово"),
+        }
+    end
+    return {}
+end
+
+function sanitize_save_name(text)
+    local s = tostring(text or "")
+    s = string.gsub(s, "[%c]", "")
+    s = string.gsub(s, "[%.:/%\\]", "-")
+    s = string.gsub(s, "[%%*%?\"<>|^%(%)%[%]]", "")
+    s = string.gsub(s, "%s+", " ")
+    s = string.gsub(s, "^%s+", "")
+    s = string.gsub(s, "%s+$", "")
+    return s
+end
+
+function clamp_numeric_argb(text)
+    local digits = string.gsub(tostring(text or ""), "[^0-9]", "")
+    if digits == "" then
+        return "0"
+    end
+    local n = tonumber(digits) or 0
+    if n < 0 then
+        n = 0
+    elseif n > 255 then
+        n = 255
+    end
+    return tostring(math.floor(n))
+end
+
+-- ============================================================================
+-- Buffer editing & focus navigation
+-- ============================================================================
+
+local function is_cell_hidden(kind, row, col)
+    return kind == "NumericArgb" and row == 5 and (col == 0 or col == 2)
+end
+
+local function move_focus(dx, dy)
+    if not state.open then return false end
+    local old_cols = get_row_cols(state.row)
+    if old_cols <= 0 then return false end
+
+    if dx ~= 0 then
+        local c = state.col
+        for _ = 1, old_cols do
+            c = (c + dx + old_cols) % old_cols
+            if not is_cell_hidden(state.kind, state.row, c) then
+                break
+            end
+        end
+        state.col = c
+        if old_cols == 12 then
+            state.last_key_col12 = state.col
+        end
+    end
+
+    if dy ~= 0 then
+        if old_cols == 12 then
+            state.last_key_col12 = state.col
+        end
+        local new_row = (state.row + dy + TOTAL_ROWS) % TOTAL_ROWS
+        local new_cols = get_row_cols(new_row)
+        if new_cols <= 0 then return false end
+        local next_col = state.col
+        if old_cols == 12 and new_cols < 12 then
+            next_col = math.max(0, math.min(new_cols - 1, math.floor(state.col / 2)))
+        elseif old_cols < 12 and new_cols == 12 then
+            if math.floor((state.last_key_col12 or 0) / 2) == state.col then
+                next_col = math.max(0, math.min(11, state.last_key_col12 or 0))
+            else
+                next_col = math.max(0, math.min(11, state.col * 2))
+            end
+        else
+            next_col = math.max(0, math.min(new_cols - 1, state.col))
+        end
+        if is_cell_hidden(state.kind, new_row, next_col) then
+            for offset = 1, new_cols - 1 do
+                local cand = (next_col + offset) % new_cols
+                if not is_cell_hidden(state.kind, new_row, cand) then
+                    next_col = cand
+                    break
+                end
+            end
+        end
+        state.row = new_row
+        state.col = next_col
+        if new_cols == 12 then
+            state.last_key_col12 = state.col
+        end
+    end
+
+    return true
+end
+
+function toggle_lang()
+    state.lang = (state.lang == "ru") and "en" or "ru"
+    refresh_gui()
+    return state.lang
+end
+
+function toggle_case()
+    state.upper = not state.upper
+    refresh_gui()
+    return state.upper
+end
+
+function backspace()
+    if not state.open then return false end
+    local len = #state.buffer
+    if len <= 0 then return false end
+    state.buffer = string.sub(state.buffer, 1, len - 1)
+    refresh_gui()
+    return true
+end
+
+function insert_text(s)
+    if not state.open then return false end
+    local add = tostring(s or "")
+    if add == "" then return false end
+
+    if state.kind == "NumericArgb" then
+        add = string.gsub(add, "[^0-9]", "")
+        if add == "" then return false end
+    elseif state.kind == "SaveDialog" then
+        add = string.gsub(add, "[%c]", "")
+        add = string.gsub(add, "[%.:/%\\]", "-")
+        add = string.gsub(add, "[%%*%?\"<>|^%(%)%[%]]", "")
+        if add == "" then return false end
+    end
+
+    local next_buf = state.buffer .. add
+    if #next_buf > MAX_BUFFER_LEN then
+        next_buf = string.sub(next_buf, 1, MAX_BUFFER_LEN)
+    end
+    state.buffer = next_buf
+    refresh_gui()
+    return true
+end
+
+function clear_text()
+    if not state.open then return false end
+    state.buffer = ""
+    refresh_gui()
+    return true
+end
+
+local function activate_focused_cell()
+    if not state.open then return false end
+    local r = state.row
+    local c = state.col
+
+    if r == 0 then
+        local tmpls = get_templates(state.kind)
+        local val = tmpls[c + 1]
+        if not val then return false end
+        if state.kind == "SaveDialog" then
+            val = sanitize_save_name(val)
+        elseif state.kind == "NumericArgb" then
+            val = clamp_numeric_argb(val)
+        end
+        state.buffer = string.sub(val, 1, MAX_BUFFER_LEN)
+        refresh_gui()
+        return true
+    end
+
+    if r >= 1 and r <= 4 then
+        local keys = get_row_keys(r, state.lang, state.upper, state.kind)
+        local ch = keys[c + 1]
+        if not ch then return false end
+        return insert_text(ch)
+    end
+
+    if r == 5 then
+        local numeric = (state.kind == "NumericArgb")
+        if c == 0 then
+            if numeric then return false end
+            toggle_lang()
+            return true
+        elseif c == 1 then
+            toggle_case()
+            return true
+        elseif c == 2 then
+            if numeric then return false end
+            return insert_text(" ")
+        elseif c == 3 then
+            return backspace()
+        elseif c == 4 then
+            return clear_text()
+        elseif c == 5 then
+            return close(true)
+        end
+    end
+
+    return false
+end
+
+-- ============================================================================
+-- Gamepad input & auto-repeat (320 / 90 ms)
+-- ============================================================================
+
+function on_gamepad_dir(dx, dy, now_ms)
+    if not state.open then return false end
+    local nx = tonumber(dx) or 0
+    local ny = tonumber(dy) or 0
+    local step_x = (nx > 0 and 1) or (nx < 0 and -1) or 0
+    local step_y = (ny > 0 and 1) or (ny < 0 and -1) or 0
+
+    if step_x == 0 and step_y == 0 then
+        state.dir_hold.active = false
+        state.dir_hold.dx = 0
+        state.dir_hold.dy = 0
+        return false
+    end
+
+    local t = tonumber(now_ms) or now_time_ms()
+    move_focus(step_x, step_y)
+    state.dir_hold.active  = true
+    state.dir_hold.dx      = step_x
+    state.dir_hold.dy      = step_y
+    state.dir_hold.next_ms = t + REPEAT_INITIAL_MS
+    refresh_gui(t)
+    return true
+end
+
+function on_gamepad_button(btn, is_down, now_ms)
+    if not state.open then return false end
+    local b = string.lower(tostring(btn or ""))
+    local down = (is_down ~= false)
+    local t = tonumber(now_ms) or now_time_ms()
+
+    if b == "x" then
+        if down then
+            backspace()
+            state.x_hold.active  = true
+            state.x_hold.next_ms = t + REPEAT_INITIAL_MS
+        else
+            state.x_hold.active = false
+        end
+        return true
+    end
+
+    if b == "up" or b == "dpad_up" or b == "dpadup" then
+        return on_gamepad_dir(0, down and -1 or 0, t)
+    elseif b == "down" or b == "dpad_down" or b == "dpaddown" then
+        return on_gamepad_dir(0, down and 1 or 0, t)
+    elseif b == "left" or b == "dpad_left" or b == "dpadleft" then
+        return on_gamepad_dir(down and -1 or 0, 0, t)
+    elseif b == "right" or b == "dpad_right" or b == "dpadright" then
+        return on_gamepad_dir(down and 1 or 0, 0, t)
+    end
+
+    if not down then
+        return false
+    end
+
+    if b == "a" then
+        return activate_focused_cell()
+    elseif b == "b" then
+        return close(false)
+    elseif b == "y" then
+        return insert_text(" ")
+    elseif b == "l3" or b == "lt" then
+        if state.kind == "NumericArgb" then return false end
+        toggle_case()
+        return true
+    elseif b == "r3" or b == "lb" or b == "rb" then
+        if state.kind == "NumericArgb" then return false end
+        toggle_lang()
+        return true
+    elseif b == "start" then
+        return close(true)
+    end
+
+    return false
+end
+
+function tick(now_ms)
+    if not state.open then return false end
+    local t = tonumber(now_ms) or now_time_ms()
+    state.last_tick_ms = t
+    local changed = false
+
+    if state.x_hold.active and t >= state.x_hold.next_ms then
+        local steps = 0
+        while state.x_hold.active and t >= state.x_hold.next_ms and steps < 8 do
+            backspace()
+            state.x_hold.next_ms = state.x_hold.next_ms + REPEAT_STEP_MS
+            steps = steps + 1
+        end
+        if steps > 0 then changed = true end
+    end
+
+    if state.dir_hold.active and t >= state.dir_hold.next_ms then
+        local steps = 0
+        while state.dir_hold.active and t >= state.dir_hold.next_ms and steps < 8 do
+            move_focus(state.dir_hold.dx, state.dir_hold.dy)
+            state.dir_hold.next_ms = state.dir_hold.next_ms + REPEAT_STEP_MS
+            steps = steps + 1
+        end
+        if steps > 0 then changed = true end
+    end
+
+    local next_cursor_on = (math.floor(t / CURSOR_BLINK_MS) % 2) == 0
+    if next_cursor_on ~= state.cursor_on then
+        state.cursor_on = next_cursor_on
+        changed = true
+    end
+
+    if gui_inst then
+        local ic = rawget(_G, "gp_icons")
+        local has_ic = (type(ic) == "table" and type(ic.tex) == "function")
+        local ic_rev = (has_ic and type(ic.revision) == "function" and ic.revision()) or 0
+        if changed or gui_inst._dirty
+            or gui_inst._last_cursor_on ~= state.cursor_on
+            or gui_inst._last_has_icons ~= has_ic
+            or gui_inst._last_icon_rev ~= ic_rev then
+            refresh_gui(t)
+        end
+    end
+    return true
+end
+
+-- ============================================================================
+-- UI Window: UIGpOskWnd (CUIScriptWnd, 1024x768, Dot Marks coal theme)
+-- ============================================================================
+
+class "UIGpOskWnd" (CUIScriptWnd)
+
+function UIGpOskWnd:__init() super()
+    self:SetWndRect(Frect():set(0, 0, 1024, 768))
+    if self.AllowWorkInPause then self:AllowWorkInPause(true) end
+    if self.AllowMovement then self:AllowMovement(false) end
+    if self.AllowCursor then self:AllowCursor(false) end
+    if self.AllowCenterCursor then self:AllowCenterCursor(false) end
+    self._dirty = true
+    self._last_cursor_on = nil
+    self._last_has_icons = nil
+    self._last_icon_rev = nil
+    self:InitControls()
+end
+
+function UIGpOskWnd:InitControls()
+    local col_backdrop   = make_argb(185, 6, 8, 10)
+    local col_panel_bg   = make_argb(252, 18, 20, 22)
+    local col_panel_brd  = make_argb(235, 88, 118, 156)
+    local col_preview_bg = make_argb(245, 12, 14, 16)
+    local col_prev_brd   = make_argb(240, 105, 145, 195)
+    local col_cell_bg    = make_argb(235, 34, 37, 42)
+    local col_focus_brd  = make_argb(255, 240, 240, 240)
+    local col_txt_main   = make_argb(255, 240, 240, 240)
+    local col_txt_sub    = make_argb(255, 172, 176, 182)
+
+    local font18 = _G.GetFontLetterica18Russian and _G.GetFontLetterica18Russian() or nil
+    local font16 = _G.GetFontLetterica16Russian and _G.GetFontLetterica16Russian() or nil
+
+    self.backdrop    = create_box(self, 0, 0, 1024, 768, col_backdrop)
+    self.panel_bg    = create_box(self, PANEL_X, PANEL_Y, PANEL_W, PANEL_H, col_panel_bg)
+    self.panel_frame = create_border_frame(self, PANEL_X, PANEL_Y, PANEL_W, PANEL_H, 1, col_panel_brd)
+
+    self.title_lbl = create_box(self, PANEL_X + 16, PANEL_Y + 10, PANEL_W - 32, 26, make_argb(0, 0, 0, 0))
+    set_static_label(self.title_lbl, tr_osk("ui_gp_eng_osk_title", "Экранная клавиатура"), font18, col_txt_main)
+
+    self.sub_lbl = create_box(self, PANEL_X + 16, PANEL_Y + 34, PANEL_W - 32, 20, make_argb(0, 0, 0, 0))
+    set_static_label(self.sub_lbl, "", font16, col_txt_sub)
+
+    self.preview_bg    = create_box(self, GRID_X, PANEL_Y + 62, GRID_W, 44, col_preview_bg)
+    self.preview_frame = create_border_frame(self, GRID_X, PANEL_Y + 62, GRID_W, 44, 1, col_prev_brd)
+    self.preview_lbl   = create_box(self, GRID_X + 10, PANEL_Y + 70, GRID_W - 20, 30, make_argb(0, 0, 0, 0))
+    set_static_label(self.preview_lbl, "|", font18, col_txt_main)
+
+    self.tmpl_caption  = create_box(self, GRID_X, TMPL_Y - 18, GRID_W, 16, make_argb(0, 0, 0, 0))
+    set_static_label(self.tmpl_caption, tr_osk("ui_gp_eng_osk_tmpl_caption", "Шаблоны:"), font16, col_txt_sub)
+
+    local osk_xml = nil
+    if is_ctor(_G.CScriptXmlInit) then
+        local ok_x, xml = pcall(_G.CScriptXmlInit)
+        if ok_x and xml and type(xml.ParseFile) == "function" and type(xml.InitTextWnd) == "function" then
+            local ok_p = pcall(xml.ParseFile, xml, "ui_gp_osk.xml")
+            if ok_p then
+                osk_xml = xml
+            end
+        end
+    end
+
+    self.cells = {}
+    self.cell_labels = {}
+    for r = 0, TOTAL_ROWS - 1 do
+        self.cells[r] = {}
+        self.cell_labels[r] = {}
+        local cols = get_row_cols(r)
+        local fnt = (r == 0 or r == 5) and font16 or font18
+        local xml_key = (r == 0 or r == 5) and "key16" or "key18"
+        for c = 0, cols - 1 do
+            local cx, cy, cw, ch = get_cell_rect(r, c)
+            local box = create_box(self, cx, cy, cw, ch, col_cell_bg)
+            set_static_label(box, "", fnt, col_txt_main)
+            local lbl = nil
+            if osk_xml and box then
+                local ok_l, tw = pcall(osk_xml.InitTextWnd, osk_xml, xml_key, box)
+                if ok_l and tw and type(tw.SetText) == "function" then
+                    if is_ctor(_G.vector2) then
+                        if type(tw.SetWndPos) == "function" then
+                            local v0 = safe_vec2(0, 0)
+                            if v0 then pcall(tw.SetWndPos, tw, v0) end
+                        end
+                        if type(tw.SetWndSize) == "function" then
+                            local vsz = safe_vec2(cw, ch)
+                            if vsz then pcall(tw.SetWndSize, tw, vsz) end
+                        end
+                    end
+                    pcall(tw.SetText, tw, "")
+                    lbl = tw
+                end
+            end
+            if lbl then
+                self.cell_labels[r][c] = lbl
+            elseif box and box.TextControl then
+                local ok_tc, tc = pcall(box.TextControl, box)
+                if ok_tc and tc then
+                    if tc.SetWndSize and is_ctor(_G.vector2) then
+                        local vsz = safe_vec2(cw, ch)
+                        if vsz then pcall(tc.SetWndSize, tc, vsz) end
+                    end
+                    if tc.SetTextAlignment then pcall(tc.SetTextAlignment, tc, 2) end
+                    if tc.SetVTextAlignment then pcall(tc.SetVTextAlignment, tc, 1) end
+                end
+            end
+            self.cells[r][c] = box
+        end
+    end
+
+    local fx, fy, fw, fh = get_cell_rect(state.row, state.col)
+    self.focus_frame = create_border_frame(self, fx, fy, fw, fh, 2, col_focus_brd)
+
+    self.footer_icons  = {}
+    self.footer_labels = {}
+    self.footer_fallback = create_box(self, PANEL_X + 14, PANEL_Y + PANEL_H - 38, PANEL_W - 28, 28, make_argb(0, 0, 0, 0))
+    set_static_label(self.footer_fallback, "", font16, col_txt_sub)
+
+    local slot_w = math.floor((PANEL_W - 32) / #FOOTER_HINTS)
+    for i = 1, #FOOTER_HINTS do
+        local sx = PANEL_X + 16 + (i - 1) * slot_w
+        local sy = PANEL_Y + PANEL_H - 36
+        local ico = CUIStatic()
+        if ico.SetAutoDelete then ico:SetAutoDelete(true) end
+        ico:SetStretchTexture(true)
+        ico:SetWndPos(vector2():set(sx, sy))
+        ico:SetWndSize(vector2():set(20, 20))
+        self:AttachChild(ico)
+        self.footer_icons[i] = ico
+
+        local lbl = create_box(self, sx + 24, sy, slot_w - 26, 22, make_argb(0, 0, 0, 0))
+        set_static_label(lbl, FOOTER_HINTS[i].label, font16, col_txt_main)
+        self.footer_labels[i] = lbl
+    end
+end
+
+local KIND_TITLE_KEYS = {
+    SaveDialog     = "ui_gp_eng_osk_target_save",
+    StashDialog    = "ui_gp_eng_osk_target_stash",
+    WaypointPin    = "ui_gp_eng_osk_target_waypoint",
+    NewGameName    = "ui_gp_eng_osk_target_newgame",
+    NumericArgb    = "ui_gp_eng_osk_target_numeric",
+    WorkshopSearch = "ui_gp_eng_osk_target_generic",
+    GenericEdit    = "ui_gp_eng_osk_target_generic",
+}
+
+local FOOTER_L10N_KEYS = {
+    "ui_gp_eng_osk_ftr_type",
+    "ui_gp_eng_osk_ftr_backspace",
+    "ui_gp_eng_osk_ftr_space",
+    "ui_gp_eng_osk_ftr_case",
+    "ui_gp_eng_osk_ftr_lang",
+    "ui_gp_eng_osk_ftr_done",
+    "ui_gp_eng_osk_ftr_cancel",
+}
+
+function UIGpOskWnd:Refresh(now_ms)
+    local t = tonumber(now_ms) or now_time_ms()
+    state.cursor_on = (math.floor(t / CURSOR_BLINK_MS) % 2) == 0
+
+    local col_cell_bg  = make_argb(220, 34, 37, 42)
+    local col_focus_bg = make_argb(245, 72, 75, 80)
+
+    local t_key = KIND_TITLE_KEYS[state.kind] or "ui_gp_eng_osk_target_generic"
+    local target_str = tr_osk(t_key, KIND_TITLES[state.kind] or KIND_TITLES.GenericEdit)
+    local lang_str = tr_osk((state.lang == "en") and "ui_gp_eng_osk_layout_en" or "ui_gp_eng_osk_layout_ru", (state.lang == "en") and "EN" or "RU")
+    local case_str = tr_osk(state.upper and "ui_gp_eng_osk_case_hdr_upper" or "ui_gp_eng_osk_case_hdr_lower", state.upper and "АБВ" or "абв")
+    set_static_label(self.title_lbl, tr_osk("ui_gp_eng_osk_title", target_str))
+    set_static_label(self.sub_lbl, string.format("%s  |  %s  |  %s  |  %d/%d", target_str, lang_str, case_str, #state.buffer, MAX_BUFFER_LEN))
+    set_static_label(self.tmpl_caption, tr_osk("ui_gp_eng_osk_tmpl_caption", "\216\224\225\235\238\237\251:"))
+
+    local preview_str = state.buffer .. (state.cursor_on and "|" or "")
+    set_static_label(self.preview_lbl, preview_str)
+
+    local numeric = (state.kind == "NumericArgb")
+    for r = 0, TOTAL_ROWS - 1 do
+        local keys = get_row_keys(r, state.lang, state.upper, state.kind)
+        local cols = get_row_cols(r)
+        for c = 0, cols - 1 do
+            local box = self.cells[r][c]
+            local hidden_num = numeric and r == 5 and (c == 0 or c == 2)
+            box:Show(not hidden_num)
+            local txt = hidden_num and "" or (keys[c + 1] or "")
+            local lbl = self.cell_labels and self.cell_labels[r] and self.cell_labels[r][c]
+            if lbl then
+                pcall(lbl.SetText, lbl, txt)
+                set_static_label(box, "")
+            else
+                set_static_label(box, txt)
+            end
+            local is_focus = (r == state.row and c == state.col)
+            box:SetTextureColor(is_focus and col_focus_bg or col_cell_bg)
+        end
+    end
+
+    local fx, fy, fw, fh = get_cell_rect(state.row, state.col)
+    move_border_frame(self.focus_frame, fx, fy, fw, fh)
+
+    local icons_mod = rawget(_G, "gp_icons")
+    local has_icons = (type(icons_mod) == "table" and type(icons_mod.tex) == "function")
+    local icon_rev = (has_icons and type(icons_mod.revision) == "function" and icons_mod.revision()) or 0
+    self._dirty = false
+    self._last_cursor_on = state.cursor_on
+    self._last_has_icons = has_icons
+    self._last_icon_rev = icon_rev
+    if has_icons then
+        self.footer_fallback:Show(false)
+        local sc = (type(icons_mod.scale_k) == "function" and tonumber(icons_mod.scale_k())) or 1.0
+        local ih = math.max(12, math.floor(18 * sc + 0.5))
+        local iw = math.max(8, math.floor(ih * kx_aspect() + 0.5))
+        local slot_w = math.floor((PANEL_W - 32) / #FOOTER_HINTS)
+        for i = 1, #FOOTER_HINTS do
+            local sx = PANEL_X + 16 + (i - 1) * slot_w
+            local sy = PANEL_Y + PANEL_H - 36
+            local ico = self.footer_icons[i]
+            local lbl = self.footer_labels[i]
+            local hidden_f = numeric and (FOOTER_HINTS[i].btn == "y" or FOOTER_HINTS[i].btn == "r3")
+            if hidden_f then
+                ico:Show(false)
+                lbl:Show(false)
+            else
+                local ok, tex = pcall(icons_mod.tex, FOOTER_HINTS[i].btn, "round")
+                local cur_iw = iw
+                if type(icons_mod.dims) == "function" then
+                    local ok_d, _, _, tw, th = pcall(icons_mod.dims, FOOTER_HINTS[i].btn, "round")
+                    if ok_d and tonumber(tw) and tonumber(th) and tonumber(th) > 0 then
+                        cur_iw = math.max(8, math.floor(ih * (tonumber(tw) / tonumber(th)) * kx_aspect() + 0.5))
+                    end
+                end
+                if ok and type(tex) == "string" and tex ~= "" then
+                    ico:InitTexture(tex)
+                    local ipos = safe_vec2(sx, sy + (20 - ih) * 0.5)
+                    if ipos then ico:SetWndPos(ipos) end
+                    local isz = safe_vec2(cur_iw, ih)
+                    if isz then ico:SetWndSize(isz) end
+                    ico:Show(true)
+                else
+                    ico:Show(false)
+                end
+                local lpos = (type(cur_iw) == "number") and safe_vec2(sx + cur_iw + 5, sy) or nil
+                if lpos then lbl:SetWndPos(lpos) end
+                set_static_label(lbl, tr_osk(FOOTER_L10N_KEYS[i] or "", FOOTER_HINTS[i].label))
+                lbl:Show(true)
+            end
+        end
+    else
+        local parts = {}
+        for i = 1, #FOOTER_HINTS do
+            self.footer_icons[i]:Show(false)
+            self.footer_labels[i]:Show(false)
+            if not (numeric and (FOOTER_HINTS[i].btn == "y" or FOOTER_HINTS[i].btn == "r3")) then
+                parts[#parts + 1] = "[" .. FOOTER_HINTS[i].tag .. "] " .. FOOTER_HINTS[i].label
+            end
+        end
+        set_static_label(self.footer_fallback, table.concat(parts, "   "))
+        self.footer_fallback:Show(true)
+    end
+end
+
+function UIGpOskWnd:Update()
+    CUIScriptWnd.Update(self)
+    if state.open then
+        local ub = _G.gp_universal_bridge
+        if type(ub) == "table" and type(ub.tick) == "function" then
+            local active = (type(ub.is_universal_active) ~= "function") or (ub.is_universal_active() == true)
+            local in_cls = (type(ub.is_in_cls_update) == "function") and (ub.is_in_cls_update() == true)
+            if active and not in_cls then
+                pcall(ub.tick)
+            end
+        end
+        if state.open then
+            tick(now_time_ms())
+        end
+    end
+end
+
+function UIGpOskWnd:OnKeyboard(dik, keyboard_action)
+    local pressed = (_G.ui_events and _G.ui_events.WINDOW_KEY_PRESSED) or 2
+    if keyboard_action == pressed then
+        local dik_esc = (_G.DIK_keys and _G.DIK_keys.DIK_ESCAPE) or 1
+        local dik_ret = (_G.DIK_keys and _G.DIK_keys.DIK_RETURN) or 28
+        local dik_num = (_G.DIK_keys and _G.DIK_keys.DIK_NUMPADENTER) or 156
+        if dik == dik_esc then
+            close(false)
+            return true
+        elseif dik == dik_ret or dik == dik_num then
+            close(true)
+            return true
+        end
+    end
+    return CUIScriptWnd.OnKeyboard(self, dik, keyboard_action)
+end
+
+-- ============================================================================
+-- Session lifecycle: open_for_edit / close / getters / selftest / reset
+-- ============================================================================
+
+function is_open()
+    return state.open == true
+end
+
+function get_gui()
+    return gui_inst
+end
+
+function get_state()
+    return {
+        open           = state.open,
+        kind           = state.kind,
+        lang           = state.lang,
+        upper          = state.upper,
+        row            = state.row,
+        col            = state.col,
+        orig_text      = state.orig_text,
+        buffer         = state.buffer,
+        committed_text = state.committed_text,
+        last_result    = state.last_result,
+        last_commit    = state.last_commit,
+        cursor_on      = state.cursor_on,
+        last_tick_ms   = state.last_tick_ms,
+    }
+end
+
+local function window_is_shown(wnd)
+    if not wnd or type(wnd.IsShown) ~= "function" then return false end
+    local ok, shown = pcall(wnd.IsShown, wnd)
+    return ok and shown == true
+end
+
+local function consume_input()
+    if _G.game and type(_G.game.consume_all_gamepad_buttons) == "function" then
+        pcall(_G.game.consume_all_gamepad_buttons)
+    end
+end
+
+function focus_edit(edit_wnd)
+    if not window_is_shown(edit_wnd) or type(edit_wnd.CaptureFocus) ~= "function" then return false end
+    if type(edit_wnd.IsEnabled) == "function" then
+        local ok, enabled = pcall(edit_wnd.IsEnabled, edit_wnd)
+        if not ok or enabled == false then return false end
+    end
+    consume_input()
+    local ok, captured = pcall(edit_wnd.CaptureFocus, edit_wnd, true)
+    if not ok or captured == false then return false end
+    return true, "focused"
+end
+
+local function owner_stamp(owner)
+    local ub = _G.gp_universal_bridge
+    local top = ub and ub.get_top_dialog_info and ub.get_top_dialog_info()
+    return {
+        owner = owner,
+        top = top and top.address or 0,
+        generation = ub and ub.get_session_gen and ub.get_session_gen(),
+    }
+end
+
+local function owner_still_active(stamp)
+    if not stamp then return false end
+    local current = owner_stamp(stamp.owner)
+    if current.generation ~= stamp.generation then return false end
+    if stamp.top ~= 0 and current.top ~= stamp.top then return false end
+    return not stamp.owner or window_is_shown(stamp.owner)
+end
+
+function on_owner_hidden(owner)
+    if owner and state.open and state.stamp and rawequal(state.stamp.owner, owner) then
+        close(false, true)
+    end
+end
+
+function open_for_edit(edit_wnd, kind_hint, on_commit_cb, options)
+    if not edit_wnd or type(edit_wnd.GetText) ~= "function" or type(edit_wnd.SetText) ~= "function" then
+        return false
+    end
+    options = type(options) == "table" and options or {}
+    if options.owner and not window_is_shown(options.owner) then return false end
+    if not is_enabled() then return focus_edit(edit_wnd) end
+    if state.open then
+        close(false)
+    end
+
+    local kind = classify_target(edit_wnd, kind_hint)
+    local init_text = ""
+    if type(edit_wnd.GetText) == "function" then
+        local ok, txt = pcall(edit_wnd.GetText, edit_wnd)
+        if ok and type(txt) == "string" then
+            init_text = txt
+        end
+    end
+    if #init_text > MAX_BUFFER_LEN then
+        init_text = string.sub(init_text, 1, MAX_BUFFER_LEN)
+    end
+
+    local t = now_time_ms()
+    state.open           = true
+    state.kind           = kind
+    state.row            = (kind == "NumericArgb") and 1 or 2
+    state.col            = 0
+    state.last_key_col12 = 0
+    state.orig_text      = init_text
+    state.buffer         = init_text
+    state.committed_text = ""
+    state.last_commit    = nil
+    state.last_result    = "open"
+    state.cursor_on      = true
+    state.last_tick_ms   = t
+    state.edit_wnd       = edit_wnd
+    state.on_commit_cb   = (type(on_commit_cb) == "function") and on_commit_cb or nil
+    state.stamp          = owner_stamp(options.owner)
+    state.local_commit   = options.local_commit == true
+    state.on_unavailable = type(options.on_unavailable) == "function" and options.on_unavailable or nil
+    state.x_hold         = { active = false, next_ms = 0 }
+    state.dir_hold       = { active = false, dx = 0, dy = 0, next_ms = 0 }
+
+    local lp = (_G.level and type(_G.level.present) == "function" and select(2, pcall(_G.level.present)) == true)
+    if lp and _G.game and type(_G.game.acquire_pause_token) == "function" then
+        local ok_pt, tok = pcall(_G.game.acquire_pause_token, "gp_osk")
+        if ok_pt and tonumber(tok) then state.pause_token_id = tonumber(tok) end
+    end
+    consume_input()
+
+    if not gui_inst then
+        gui_inst = UIGpOskWnd()
+    end
+    gui_inst._dirty = true
+    gui_inst:Refresh(t)
+    if type(gui_inst.ShowDialog) == "function" then
+        pcall(gui_inst.ShowDialog, gui_inst, true)
+    end
+    return true, "osk"
+end
+
+local function release_edit_focus(edit)
+    if type(edit.CaptureFocus) == "function" then
+        pcall(edit.CaptureFocus, edit, false)
+    end
+end
+
+function close(commit, discard_target)
+    if not state.open then return false end
+
+    local edit = state.edit_wnd
+    local callback, fallback = state.on_commit_cb, state.on_unavailable
+    local stamp, local_commit = state.stamp, state.local_commit
+    local token = state.pause_token_id or 0
+    local do_commit = commit == true
+    local text = state.buffer
+    if do_commit and state.kind == "SaveDialog" then
+        text = sanitize_save_name(text)
+    elseif do_commit and state.kind == "NumericArgb" then
+        text = clamp_numeric_argb(text)
+    end
+
+    -- Disarm before hiding and before entering owner code. Either can change
+    -- dialogs or re-enter this function.
+    state.open = false
+    state.edit_wnd = nil
+    state.on_commit_cb = nil
+    state.on_unavailable = nil
+    state.stamp = nil
+    state.local_commit = false
+    state.pause_token_id = 0
+    state.buffer = do_commit and text or state.orig_text
+    state.committed_text = ""
+    state.last_result = do_commit and "discarded" or "cancelled"
+    state.last_commit = nil
+    state.x_hold = { active = false, next_ms = 0 }
+    state.dir_hold = { active = false, dx = 0, dy = 0, next_ms = 0 }
+
+    if gui_inst and type(gui_inst.HideDialog) == "function" then
+        pcall(gui_inst.HideDialog, gui_inst)
+    end
+    if token ~= 0 and _G.game and type(_G.game.release_pause_token) == "function" then
+        pcall(_G.game.release_pause_token, token)
+    end
+    consume_input()
+
+    if discard_target or not edit or not owner_still_active(stamp) then
+        return true, { text_written = false, delivery = "target_lost" }
+    end
+    if not do_commit then
+        release_edit_focus(edit)
+        return true, { text_written = false, delivery = "cancelled" }
+    end
+
+    local result = { text_written = false, delivery = "unavailable" }
+    state.last_commit = result
+    local ub = _G.gp_universal_bridge
+    if not local_commit and ub and type(ub.send_edit_commit) == "function" then
+        local ok, written, delivery = pcall(ub.send_edit_commit, edit, text)
+        if ok then
+            result.text_written, result.delivery = written, delivery or "unverified"
+        else
+            result.text_written, result.delivery = nil, "unverified"
+        end
+    end
+    if result.delivery == "unavailable" then
+        local ok, wrote = pcall(edit.SetText, edit, text)
+        result.text_written = ok and wrote ~= false
+        if result.text_written then result.delivery = "text_only" end
+    end
+
+    -- A completed or attempted notification may have destroyed edit. Only
+    -- touch it again when no notification was attempted.
+    if result.delivery == "text_only" or result.delivery == "unavailable" then
+        release_edit_focus(edit)
+    end
+    if result.text_written then
+        if state.last_commit == result then
+            state.committed_text = text
+            state.last_result = "committed"
+        end
+        if result.delivery == "text_only" and fallback and not local_commit then
+            local ok, accepted = pcall(fallback, text)
+            result.delivery = ok and accepted ~= false and "local" or "local_rejected"
+        end
+        if callback then
+            local ok, accepted = pcall(callback, text)
+            result.callback = ok and accepted ~= false
+            if local_commit then result.delivery = result.callback and "local" or "local_rejected" end
+        end
+    end
+    return true, result
+end
+
+function reset_for_test()
+    if state.open then
+        close(false)
+    end
+    enabled_override = nil
+    gui_inst = nil
+    state.open           = false
+    state.kind           = "GenericEdit"
+    state.lang           = "ru"
+    state.upper          = false
+    state.row            = 2
+    state.col            = 0
+    state.last_key_col12 = 0
+    state.pause_token_id = 0
+    state.orig_text      = ""
+    state.buffer         = ""
+    state.committed_text = ""
+    state.last_result    = "idle"
+    state.cursor_on      = true
+    state.last_tick_ms   = 0
+    state.edit_wnd       = nil
+    state.on_commit_cb   = nil
+    state.on_unavailable = nil
+    state.local_commit   = false
+    state.stamp          = nil
+    state.last_commit    = nil
+    state.x_hold         = { active = false, next_ms = 0 }
+    state.dir_hold       = { active = false, dx = 0, dy = 0, next_ms = 0 }
+end
+
+function selftest()
+    local seen = {}
+    for _, upper in ipairs({ false, true }) do
+        for r = 2, 4 do
+            local keys = get_row_keys(r, "ru", upper, "GenericEdit")
+            for i = 1, #keys do
+                local b = string.byte(keys[i], 1)
+                if b and ((b >= 0xC0 and b <= 0xFF) or b == 0xA8 or b == 0xB8) then
+                    seen[b] = true
+                end
+            end
+        end
+    end
+    local ru_count = 0
+    for _ in pairs(seen) do
+        ru_count = ru_count + 1
+    end
+    if ru_count ~= 66 then
+        return false, "expected 66 CP1251 Russian letters, got " .. tostring(ru_count)
+    end
+    if sanitize_save_name("  a/b:c*d?e.f  ") ~= "a-b-cde-f" then
+        return false, "sanitize_save_name failed"
+    end
+    if clamp_numeric_argb("999") ~= "255" or clamp_numeric_argb("abc") ~= "0" then
+        return false, "clamp_numeric_argb failed"
+    end
+    return true, "ok (66 RU CP1251 letters)"
+end

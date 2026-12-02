@@ -1,0 +1,1921 @@
+_GP_FILE_MARKER = "GAYS_REL1_20261114"
+-- ============================================================================
+-- gp_inv_highlight.script -- Extended bidirectional compatible item highlight
+-- Decisions 4b (22 pairs: #1-#3, #5-#14, #16-#25; excludes #4, #15, #26),
+-- 5a (inventory / loot / trade / repair + equ / belt / quick / picker),
+-- 6a (works on both gamepad and mouse).
+-- Pure ASCII without BOM. Zero ini_sys scan on startup (lazy sec_cache).
+-- ============================================================================
+
+MODE_BAGS = {
+    inventory = { "actor_equ", "actor_belt", "actor_quick", "actor_bag", "picker" },
+    loot      = { "actor_equ", "actor_belt", "actor_quick", "actor_bag", "npc_bag", "picker" },
+    trade     = { "actor_equ", "actor_belt", "actor_trade_bag", "actor_trade", "npc_trade_bag", "npc_trade", "picker" },
+    repair    = { "actor_equ", "actor_bag", "picker" },
+}
+
+local MODE_BAG_SET = {}
+for m, list in pairs(MODE_BAGS) do
+    local s = {}
+    for i = 1, #list do
+        s[list[i]] = true
+    end
+    MODE_BAG_SET[m] = s
+end
+
+local BAG_PARENT = {
+    actor_bag       = "player_dialog",
+    actor_trade     = "player_dialog",
+    actor_trade_bag = "player_dialog",
+    npc_bag         = "npc_dialog",
+    npc_trade       = "npc_dialog",
+    npc_trade_bag   = "npc_dialog",
+    actor_equ       = "equ_dialog",
+    actor_belt      = "equ_dialog",
+    actor_quick     = "equ_dialog",
+    picker          = "equ_dialog",
+}
+
+local EQU_BAGS = {
+    actor_equ   = true,
+    actor_belt  = true,
+    actor_quick = true,
+}
+
+local FALLBACK_ARTY_CONTAINERS = {
+    af_aac   = true,
+    af_aam   = true,
+    af_iam   = true,
+    lead_box = true,
+}
+
+local WORKSHOP_TOOLKIT_TIER = {
+    itm_basickit    = 1,
+    itm_advancedkit = 2,
+    itm_expertkit   = 3,
+}
+
+local THERMAL_EXCLUDED_WPNS = {
+    wpn_gauss       = true,
+    wpn_gauss_quest = true,
+}
+
+local BRIDGE_ATTACH_RULES = {
+    cond_attach           = true,
+    item_weapon_scope     = true,
+    scripted_canted_irons = true,
+}
+
+local SPEED_LOADER_FUNCTOR_MAP = {
+    ["speed_loaders.precond_install"]         = "precond_install",
+    ["speed_loaders.precond_install_shotgun"] = "precond_install_shotgun",
+    ["speed_loaders.precond_install_rifle"]   = "precond_install_rifle",
+}
+
+local GL_FALLBACK_VOG = {
+    ["ammo_vog-25"]         = true,
+    ["ammo_vog-25p"]        = true,
+    ["ammo_vog-25_bad"]     = true,
+    ["ammo_vog-25_verybad"] = true,
+}
+
+local GL_FALLBACK_M209 = {
+    ["ammo_m209"]         = true,
+    ["ammo_m209_bad"]     = true,
+    ["ammo_m209_verybad"] = true,
+}
+
+local UPG_GR_PATTERNS = {
+    ["up_first"]  = true,
+    ["up_secon"]  = true,
+    ["up_third"]  = true,
+    ["up_fourt"]  = true,
+    ["up_fifth"]  = true,
+}
+
+local UPG_IND = {
+    a = 1, b = 2, c = 3, d = 4, e = 5, f = 6,
+}
+
+local NON_FIREARM_KINDS = {
+    w_melee     = true,
+    w_binoc     = true,
+    w_explosive = true,
+    i_bolt      = true,
+}
+
+local NON_FIREARM_CLASSES = {
+    WP_KNIFE = true,
+    WP_BINOC = true,
+    II_BOLT  = true,
+    G_F1     = true,
+    G_RGD5   = true,
+    G_FAKE   = true,
+}
+
+local OUTFIT_KINDS = {
+    o_novice = true,
+    o_light  = true,
+    o_medium = true,
+    o_heavy  = true,
+    o_sci    = true,
+    o_exo    = true,
+}
+
+state = {
+    key           = nil,
+    refs          = nil,
+    hover_bag     = nil,
+    hover_idx     = nil,
+    hover_id      = nil,
+    hover_sec     = nil,
+    compute_count = 0,
+    paint_dirty   = true,
+    last_paint_fn = nil,
+    last_gui      = nil,
+}
+
+local sec_cache              = {}
+local upgr_cache             = {}
+local parts_cache            = {}
+local gl_inferred_cache      = {}
+local cook_cache             = nil
+local parts_ini_cache        = nil
+local sci_upval_cache        = nil
+local callbacks_bound        = false
+local container_hooks_cls    = nil
+local container_hooks_bound  = false
+local unhighlight_hook_cls   = nil
+local unhighlight_hook_bound = false
+local hooked_cc_fns          = {}
+local hooked_inv_fns         = {}
+local hooked_unhl_fn         = setmetatable({}, { __mode = "kv" })
+local hooked_ci_hl_fn        = setmetatable({}, { __mode = "kv" })
+local our_hook_wrappers      = setmetatable({}, { __mode = "kv" })
+local in_gp_paint            = false
+local hover_miss_cache       = nil
+
+local CONTAINER_HOOK_METHODS = {
+    "Reinit",
+    "AddItem",
+    "AddItemManual",
+    "RemoveItem",
+    "RemoveItem_byID",
+    "RemoveItemManual",
+    "UpdateItem",
+    "Reset",
+    "TransferItem",
+    "Sort",
+}
+
+local INV_VER_METHODS = {
+    "On_Sort",
+    "Reset",
+}
+
+-- ---------------------------------------------------------------------------
+-- Safe engine / ini helpers (no unguarded luabind overloads, no S9/S10/S11)
+-- ---------------------------------------------------------------------------
+
+local function trim(s)
+    if type(s) ~= "string" then return "" end
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function valid_obj_id(id)
+    return type(id) == "number" and id == id and id >= 0 and id < 65535 and math.floor(id) == id
+end
+
+local function safe_obj_by_id(id)
+    if not valid_obj_id(id) then return nil end
+    local lvl = _G.level
+    if not (lvl and type(lvl.object_by_id) == "function") then return nil end
+    local ok, obj = pcall(lvl.object_by_id, id)
+    return ok and obj or nil
+end
+
+local function safe_obj_id(obj)
+    if not obj then return nil end
+    if type(obj.id) == "function" then
+        local ok, id = pcall(obj.id, obj)
+        if ok and valid_obj_id(id) then return id end
+    elseif valid_obj_id(obj.id) then
+        return obj.id
+    end
+    return nil
+end
+
+local function safe_obj_section(obj)
+    if not obj then return nil end
+    if type(obj.section) == "function" then
+        local ok, sec = pcall(obj.section, obj)
+        if ok and type(sec) == "string" and sec ~= "" then return sec end
+    elseif type(obj.section_name) == "function" then
+        local ok, sec = pcall(obj.section_name, obj)
+        if ok and type(sec) == "string" and sec ~= "" then return sec end
+    end
+    return nil
+end
+
+local function is_shown(w)
+    if not w then return false end
+    if type(w.IsShown) == "function" then
+        local ok, v = pcall(w.IsShown, w)
+        return ok and v == true
+    end
+    return true
+end
+
+local function is_cursor_over(w)
+    if not w or type(w.IsCursorOverWindow) ~= "function" then return false end
+    local ok, v = pcall(w.IsCursorOverWindow, w)
+    return ok and v == true
+end
+
+local function parent_shown(gui, bag)
+    local field = BAG_PARENT[bag]
+    local p = field and gui and gui[field] or nil
+    if not p then return true end
+    return is_shown(p)
+end
+
+local function ini_str(ini, sec, key)
+    if not (ini and type(sec) == "string" and sec ~= "") then return nil end
+    if type(ini.r_string_ex) == "function" then
+        local ok, v = pcall(ini.r_string_ex, ini, sec, key)
+        if ok and type(v) == "string" and v ~= "" then return v end
+        return nil
+    end
+    if type(ini.line_exist) == "function" and type(ini.r_string) == "function" then
+        local ok_e, ex = pcall(ini.line_exist, ini, sec, key)
+        if ok_e and ex then
+            local ok, v = pcall(ini.r_string, ini, sec, key)
+            if ok and type(v) == "string" and v ~= "" then return v end
+        end
+    end
+    return nil
+end
+
+local function ini_num(ini, sec, key)
+    if not (ini and type(sec) == "string" and sec ~= "") then return nil end
+    if type(ini.r_float_ex) == "function" then
+        local ok, v = pcall(ini.r_float_ex, ini, sec, key)
+        if ok and type(v) == "number" then return v end
+        return nil
+    end
+    local s = ini_str(ini, sec, key)
+    return s and tonumber(s) or nil
+end
+
+local function ini_bool(ini, sec, key)
+    if not (ini and type(sec) == "string" and sec ~= "") then return nil end
+    if type(ini.r_bool_ex) == "function" then
+        local ok, v = pcall(ini.r_bool_ex, ini, sec, key)
+        if ok and type(v) == "boolean" then return v end
+    end
+    local s = ini_str(ini, sec, key)
+    if not s then return nil end
+    local lo = s:lower()
+    if lo == "true" or lo == "1" or lo == "on" or lo == "yes" then return true end
+    if lo == "false" or lo == "0" or lo == "off" or lo == "no" then return false end
+    return nil
+end
+
+local function ini_sec_exists(ini, sec)
+    if not (ini and type(sec) == "string" and sec ~= "") then return false end
+    if type(ini.section_exist) == "function" then
+        local ok, v = pcall(ini.section_exist, ini, sec)
+        return ok and v == true
+    end
+    return false
+end
+
+local function csv_to_set(str, dst)
+    if type(str) ~= "string" or str == "" then return dst end
+    local out = dst or {}
+    for tok in str:gmatch("[^,]+") do
+        local clean = trim(tok)
+        if clean ~= "" then
+            out[clean] = true
+        end
+    end
+    return out
+end
+
+local function add_list_or_map(dst, src)
+    if type(src) ~= "table" then return dst end
+    for k, v in pairs(src) do
+        if type(k) == "number" and type(v) == "string" and v ~= "" then
+            dst[trim(v)] = true
+        elseif type(k) == "string" and k ~= "" and v then
+            dst[trim(k)] = true
+        end
+    end
+    return dst
+end
+
+local function has_any(tbl)
+    return type(tbl) == "table" and next(tbl) ~= nil
+end
+
+local function get_inherited_str(sec, key)
+    local ini = _G.ini_sys
+    local cur = sec
+    for _ = 1, 5 do
+        if not cur or cur == "" then break end
+        local v = ini_str(ini, cur, key)
+        if v then return v end
+        local nxt = ini_str(ini, cur, "parent_section")
+        if not nxt or nxt == cur then break end
+        cur = nxt
+    end
+    return nil
+end
+
+local function get_inherited_num(sec, key)
+    local ini = _G.ini_sys
+    local cur = sec
+    for _ = 1, 5 do
+        if not cur or cur == "" then break end
+        local v = ini_num(ini, cur, key)
+        if v ~= nil then return v end
+        local nxt = ini_str(ini, cur, "parent_section")
+        if not nxt or nxt == cur then break end
+        cur = nxt
+    end
+    return nil
+end
+
+local function safe_is_item(typ, sec, obj)
+    local fn = _G.IsItem
+    if type(fn) ~= "function" then return false end
+    local ok, v = pcall(fn, typ, sec, obj)
+    return ok and v and true or false
+end
+
+local function safe_item_list(name)
+    local fn = _G.GetItemList
+    if type(fn) ~= "function" then return nil end
+    local ok, tbl = pcall(fn, name)
+    return ok and type(tbl) == "table" and tbl or nil
+end
+
+local function open_ini_lazy(path)
+    local ctor = _G.ini_file
+    if not ctor then return nil end
+    local ok, ini = pcall(ctor, path)
+    return ok and ini or nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Lazy caches: parts.ltx, cook.ltx, upgrade tools, scripted_canted_irons
+-- ---------------------------------------------------------------------------
+
+local function get_parts_ini()
+    local im = _G.itms_manager
+    if im and im.ini_parts then
+        return im.ini_parts
+    end
+    if parts_ini_cache == nil then
+        parts_ini_cache = open_ini_lazy("items\\settings\\parts.ltx") or false
+    end
+    return parts_ini_cache or nil
+end
+
+local function get_parts_for_parent(parent_sec, raw_sec)
+    if not parent_sec or parent_sec == "" then return nil end
+    local cached = parts_cache[parent_sec]
+    if cached ~= nil then
+        return cached or nil
+    end
+    local ini_p = get_parts_ini()
+    local s = ini_str(ini_p, "con_parts_list", parent_sec)
+    if not s and raw_sec and raw_sec ~= parent_sec then
+        s = ini_str(ini_p, "con_parts_list", raw_sec)
+    end
+    local map = s and csv_to_set(s) or false
+    parts_cache[parent_sec] = map
+    return map or nil
+end
+
+local function walk_upgrade_group(ini, out, grp, visited, depth)
+    if not grp or grp == "" or visited[grp] or depth > 16 then return end
+    visited[grp] = true
+    local el_str = ini_str(ini, grp, "elements")
+    if not el_str then return end
+    local get_prop_tool = _G.utils_item and type(_G.utils_item.get_upgrade_prop_tool) == "function"
+        and _G.utils_item.get_upgrade_prop_tool or nil
+    local els = {}
+    for tok in el_str:gmatch("[^,]+") do
+        local e = trim(tok)
+        if e ~= "" then els[#els + 1] = e end
+    end
+    for i = 1, #els do
+        local el = els[i]
+        local matched = false
+        for pat in pairs(UPG_GR_PATTERNS) do
+            if el:find(pat, 1, true) then
+                matched = true
+                break
+            end
+        end
+        if matched then
+            local indx = el:sub(9, 9)
+            local upg_idx = UPG_IND[indx]
+            local prop = upg_idx and ini_str(ini, el, "property") or nil
+            if prop and get_prop_tool then
+                local pr1 = trim(prop:match("^[^,]+") or prop)
+                local ok_t, tool = pcall(get_prop_tool, pr1)
+                if ok_t and type(tool) == "string" and tool ~= "" then
+                    local num = (upg_idx <= 2 and 1) or (upg_idx <= 4 and 2) or 3
+                    local sec_tool = tool:gsub("%^d", tostring(num))
+                    if sec_tool ~= "" then
+                        out[sec_tool] = true
+                    end
+                end
+            end
+        end
+    end
+    for i = 1, #els do
+        local nxt = ini_str(ini, els[i], "effects")
+        if nxt and nxt ~= "" then
+            for tok in nxt:gmatch("[^,]+") do
+                local ng = trim(tok)
+                if ng ~= "" then
+                    walk_upgrade_group(ini, out, ng, visited, depth + 1)
+                end
+            end
+        end
+    end
+end
+
+local function get_upgrade_tools_for_parent(parent_sec, raw_sec)
+    if not parent_sec or parent_sec == "" then return nil end
+    local cached = upgr_cache[parent_sec]
+    if cached ~= nil then
+        return cached or nil
+    end
+    local ini = _G.ini_sys
+    local upgr_str = ini_str(ini, parent_sec, "upgrades")
+    if not upgr_str and raw_sec and raw_sec ~= parent_sec then
+        upgr_str = ini_str(ini, raw_sec, "upgrades")
+    end
+    if not upgr_str then
+        upgr_cache[parent_sec] = false
+        return nil
+    end
+    local out = {}
+    local ext_fn = (_G.itms_manager and type(_G.itms_manager.extract_upgr_tools) == "function" and _G.itms_manager.extract_upgr_tools)
+        or (_G.utils_item and type(_G.utils_item.extract_upgr_tools) == "function" and _G.utils_item.extract_upgr_tools)
+        or nil
+    local visited = {}
+    for tok in upgr_str:gmatch("[^,]+") do
+        local grp = trim(tok)
+        if grp ~= "" then
+            if ext_fn then
+                pcall(ext_fn, out, grp)
+            else
+                walk_upgrade_group(ini, out, grp, visited, 1)
+            end
+        end
+    end
+    upgr_cache[parent_sec] = has_any(out) and out or false
+    return upgr_cache[parent_sec] or nil
+end
+
+local function get_cook_ingredients()
+    if cook_cache ~= nil then
+        return cook_cache
+    end
+    local ing = {}
+    local ini_c = open_ini_lazy("items\\settings\\cook.ltx")
+    if ini_c and type(ini_c.line_count) == "function" and type(ini_c.r_line_ex) == "function" then
+        local ok_n, n = pcall(ini_c.line_count, ini_c, "meal_list")
+        if ok_n and type(n) == "number" and n > 0 then
+            for i = 0, n - 1 do
+                local ok_l, _, _, val = pcall(ini_c.r_line_ex, ini_c, "meal_list", i, "", "")
+                if ok_l and type(val) == "string" and val ~= "" then
+                    local parts = {}
+                    for tok in val:gmatch("[^,]+") do
+                        parts[#parts + 1] = trim(tok)
+                    end
+                    if parts[3] and parts[3] ~= "" then
+                        ing[parts[3]] = true
+                    end
+                    if parts[5] and parts[5] ~= "" then
+                        ing[parts[5]] = true
+                    end
+                end
+            end
+        end
+    end
+    cook_cache = ing
+    return cook_cache
+end
+
+local function get_arty_containers()
+    local im = _G.itms_manager
+    if im and type(im.itms_arty_container) == "table" and next(im.itms_arty_container) ~= nil then
+        return im.itms_arty_container
+    end
+    return FALLBACK_ARTY_CONTAINERS
+end
+
+local function get_sci_upval(name)
+    local sci = _G.scripted_canted_irons
+    if not sci then return nil end
+    if type(sci[name]) == "function" then
+        return sci[name]
+    end
+    if not sci_upval_cache then
+        sci_upval_cache = {}
+        local fn = type(sci.on_item_drag_dropped) == "function" and sci.on_item_drag_dropped or nil
+        if fn and debug and type(debug.getupvalue) == "function" then
+            for i = 1, 64 do
+                local uname, uval = debug.getupvalue(fn, i)
+                if not uname then break end
+                if type(uval) == "function" then
+                    sci_upval_cache[uname] = uval
+                end
+            end
+        end
+    end
+    return sci_upval_cache[name]
+end
+
+-- ---------------------------------------------------------------------------
+-- Lazy per-section metadata (computed once per encountered section)
+-- ---------------------------------------------------------------------------
+
+local function infer_gl_addon_fallback(sec)
+    local lo = sec:lower()
+    if lo:find("m203", 1, true) or lo:find("m320", 1, true)
+        or lo:find("scar", 1, true) or lo:find("l85", 1, true)
+        or lo:find("ag36", 1, true)
+    then
+        return GL_FALLBACK_M209
+    end
+    if lo:find("grenade_launcher", 1, true) or lo:find("gp25", 1, true) or lo:find("vog", 1, true) then
+        return GL_FALLBACK_VOG
+    end
+    return nil
+end
+
+function get_sec_meta(sec, obj)
+    if type(sec) ~= "string" or sec == "" then return nil end
+    local cached = sec_cache[sec]
+    if cached then return cached end
+
+    local ini = _G.ini_sys
+    local parent = ini_str(ini, sec, "parent_section") or sec
+    local cls = ini_str(ini, sec, "class") or ""
+    local kind = ini_str(ini, sec, "kind") or ""
+    local repair_type = get_inherited_str(sec, "repair_type") or parent
+    local u1 = get_inherited_str(sec, "use1_functor")
+    local slot_num = ini_num(ini, sec, "slot")
+    local has_ammo_cls = ini_str(ini, sec, "ammo_class") ~= nil
+    local has_gren_cls = ini_str(ini, sec, "grenade_class") ~= nil
+
+    local m = {
+        sec         = sec,
+        parent      = parent,
+        class       = cls,
+        kind        = kind,
+        repair_type = repair_type,
+    }
+
+    -- Basic categories (GAMMA kind priority preserved; fallback to ini_sys & clsid when kind missing/nonstandard)
+    m.is_ammo = (cls == "AMMO" or cls == "AMMO_S" or kind == "w_ammo" or safe_is_item("ammo", sec))
+        or (obj and IsAmmo and IsAmmo(obj) == true)
+        or (kind == "" and cls == "" and ini_str(ini, sec, "box_size") ~= nil and ini_str(ini, sec, "k_dist") ~= nil)
+    m.is_weapon = (kind:sub(1, 2) == "w_" and kind ~= "w_ammo" and kind ~= "w_misc" and kind ~= "w_addons")
+        or (cls:sub(1, 3) == "WP_" and cls ~= "WP_SCOPE" and cls ~= "WP_SILEN" and cls ~= "WP_GLAUN")
+        or (obj and IsWeapon and IsWeapon(obj) == true)
+        or (not m.is_ammo and cls ~= "WP_SCOPE" and cls ~= "WP_SILEN" and cls ~= "WP_GLAUN"
+            and (has_ammo_cls or has_gren_cls or ((slot_num == 1 or slot_num == 2 or slot_num == 3) and ini_num(ini, sec, "hit_power") ~= nil)))
+    m.is_firearm = m.is_weapon
+        and not NON_FIREARM_KINDS[kind]
+        and not NON_FIREARM_CLASSES[cls]
+        and not safe_is_item("fake_ammo_wpn", sec)
+    m.is_outfit = (cls == "E_STLK" or cls == "EQU_STLK" or OUTFIT_KINDS[kind] == true or safe_is_item("outfit", sec))
+        or (obj and IsOutfit and IsOutfit(obj) == true)
+        or (not m.is_weapon and (slot_num == 7 or repair_type:sub(1, 6) == "outfit"))
+    m.is_headgear = (cls == "E_HLMET" or kind == "o_helmet" or safe_is_item("helmet", sec))
+        or (obj and IsHelmet and IsHelmet(obj) == true)
+        or (not m.is_weapon and (slot_num == 12 or repair_type == "helmet"))
+    m.is_gl_addon = (cls == "WP_GLAUN" or safe_is_item("gl", sec))
+    m.is_upgrade_kit = (kind == "i_upgrade" or safe_is_item("upgrade", sec) or sec:sub(1, 5) == "upgr_")
+    m.is_mag_sec = (ini_bool(ini, sec, "is_mag") == true)
+
+    -- Artefacts & empty containers (#16, #17, #18)
+    local conts = get_arty_containers()
+    m.is_empty_arty_cont = conts[sec] == true
+    m.is_artefact = (cls == "ARTEFACT" or cls == "SCRPTART" or kind == "i_arty" or kind == "i_arty_junk"
+        or safe_is_item("artefact", sec) or (obj and IsArtefact and IsArtefact(obj) == true)) and not m.is_empty_arty_cont
+    m.is_bare_artefact = m.is_artefact and kind ~= "i_arty_cont" and kind ~= "i_mutant_belt"
+    m.quest_item = (kind == "i_quest" or ini_bool(ini, sec, "quest_item") == true)
+
+    -- Weapon attachments & GL (#2, #3)
+    if m.is_weapon then
+        local scopes = csv_to_set(ini_str(ini, parent, "scopes"))
+        if parent ~= sec then
+            scopes = csv_to_set(ini_str(ini, sec, "scopes"), scopes)
+        end
+        m.scopes = scopes
+        local sc_sect = csv_to_set(get_inherited_str(sec, "scopes_sect"))
+        sc_sect = csv_to_set(get_inherited_str(sec, "scope_name"), sc_sect)
+        m.scopes_sect = sc_sect
+        m.scope_status = get_inherited_num(sec, "scope_status") or 0
+        m.silencer_name = csv_to_set(get_inherited_str(sec, "silencer_name"))
+        m.silencer_status = get_inherited_num(sec, "silencer_status") or 0
+        m.gl_name = csv_to_set(get_inherited_str(sec, "grenade_launcher_name"))
+        m.gl_status = get_inherited_num(sec, "grenade_launcher_status") or 0
+        m.grenade_class = csv_to_set(get_inherited_str(sec, "grenade_class"))
+
+        -- Canted sights support (#2)
+        m.canted_supported = (get_inherited_str(sec, "canted_sights_bone") ~= nil)
+            or (get_inherited_str(sec, "canted_irons_bone") ~= nil)
+        local cs_str = get_inherited_str(sec, "canted_sights") or get_inherited_str(sec, "canted_sight")
+        if cs_str then
+            local cs_map = {}
+            for tok in cs_str:gmatch("[^,]+") do
+                local lo = trim(tok):lower()
+                if lo ~= "" then cs_map[lo] = true end
+            end
+            m.canted_sights = cs_map
+        end
+        local open_s = get_inherited_str(sec, "open_slots") or get_inherited_str(sec, "open_slot")
+        if open_s then
+            for tok in open_s:gmatch("[^,]+") do
+                local n = tonumber(trim(tok))
+                if n and n >= 1 and n <= 3 then
+                    m.canted_open_slots = true
+                    break
+                end
+            end
+        end
+    end
+
+    -- GL addon grenades (#3)
+    if m.is_gl_addon then
+        local gl_gc = csv_to_set(get_inherited_str(sec, "grenade_class"))
+        m.gl_addon_grenades = gl_gc or infer_gl_addon_fallback(sec)
+    end
+
+    -- Canted attachment item classification (#2)
+    local ctype = get_inherited_str(sec, "canted_attachment_type")
+    if ctype == "rds" then
+        m.canted_kind = "rds"
+    else
+        for slot = 1, 3 do
+            if get_inherited_str(sec, "use" .. slot .. "_functor") == "scripted_canted_irons.precond_install_rds_pos" .. slot then
+                m.canted_kind = "rds"
+                break
+            end
+        end
+    end
+    if not m.canted_kind then
+        if u1 == "scripted_canted_irons.precond_install" or get_inherited_str(sec, "rear_iron_visual") ~= nil then
+            m.canted_kind = "irons"
+        end
+    end
+
+    -- Speedloader & mag pouch (#6, #8)
+    m.speed_loader_fn = u1 and SPEED_LOADER_FUNCTOR_MAP[u1] or nil
+    m.is_pouch = (u1 == "mag_pouches.precond_install")
+
+    -- Repair kit (#11, #12)
+    local rep_only = nil
+    local rep_list = safe_item_list("repair")
+    if rep_list and type(rep_list[sec]) == "table" then
+        rep_only = add_list_or_map({}, rep_list[sec])
+    end
+    local ro_str = ini_str(ini, sec, "repair_only")
+    if ro_str then
+        rep_only = csv_to_set(ro_str, rep_only)
+    end
+    if has_any(rep_only) then
+        m.repair_only = rep_only
+    end
+    if ini_bool(ini, sec, "repair_use_parts") ~= false then
+        local rps = csv_to_set(ini_str(ini, sec, "repair_parts_sections"))
+        if has_any(rps) then
+            m.repair_parts = rps
+        end
+    end
+
+    -- Workshop tool (#14)
+    local ws_sup = nil
+    local ws_list = safe_item_list("workshop")
+    if ws_list and type(ws_list[sec]) == "table" then
+        ws_sup = add_list_or_map({}, ws_list[sec])
+    end
+    if ini_bool(ini, sec, "workshop_tool") == true then
+        ws_sup = csv_to_set(ini_str(ini, sec, "workshop_support"), ws_sup)
+    end
+    if has_any(ws_sup) then
+        m.workshop_support = ws_sup
+    end
+    m.workshop_kit_tier = WORKSHOP_TOOLKIT_TIER[sec]
+    if m.is_upgrade_kit then
+        local tier_tok = sec:match("_(%d)_") or sec:match("_(%d)$")
+        m.upgrade_tier = tier_tok and tonumber(tier_tok) or ini_num(ini, sec, "tier")
+    end
+
+    -- Thermal / fusion powered optics (#20)
+    local img_t = math.floor(ini_num(ini, sec, "s3ds_image_type") or 0)
+    m.is_thermal_sec = (img_t == 2 or img_t == 3 or ini_bool(ini, sec, "s3ds_fusion_outline") == true)
+
+    -- Powered Exos (#21)
+    m.is_psu = (ini_bool(ini, sec, "is_psu") == true)
+    m.is_exo_suit_sec = m.is_outfit and (repair_type == "outfit_exo" or kind == "o_exo" or sec:find("proto", 1, true) ~= nil)
+
+    -- Cooking (#22, #23)
+    local cf = csv_to_set(get_inherited_str(sec, "cooking_fuel"))
+    if has_any(cf) then
+        m.cooking_fuel = cf
+    end
+    m.is_cook_kit = (ini_bool(ini, sec, "cooking_tool") == true) or safe_is_item("cook", sec) or (m.cooking_fuel ~= nil)
+
+    -- Hideout Furniture portable lights (#24)
+    local hf_f = get_inherited_str(sec, "fuel_section")
+    if not hf_f and get_inherited_str(sec, "placeable_type") == "light" then
+        local psec = get_inherited_str(sec, "placeable_section")
+        hf_f = (psec and ini_str(ini, psec, "fuel_section")) or "charcoal"
+    end
+    if hf_f then
+        m.hf_fuel = csv_to_set(hf_f)
+    end
+
+    -- Multi-use max uses (#25)
+    local mu = ini_num(ini, sec, "max_uses")
+    if mu and mu > 1 then
+        m.max_uses = math.floor(mu)
+    end
+
+    sec_cache[sec] = m
+    return m
+end
+
+-- ---------------------------------------------------------------------------
+-- Live object inspectors
+-- ---------------------------------------------------------------------------
+
+local function is_weapon_obj(obj, meta)
+    if meta and meta.is_weapon then return true end
+    if obj and type(_G.IsWeapon) == "function" then
+        local ok, v = pcall(_G.IsWeapon, obj)
+        if ok and v then return true end
+    end
+    return false
+end
+
+local function is_firearm_obj(obj, meta)
+    if not is_weapon_obj(obj, meta) then return false end
+    if meta and meta.sec then
+        if not meta.is_firearm then return false end
+    end
+    if obj then
+        if type(_G.IsMelee) == "function" then
+            local ok, v = pcall(_G.IsMelee, obj)
+            if ok and v then return false end
+        end
+        if type(_G.IsBinoc) == "function" then
+            local ok, v = pcall(_G.IsBinoc, meta and meta.sec or obj)
+            if ok and v then return false end
+        end
+        if type(_G.IsBolt) == "function" then
+            local ok, v = pcall(_G.IsBolt, obj)
+            if ok and v then return false end
+        end
+        if type(_G.IsGrenade) == "function" then
+            local ok, v = pcall(_G.IsGrenade, obj)
+            if ok and v then return false end
+        end
+    end
+    return true
+end
+
+local function is_ammo_obj(obj, meta)
+    if meta and meta.is_ammo then return true end
+    if obj and type(_G.IsAmmo) == "function" then
+        local ok, v = pcall(_G.IsAmmo, obj)
+        if ok and v then return true end
+    end
+    return false
+end
+
+local function is_outfit_obj(obj, meta)
+    if meta and meta.is_outfit then return true end
+    if obj and type(_G.IsOutfit) == "function" then
+        local ok, v = pcall(_G.IsOutfit, obj)
+        if ok and v then return true end
+    end
+    return false
+end
+
+local function is_headgear_obj(obj, meta)
+    if meta and meta.is_headgear then return true end
+    if obj and type(_G.IsHeadgear) == "function" then
+        local ok, v = pcall(_G.IsHeadgear, obj)
+        if ok and v then return true end
+    end
+    return false
+end
+
+local function get_wpn_addon_status(obj, meta, method_name, meta_field)
+    if not is_firearm_obj(obj, meta) then return 0 end
+    if obj and type(obj[method_name]) == "function" then
+        local ok, v = pcall(obj[method_name], obj)
+        if ok and type(v) == "number" then return v end
+    end
+    return meta and meta[meta_field] or 0
+end
+
+local function get_wpn_param_set(obj, sec, param_name, fallback_set)
+    local ui = _G.utils_item
+    if obj and sec and ui and type(ui.get_wpn_param) == "function" then
+        local ok, v = pcall(ui.get_wpn_param, obj, sec, param_name)
+        if ok and type(v) == "string" and v ~= "" then
+            return csv_to_set(v)
+        end
+    end
+    return fallback_set
+end
+
+local function weapon_has_active_gl(obj, meta)
+    local st = get_wpn_addon_status(obj, meta, "weapon_grenadelauncher_status", "gl_status")
+    if st == 1 then return true end
+    if st ~= 2 or not obj then return false end
+    if type(obj.weapon_is_grenadelauncher) == "function" then
+        local ok, v = pcall(obj.weapon_is_grenadelauncher, obj)
+        if ok and v == true then return true end
+    end
+    if _G.utils_item and type(_G.utils_item.has_attached_gl) == "function" then
+        local ok, v = pcall(_G.utils_item.has_attached_gl, obj)
+        if ok and v == true then return true end
+    end
+    if type(obj.get_addon_flags) == "function" and type(_G.bit_and) == "function" then
+        local ok, fl = pcall(obj.get_addon_flags, obj)
+        if ok and type(fl) == "number" and _G.bit_and(fl, 2) ~= 0 then
+            return true
+        end
+    end
+    return false
+end
+
+local function get_weapon_ammo_set(obj, id, meta)
+    local out = {}
+    local sec = meta and meta.sec or nil
+    local ui = _G.utils_item
+    if sec and ui and type(ui.get_ammo) == "function" then
+        local ok, res = pcall(ui.get_ammo, sec, id, true)
+        if ok and type(res) == "table" then
+            add_list_or_map(out, res)
+        end
+    end
+    if not has_any(out) and sec then
+        csv_to_set(ini_str(_G.ini_sys, sec, "ammo_class"), out)
+        if not has_any(out) and meta and meta.parent and meta.parent ~= sec then
+            csv_to_set(ini_str(_G.ini_sys, meta.parent, "ammo_class"), out)
+        end
+    end
+    return out
+end
+
+local function mags_mod_loaded()
+    return _G.magazines ~= nil or _G.magazine_binder ~= nil
+end
+
+local function is_magazine_item(obj, sec, meta)
+    if not mags_mod_loaded() then return false end
+    local mb = _G.magazine_binder
+    if mb and type(mb.is_magazine) == "function" then
+        local arg = obj or sec
+        if arg then
+            local ok, v = pcall(mb.is_magazine, arg)
+            if ok then return v == true end
+        end
+    end
+    local mg = _G.magazines
+    if mg and type(mg.is_magazine) == "function" then
+        local arg = obj or sec
+        if arg then
+            local ok, v = pcall(mg.is_magazine, arg)
+            if ok then return v == true end
+        end
+    end
+    return meta and meta.is_mag_sec == true or false
+end
+
+local function is_mag_supported_weapon(obj, sec)
+    local mb = _G.magazine_binder
+    if mb and type(mb.is_supported_weapon) == "function" then
+        local arg = obj or sec
+        if arg then
+            local ok, v = pcall(mb.is_supported_weapon, arg)
+            if ok then return v == true end
+        end
+    end
+    local mg = _G.magazines
+    if mg and type(mg.is_supported_weapon) == "function" then
+        local arg = obj or sec
+        if arg then
+            local ok, v = pcall(mg.is_supported_weapon, arg)
+            if ok then return v == true end
+        end
+    end
+    return false
+end
+
+local function get_mags_for_ammo_set(ammo_sec)
+    if not (mags_mod_loaded() and ammo_sec) then return nil end
+    local mb = _G.magazine_binder
+    local fn = (mb and type(mb.get_mags_by_ammo_type) == "function" and mb.get_mags_by_ammo_type)
+        or (_G.magazines and type(_G.magazines.get_mags_by_ammo_type) == "function" and _G.magazines.get_mags_by_ammo_type)
+        or nil
+    if not fn then return nil end
+    local ok, list = pcall(fn, ammo_sec)
+    if ok and type(list) == "table" then
+        local set = {}
+        add_list_or_map(set, list)
+        return set
+    end
+    return nil
+end
+
+local function get_remaining_uses(obj)
+    if not obj then return nil end
+    if type(obj.get_remaining_uses) == "function" then
+        local ok, v = pcall(obj.get_remaining_uses, obj)
+        if ok and type(v) == "number" then return v end
+    elseif type(obj.GetRemainingUses) == "function" then
+        local ok, v = pcall(obj.GetRemainingUses, obj)
+        if ok and type(v) == "number" then return v end
+    end
+    return nil
+end
+
+local function get_max_uses(obj, meta)
+    if obj then
+        if type(obj.get_max_uses) == "function" then
+            local ok, v = pcall(obj.get_max_uses, obj)
+            if ok and type(v) == "number" and v > 0 then return v end
+        elseif type(obj.GetMaxUses) == "function" then
+            local ok, v = pcall(obj.GetMaxUses, obj)
+            if ok and type(v) == "number" and v > 0 then return v end
+        end
+    end
+    return meta and meta.max_uses or nil
+end
+
+local function get_device_battery_sec()
+    local idv = _G.item_device
+    if idv and type(idv.device_battery) == "string" and idv.device_battery ~= "" then
+        return idv.device_battery
+    end
+    return "batteries_dead"
+end
+
+local function get_thermal_battery_sec()
+    local tb = _G.z_3dss_thermal_battery
+    if tb and type(tb.battery_section) == "string" and tb.battery_section ~= "" then
+        return tb.battery_section
+    end
+    local cfg = ini_str(_G.ini_sys, "3dss_thermal_battery", "battery_section")
+    if cfg then return cfg end
+    return get_device_battery_sec()
+end
+
+local function is_battery_device(sec)
+    if not sec or sec == get_device_battery_sec() then return false end
+    local idv = _G.item_device
+    if idv and type(idv.dev_consumption) == "table" and next(idv.dev_consumption) ~= nil then
+        return idv.dev_consumption[sec] ~= nil
+    end
+    local ini = _G.ini_sys
+    return ini_num(ini, sec, "power_critical") ~= nil
+        or ini_num(ini, sec, "battery_duration") ~= nil
+        or ini_str(ini, sec, "script_binding") == "item_device.bind"
+end
+
+local function is_thermal_powered_item(obj, meta)
+    if not meta then return false end
+    if THERMAL_EXCLUDED_WPNS[meta.sec] then return false end
+    if meta.is_thermal_sec then return true end
+    if is_weapon_obj(obj, meta) and obj then
+        local z3 = _G.z_3d_scopes
+        if z3 and type(z3.parse_parameters) == "function" then
+            local ok, info = pcall(z3.parse_parameters, obj, 0)
+            if ok and type(info) == "table" then
+                local img = math.floor(tonumber(info.s3ds_image_type) or 0)
+                if img == 2 or img == 3 or info.s3ds_fusion_outline == true then
+                    return true
+                end
+            end
+        end
+        local sci = _G.scripted_canted_irons
+        if sci and type(sci.get_installed_section) == "function" then
+            local ok, csec = pcall(sci.get_installed_section, obj)
+            if ok and type(csec) == "string" and csec ~= "" then
+                local cm = get_sec_meta(csec)
+                if cm and cm.is_thermal_sec then return true end
+            end
+        end
+    end
+    return false
+end
+
+local function is_exo_power_sec(sec, meta)
+    if not sec then return false end
+    local exo = _G.item_exo_device
+    if not exo then return false end
+    local bsec = (type(exo.battery_sec) == "string" and exo.battery_sec ~= "") and exo.battery_sec or "batteries_exo"
+    return sec == bsec or (meta and meta.is_psu == true)
+end
+
+local function is_exo_suit_item(obj, meta)
+    local exo = _G.item_exo_device
+    if not exo then return false end
+    if obj and type(exo.is_exo) == "function" then
+        local ok, v = pcall(exo.is_exo, obj)
+        if ok then return v == true end
+    end
+    return meta and meta.is_exo_suit_sec == true or false
+end
+
+local function is_canted_compatible(addon_obj, addon_meta, wpn_obj, wpn_meta)
+    local sci = _G.scripted_canted_irons
+    if not (sci and addon_meta and addon_meta.canted_kind and wpn_meta) then return false end
+    if not is_weapon_obj(wpn_obj, wpn_meta) then return false end
+    local supported = wpn_meta.canted_supported
+    if not supported and wpn_obj then
+        local sup_fn = get_sci_upval("is_supported_weapon")
+        if sup_fn then
+            local ok, v = pcall(sup_fn, wpn_obj)
+            supported = ok and v and true or false
+        end
+    end
+    if not supported then return false end
+    if addon_meta.canted_kind == "irons" then
+        return true
+    end
+    -- canted RDS
+    if wpn_meta.canted_sights and not wpn_meta.canted_sights[addon_meta.sec:lower()] then
+        return false
+    end
+    if addon_obj and wpn_obj then
+        local any_pre = false
+        for slot = 1, 3 do
+            local pre = sci["precond_install_rds_pos" .. slot]
+            if type(pre) == "function" then
+                any_pre = true
+                local ok, v = pcall(pre, addon_obj, wpn_obj)
+                if ok and v then return true end
+            end
+        end
+        if any_pre then return false end
+    end
+    return wpn_meta.canted_open_slots == true
+end
+
+local function is_speedloader_compatible(src_obj, src_meta, cand_obj, cand_meta)
+    local sl = _G.speed_loaders
+    if not (sl and src_meta and src_meta.speed_loader_fn) then return false end
+    if not is_firearm_obj(cand_obj, cand_meta) then return false end
+    if is_mag_supported_weapon(cand_obj, cand_meta and cand_meta.sec) then return false end
+    local fn = sl[src_meta.speed_loader_fn]
+    if type(fn) == "function" and src_obj and cand_obj then
+        local ok, v = pcall(fn, src_obj, cand_obj)
+        return ok and v ~= nil and v ~= false
+    end
+    local f = src_meta.speed_loader_fn
+    if f == "precond_install_shotgun" then
+        return cand_meta and cand_meta.kind == "w_shotgun"
+    elseif f == "precond_install_rifle" then
+        return cand_meta and (cand_meta.kind == "w_rifle" or cand_meta.kind == "w_sniper")
+    end
+    return true
+end
+
+local function is_bat_target(obj, meta)
+    if not (meta and meta.sec) then return false end
+    if meta.sec == "af_bat" or meta.sec == "af_lucifer" then return false end
+    local pba = _G.perk_based_artefacts
+    local props = pba and type(pba.artefact_props) == "table" and pba.artefact_props.af_bat or nil
+    if type(props) == "table" and type(props.allow_artefacts) == "table" then
+        local allow = props.allow_artefacts[meta.sec] == true
+        local ignore = type(props.ignore_artefacts) == "table" and props.ignore_artefacts[meta.sec] == true
+        return allow and not ignore
+    end
+    return meta.is_bare_artefact == true and not meta.quest_item
+end
+
+local function is_melter_artefact(m_melter, arty_meta)
+    if not (m_melter and arty_meta and arty_meta.sec) then return false end
+    if m_melter.repair_only then
+        return m_melter.repair_only[arty_meta.sec] == true
+            or m_melter.repair_only[arty_meta.repair_type] == true
+    end
+    return arty_meta.is_bare_artefact == true and not arty_meta.quest_item
+end
+
+local function is_arty_cont_pair(arty_meta, cont_meta)
+    if not (arty_meta and cont_meta and arty_meta.is_bare_artefact and cont_meta.is_empty_arty_cont) then
+        return false
+    end
+    return ini_sec_exists(_G.ini_sys, arty_meta.sec .. "_" .. cont_meta.sec)
+end
+
+local function is_workshop_pair(kit_meta, gear_meta)
+    if not (kit_meta and gear_meta) then return false end
+    if kit_meta.workshop_support and gear_meta.repair_type then
+        if kit_meta.workshop_support[gear_meta.repair_type] or kit_meta.workshop_support[gear_meta.sec] then
+            return true
+        end
+    end
+    if kit_meta.workshop_kit_tier and gear_meta.is_upgrade_kit and gear_meta.upgrade_tier then
+        if kit_meta.workshop_kit_tier == gear_meta.upgrade_tier then
+            return true
+        end
+    end
+    return false
+end
+
+local function get_gl_addon_grenades(gl_meta)
+    if not (gl_meta and gl_meta.is_gl_addon) then return nil end
+    local inferred = gl_inferred_cache[gl_meta.sec]
+    if inferred then return inferred end
+    return gl_meta.gl_addon_grenades
+end
+
+-- ---------------------------------------------------------------------------
+-- Pair compatibility check (all 22 pairs from decision 4b)
+-- ---------------------------------------------------------------------------
+
+local function check_attach_to_weapon(src, cand, gui)
+    local sm, cm = src.meta, cand.meta
+    if not is_weapon_obj(cand.obj, cm) then return false end
+    if is_weapon_obj(src.obj, sm) then return false end
+
+    if sm and cm then
+        local ssec = sm.sec
+        -- Scopes & conversion weapon kits (scopes list on parent_section / section)
+        if cm.scopes and cm.scopes[ssec] then return true end
+        -- Vanilla attached scope (scopes_sect / scope_name when scope_status == 2)
+        if get_wpn_addon_status(cand.obj, cm, "weapon_scope_status", "scope_status") == 2 then
+            local sc_set = get_wpn_param_set(cand.obj, cm.sec, "scopes_sect", cm.scopes_sect)
+            if sc_set and sc_set[ssec] then return true end
+        end
+        -- Silencer (silencer_name when silencer_status == 2)
+        if get_wpn_addon_status(cand.obj, cm, "weapon_silencer_status", "silencer_status") == 2 then
+            local sil_set = get_wpn_param_set(cand.obj, cm.sec, "silencer_name", cm.silencer_name)
+            if sil_set and sil_set[ssec] then return true end
+        end
+        -- Grenade launcher (grenade_launcher_name when grenade_launcher_status == 2)
+        if get_wpn_addon_status(cand.obj, cm, "weapon_grenadelauncher_status", "gl_status") == 2 then
+            local gl_set = get_wpn_param_set(cand.obj, cm.sec, "grenade_launcher_name", cm.gl_name)
+            if gl_set and gl_set[ssec] then return true end
+        end
+        -- Canted sights (scripted_canted_irons)
+        if is_canted_compatible(src.obj, sm, cand.obj, cm) then return true end
+    end
+
+    -- Fallback to Cond_Attach / gp_bridge readonly rules (for custom addons / unit mocks)
+    if src.obj and cand.obj and not src.is_ammo then
+        local br = _G.gp_bridge
+        if br and type(br.check_pair_compatibility_readonly) == "function" then
+            local ok, good, rule = pcall(br.check_pair_compatibility_readonly, src.obj, src.bag, cand.obj, cand.bag, gui)
+            if ok and good and BRIDGE_ATTACH_RULES[rule] then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function check_pair(src, cand, gui)
+    local sm, cm = src.meta, cand.meta
+    local ssec, csec = src.sec, cand.sec
+
+    -- #1: Ammo -> Weapon (with upgraded caliber via utils_item.get_ammo)
+    if src.is_ammo and ssec and is_firearm_obj(cand.obj, cm) then
+        local ammo_set = get_weapon_ammo_set(cand.obj, cand.id, cm)
+        if ammo_set[ssec] then return true end
+    end
+
+    -- #2: Attachments -> Weapon (scopes, silencers, GL, canted irons/RDS, weapon kits, cond_attach)
+    if check_attach_to_weapon(src, cand, gui) then
+        return true
+    end
+
+    -- #3: Underbarrel grenades <-> Weapons with installed/built-in GL AND GL addons (bidirectional)
+    if ssec and csec then
+        if cm and is_weapon_obj(cand.obj, cm) and cm.grenade_class and cm.grenade_class[ssec]
+            and weapon_has_active_gl(cand.obj, cm)
+        then
+            return true
+        end
+        if sm and src.has_active_gl and sm.grenade_class and sm.grenade_class[csec] then
+            return true
+        end
+        if cm and cm.is_gl_addon then
+            local gl_g = get_gl_addon_grenades(cm)
+            if gl_g and gl_g[ssec] then return true end
+        end
+        if sm and sm.is_gl_addon then
+            local gl_g = get_gl_addon_grenades(sm)
+            if gl_g and gl_g[csec] then return true end
+        end
+    end
+
+    -- #5: Magazine -> Weapon (when magazines mod loaded)
+    if src.is_mag and is_weapon_obj(cand.obj, cm) and is_mag_supported_weapon(cand.obj, csec) then
+        local mb = _G.magazine_binder
+        local fn = (mb and type(mb.is_compatible) == "function" and mb.is_compatible)
+            or (_G.magazines and type(_G.magazines.is_compatible) == "function" and _G.magazines.is_compatible)
+            or nil
+        if fn then
+            local ok, compat = pcall(fn, cand.obj or csec, src.obj or ssec)
+            if ok and compat == true then return true end
+        end
+    end
+
+    -- #6: Speedloader -> Weapon (when speed_loaders loaded)
+    if sm and sm.speed_loader_fn and is_speedloader_compatible(src.obj, sm, cand.obj, cm) then
+        return true
+    end
+
+    -- #7: Ammo -> Magazines (everywhere, when magazines mod loaded)
+    if src.is_ammo and mags_mod_loaded() and is_magazine_item(cand.obj, csec, cm) then
+        if src.ammo_mags and csec and src.ammo_mags[csec] then
+            return true
+        end
+        if not src.ammo_mags then
+            local mb = _G.magazine_binder
+            local cal_fn = (mb and type(mb.get_magazine_caliber) == "function" and mb.get_magazine_caliber)
+                or (_G.magazines and type(_G.magazines.get_magazine_caliber) == "function" and _G.magazines.get_magazine_caliber)
+                or nil
+            if cal_fn and csec and ssec then
+                local ok, cals = pcall(cal_fn, csec)
+                if ok and type(cals) == "table" then
+                    local cset = add_list_or_map({}, cals)
+                    if cset[ssec] then return true end
+                end
+            end
+            local br = _G.gp_bridge
+            if src.obj and cand.obj and br and type(br.check_pair_compatibility_readonly) == "function" then
+                local ok, good, rule = pcall(br.check_pair_compatibility_readonly, src.obj, src.bag, cand.obj, cand.bag, gui)
+                if ok and good and rule == "magazines_drag_drop" then
+                    return true
+                end
+            end
+        end
+    end
+
+    -- #8: Mag pouch <-> Outfit (bidirectional, when mag_pouches loaded)
+    if _G.mag_pouches and sm and cm then
+        if sm.is_pouch and is_outfit_obj(cand.obj, cm) then return true end
+        if is_outfit_obj(src.obj, sm) and cm.is_pouch then return true end
+    end
+
+    -- #9 & #10: Weapon / Armor / Helmet parts -> Weapon / Armor / Helmet ([con_parts_list] + parent_section)
+    if ssec and cm and (is_weapon_obj(cand.obj, cm) or is_outfit_obj(cand.obj, cm) or is_headgear_obj(cand.obj, cm)) then
+        local pmap = get_parts_for_parent(cm.parent, cm.sec)
+        if pmap and pmap[ssec] then return true end
+    end
+
+    -- #11: Repair kits / oils / glues / sewing / sharpening / WPO partskit -> Matching gear / parts
+    if sm and cm and sm.repair_only and ssec ~= csec then
+        if sm.repair_only[cm.repair_type] or sm.repair_only[csec] then
+            return true
+        end
+    end
+
+    -- #12: Repair support materials <-> Repair kits (repair_parts_sections, bidirectional)
+    if sm and cm and ssec ~= csec then
+        if sm.repair_parts and (sm.repair_parts[csec] or sm.repair_parts[cm.parent]) then
+            return true
+        end
+        if cm.repair_parts and (cm.repair_parts[ssec] or cm.repair_parts[sm.parent]) then
+            return true
+        end
+    end
+
+    -- #13: Upgrade kits -> Weapons / Armor / Helmets (extract_upgr_tools / upgrades)
+    if sm and sm.is_upgrade_kit and cm and (is_weapon_obj(cand.obj, cm) or is_outfit_obj(cand.obj, cm) or is_headgear_obj(cand.obj, cm)) then
+        local umap = get_upgrade_tools_for_parent(cm.parent, cm.sec)
+        if umap and umap[ssec] then return true end
+    end
+
+    -- #14: Workshop tools <-> Gear / Upgrade kits (bidirectional)
+    if sm and cm and ssec ~= csec then
+        if is_workshop_pair(sm, cm) or is_workshop_pair(cm, sm) then
+            return true
+        end
+    end
+
+    -- #16: Artefact <-> Empty artefact container (bidirectional)
+    if sm and cm then
+        if is_arty_cont_pair(sm, cm) or is_arty_cont_pair(cm, sm) then
+            return true
+        end
+    end
+
+    -- #17: Artefact melter (itm_artefactskit) <-> Artefacts (bidirectional)
+    if sm and cm then
+        if ssec == "itm_artefactskit" and is_melter_artefact(sm, cm) then return true end
+        if csec == "itm_artefactskit" and is_melter_artefact(cm, sm) then return true end
+    end
+
+    -- #18: Perk artefacts (G.A.M.M.A.): af_sandstone <-> firearm; af_bat <-> artefact (bidirectional)
+    if _G.perk_based_artefacts and ssec and csec then
+        if ssec == "af_sandstone" and is_firearm_obj(cand.obj, cm) then return true end
+        if csec == "af_sandstone" and src.is_firearm then return true end
+        if ssec == "af_bat" and is_bat_target(cand.obj, cm) then return true end
+        if csec == "af_bat" and is_bat_target(src.obj, sm) then return true end
+    end
+
+    -- #19: Batteries (batteries_dead) <-> Battery-powered devices (bidirectional)
+    if ssec and csec then
+        local dbatt = src.dev_batt
+        if ssec == dbatt and is_battery_device(csec) then return true end
+        if csec == dbatt and src.is_batt_dev then return true end
+    end
+
+    -- #20: Batteries <-> 3DSS thermal/fusion scopes & weapons with thermal/fusion scopes (bidirectional)
+    if ssec and csec then
+        local tbatt = src.therm_batt
+        if ssec == tbatt and is_thermal_powered_item(cand.obj, cm) then return true end
+        if csec == tbatt and src.is_thermal then return true end
+    end
+
+    -- #21: Exo batteries (batteries_exo) & PSUs <-> Exoskeletons (bidirectional)
+    if _G.item_exo_device and ssec and csec then
+        if src.is_exo_power and is_exo_suit_item(cand.obj, cm) then return true end
+        if is_exo_power_sec(csec, cm) and src.is_exo_suit then return true end
+    end
+
+    -- #22: Cooking fuel <-> Stoves / kettles (bidirectional)
+    if sm and cm then
+        if sm.cooking_fuel and sm.cooking_fuel[csec] then return true end
+        if cm.cooking_fuel and cm.cooking_fuel[ssec] then return true end
+    end
+
+    -- #23: Raw mutant meat & water/vodka (cooking ingredients) -> Stoves / kettles (ONE-WAY ONLY!)
+    if src.is_cook_ingredient and cm and cm.is_cook_kit then
+        return true
+    end
+
+    -- #24: Hideout Furniture lamp fuel <-> Portable lamps (bidirectional)
+    if sm and cm then
+        if sm.hf_fuel and sm.hf_fuel[csec] then return true end
+        if cm.hf_fuel and cm.hf_fuel[ssec] then return true end
+    end
+
+    -- #25: Partial multi-use consumables -> Same partial multi-use consumables (combine)
+    if src.partial_uses and csec and ssec == csec and cand.obj then
+        local cu = get_remaining_uses(cand.obj)
+        local cmax = get_max_uses(cand.obj, cm)
+        if cu and cmax and cmax > 1 and cu > 0 and cu < cmax then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- ---------------------------------------------------------------------------
+-- Container scanning, hover resolution, signature, clear & paint
+-- ---------------------------------------------------------------------------
+
+local function cell_item_info(cc, ci, idx)
+    if not ci then return nil, nil, nil end
+    local id = valid_obj_id(ci.ID) and ci.ID or nil
+    local obj = id and safe_obj_by_id(id) or nil
+    if not obj and cc and type(cc.GetObj) == "function" then
+        local ok, o = pcall(cc.GetObj, cc, idx)
+        if ok and o then
+            obj = o
+            if not id then id = safe_obj_id(o) end
+        end
+    end
+    local sec = (type(ci.section) == "string" and ci.section ~= "" and ci.section)
+        or safe_obj_section(obj)
+        or nil
+    return obj, id, sec
+end
+
+local function is_gamepad_active_now()
+    local br = _G.gp_bridge
+    if br and type(br.is_gamepad_active) == "function" then
+        local ok, v = pcall(br.is_gamepad_active)
+        if ok then return v == true end
+    end
+    return false
+end
+
+local function is_pick_active()
+    local rw = _G.gp_inv_rework
+    return rw and type(rw.state) == "table" and rw.state.pick ~= nil or false
+end
+
+local function is_non_cell_gamepad_panel()
+    local rw = _G.gp_inv_rework
+    if not (rw and type(rw.is_active) == "function" and type(rw.state) == "table") then
+        return false
+    end
+    local ok, act = pcall(rw.is_active)
+    if not (ok and act == true) then return false end
+    local p = rw.state.panel
+    return p == "stats" or p == "tech"
+end
+
+local function safe_cursor_xy()
+    local fn = _G.GetCursorPosition
+    if type(fn) ~= "function" then return nil, nil end
+    local ok, pos = pcall(fn)
+    if ok and pos ~= nil then
+        local x, y = pos.x, pos.y
+        if type(x) == "number" and type(y) == "number" then
+            return x, y
+        end
+    end
+    return nil, nil
+end
+
+local function ensure_hooks()
+    local uu = _G.utils_ui
+    local cc_cls = type(uu) == "table" and uu.UICellContainer or nil
+    if type(cc_cls) == "table" then
+        container_hooks_cls = cc_cls
+        for i = 1, #CONTAINER_HOOK_METHODS do
+            local m = CONTAINER_HOOK_METHODS[i]
+            local mmap = hooked_cc_fns[m]
+            if not mmap then
+                mmap = setmetatable({}, { __mode = "kv" })
+                hooked_cc_fns[m] = mmap
+            end
+            local cur = cc_cls[m]
+            if type(cur) == "function" and cur ~= mmap[cc_cls] and not our_hook_wrappers[cur] then
+                local orig = cur
+                local fn = function(self, ...)
+                    if type(self) == "table" then
+                        self._gp_hl_ver = (self._gp_hl_ver or 0) + 1
+                    end
+                    state.paint_dirty = true
+                    return orig(self, ...)
+                end
+                our_hook_wrappers[fn] = true
+                mmap[cc_cls] = fn
+                cc_cls[m] = fn
+            end
+        end
+        container_hooks_bound = true
+    else
+        container_hooks_cls = nil
+        container_hooks_bound = false
+    end
+
+    local ci_cls = type(uu) == "table" and uu.UICellItem or nil
+    local has_ci_hl = false
+    if type(ci_cls) == "table" then
+        local cur = ci_cls.Highlight
+        if type(cur) == "function" then
+            if cur ~= hooked_ci_hl_fn[ci_cls] and not our_hook_wrappers[cur] then
+                local orig = cur
+                local fn = function(self, ...)
+                    if not in_gp_paint then
+                        state.paint_dirty = true
+                    end
+                    return orig(self, ...)
+                end
+                our_hook_wrappers[fn] = true
+                hooked_ci_hl_fn[ci_cls] = fn
+                ci_cls.Highlight = fn
+            end
+            has_ci_hl = true
+        end
+    end
+
+    local ui_inv = _G.ui_inventory
+    local inv_cls = type(ui_inv) == "table" and ui_inv.UIInventory or nil
+    local has_unhl = false
+    if type(inv_cls) == "table" then
+        unhighlight_hook_cls = inv_cls
+        local cur_unhl = inv_cls.UnHighlight_All
+        if type(cur_unhl) == "function" then
+            if cur_unhl ~= hooked_unhl_fn[inv_cls] and not our_hook_wrappers[cur_unhl] then
+                local orig_unhl = cur_unhl
+                local fn = function(self, ...)
+                    state.paint_dirty = true
+                    return orig_unhl(self, ...)
+                end
+                our_hook_wrappers[fn] = true
+                hooked_unhl_fn[inv_cls] = fn
+                inv_cls.UnHighlight_All = fn
+            end
+            has_unhl = true
+        end
+        for i = 1, #INV_VER_METHODS do
+            local m = INV_VER_METHODS[i]
+            local mmap = hooked_inv_fns[m]
+            if not mmap then
+                mmap = setmetatable({}, { __mode = "kv" })
+                hooked_inv_fns[m] = mmap
+            end
+            local cur = inv_cls[m]
+            if type(cur) == "function" and cur ~= mmap[inv_cls] and not our_hook_wrappers[cur] then
+                local orig = cur
+                local fn = function(self, ...)
+                    if type(self) == "table" then
+                        self._gp_hl_gui_ver = (self._gp_hl_gui_ver or 0) + 1
+                    end
+                    state.paint_dirty = true
+                    return orig(self, ...)
+                end
+                our_hook_wrappers[fn] = true
+                mmap[inv_cls] = fn
+                inv_cls[m] = fn
+            end
+        end
+    else
+        unhighlight_hook_cls = nil
+    end
+
+    if type(ci_cls) == "table" and type(inv_cls) == "table" then
+        unhighlight_hook_bound = has_unhl and has_ci_hl
+    else
+        unhighlight_hook_bound = has_unhl or has_ci_hl
+    end
+end
+
+local function scan_bag_sig(b, cc)
+    local cnt = 0
+    local sum = 0
+    for k, ci in pairs(cc.cell) do
+        if ci and is_shown(ci) and (ci.ID or ci.section) then
+            cnt = cnt + 1
+            local idv = tonumber(ci.ID) or (type(ci.section) == "string" and #ci.section or 1)
+            sum = sum + idv * (tonumber(k) or 1)
+        end
+    end
+    local def = cc.deferred and 1 or 0
+    local sel = tostring(cc.selected or 0)
+    return b .. ":" .. def .. ":" .. cnt .. ":" .. sum .. ":" .. sel
+end
+
+function build_containers_sig(gui, mode)
+    local bags = MODE_BAGS[mode]
+    if not (bags and gui and type(gui.CC) == "table") then return "" end
+    local parts = {}
+    for i = 1, #bags do
+        local b = bags[i]
+        local cc = gui.CC[b]
+        if cc and is_shown(cc) and parent_shown(gui, b) and type(cc.cell) == "table" then
+            parts[#parts + 1] = scan_bag_sig(b, cc)
+        end
+    end
+    return table.concat(parts, "|")
+end
+
+function build_fast_containers_sig(gui, mode)
+    local bags = MODE_BAGS[mode]
+    if not (bags and gui and type(gui.CC) == "table") then return "" end
+    local parts = { tostring(gui._gp_hl_gui_ver or 0) }
+    for i = 1, #bags do
+        local b = bags[i]
+        local cc = gui.CC[b]
+        if cc and is_shown(cc) and parent_shown(gui, b) and type(cc.cell) == "table" then
+            if container_hooks_bound and cc._gp_hl_ver ~= nil then
+                local def = cc.deferred and 1 or 0
+                local sel = tostring(cc.selected or 0)
+                parts[#parts + 1] = b .. ":" .. def .. ":" .. cc._gp_hl_ver .. ":" .. #cc.cell .. ":" .. sel .. ":" .. tostring(cc.sort_method or "")
+            else
+                parts[#parts + 1] = scan_bag_sig(b, cc)
+            end
+        end
+    end
+    return table.concat(parts, "|")
+end
+
+local function resolve_hovered(gui, mode)
+    local allowed = MODE_BAG_SET[mode]
+    if not (allowed and type(gui.CC) == "table") then return nil end
+    if is_non_cell_gamepad_panel() then return nil end
+
+    local gp_on = is_gamepad_active_now()
+    local h = type(gui.hover) == "table" and gui.hover or nil
+    if h and h.bag and h.idx and allowed[h.bag] then
+        local cc = gui.CC[h.bag]
+        if cc and is_shown(cc) and parent_shown(gui, h.bag) and type(cc.cell) == "table" then
+            local ci = cc.cell[h.idx]
+            if ci and is_shown(ci) and (ci.ID or ci.section) then
+                local mouse_left = (gui.found_cell == false) and not gp_on
+                    and not is_cursor_over(cc) and not is_cursor_over(ci)
+                if not mouse_left then
+                    return h.bag, h.idx, cc, ci
+                end
+            end
+        end
+    end
+
+    -- Fallback for mouse hover via cc:IsCursorOverWindow()
+    local cx, cy = safe_cursor_xy()
+    local csig = nil
+    if cx ~= nil then
+        csig = build_fast_containers_sig(gui, mode)
+        local mc = hover_miss_cache
+        if mc and mc.gui == gui and mc.mode == mode and mc.cx == cx and mc.cy == cy and mc.csig == csig then
+            return nil
+        end
+    end
+
+    local bags = MODE_BAGS[mode]
+    for i = 1, #bags do
+        local b = bags[i]
+        local cc = gui.CC[b]
+        if cc and is_shown(cc) and parent_shown(gui, b) and type(cc.cell) == "table" and is_cursor_over(cc) then
+            local hidx = type(cc.hover) == "table" and cc.hover.idx or nil
+            if hidx and cc.cell[hidx] and is_shown(cc.cell[hidx]) and (cc.cell[hidx].ID or cc.cell[hidx].section) then
+                hover_miss_cache = nil
+                return b, hidx, cc, cc.cell[hidx]
+            end
+            for idx, ci in pairs(cc.cell) do
+                if ci and is_shown(ci) and (ci.ID or ci.section) and is_cursor_over(ci) then
+                    hover_miss_cache = nil
+                    return b, idx, cc, ci
+                end
+            end
+        end
+    end
+
+    if cx ~= nil then
+        hover_miss_cache = { gui = gui, mode = mode, cx = cx, cy = cy, csig = csig }
+    else
+        hover_miss_cache = nil
+    end
+    return nil
+end
+
+local function infer_gl_from_open_bags(gui, mode)
+    local bags = MODE_BAGS[mode]
+    if not (bags and type(gui.CC) == "table") then return end
+    for i = 1, #bags do
+        local cc = gui.CC[bags[i]]
+        if cc and is_shown(cc) and parent_shown(gui, bags[i]) and type(cc.cell) == "table" then
+            for idx, ci in pairs(cc.cell) do
+                if ci and is_shown(ci) and (ci.ID or ci.section) then
+                    local _, _, csec = cell_item_info(cc, ci, idx)
+                    local cm = csec and get_sec_meta(csec) or nil
+                    if cm and cm.is_weapon and cm.gl_status == 2 and cm.gl_name and cm.grenade_class then
+                        for gl_sec in pairs(cm.gl_name) do
+                            local bucket = gl_inferred_cache[gl_sec]
+                            if not bucket then
+                                bucket = {}
+                                gl_inferred_cache[gl_sec] = bucket
+                            end
+                            for gsec in pairs(cm.grenade_class) do
+                                bucket[gsec] = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function build_src_ctx(obj, id, sec, bag)
+    local meta = sec and get_sec_meta(sec) or nil
+    local is_a = is_ammo_obj(obj, meta)
+    local su = get_remaining_uses(obj)
+    local smax = get_max_uses(obj, meta)
+    local is_cook_ing = false
+    if sec and not (meta and meta.is_cook_kit) then
+        local ing = get_cook_ingredients()
+        is_cook_ing = (ing[sec] == true) or (meta and meta.kind == "i_mutant_raw")
+    end
+    return {
+        obj                = obj,
+        id                 = id,
+        sec                = sec,
+        bag                = bag,
+        meta               = meta,
+        is_ammo            = is_a,
+        is_mag             = is_magazine_item(obj, sec, meta),
+        ammo_mags          = is_a and get_mags_for_ammo_set(sec) or nil,
+        is_firearm         = is_firearm_obj(obj, meta),
+        has_active_gl      = is_weapon_obj(obj, meta) and weapon_has_active_gl(obj, meta) or false,
+        dev_batt           = get_device_battery_sec(),
+        therm_batt         = get_thermal_battery_sec(),
+        is_batt_dev        = sec and is_battery_device(sec) or false,
+        is_thermal         = is_thermal_powered_item(obj, meta),
+        is_exo_power       = is_exo_power_sec(sec, meta),
+        is_exo_suit        = is_exo_suit_item(obj, meta),
+        is_cook_ingredient = is_cook_ing,
+        partial_uses       = (su ~= nil and smax ~= nil and smax > 1 and su > 0 and su < smax) and su or nil,
+    }
+end
+
+local function default_paint(ci, clr, bag)
+    local rw = _G.gp_inv_rework
+    if rw and type(rw.paint_hl) == "function" then
+        return rw.paint_hl(ci, clr, bag)
+    end
+    if ci and type(ci.Highlight) == "function" then
+        pcall(ci.Highlight, ci, true, clr, EQU_BAGS[bag] == true)
+        return true
+    end
+    return false
+end
+
+function clear(skip_bag, skip_idx, keep_miss_cache)
+    local refs = state.refs
+    if type(refs) == "table" then
+        local prev_in_paint = in_gp_paint
+        in_gp_paint = true
+        for i = 1, #refs do
+            local r = refs[i]
+            local is_cur = (skip_bag ~= nil and r.bag == skip_bag and r.idx == skip_idx)
+            local is_sel = (r.cc and r.cc.selected ~= nil and r.cc.selected == r.idx)
+            if not is_cur and not is_sel and r.ci and type(r.ci.Highlight) == "function" then
+                pcall(r.ci.Highlight, r.ci, false)
+            end
+        end
+        in_gp_paint = prev_in_paint
+    end
+    state.refs = nil
+    state.key = nil
+    state.hover_bag = nil
+    state.hover_idx = nil
+    state.hover_id = nil
+    state.hover_sec = nil
+    state.paint_dirty = true
+    state.last_paint_fn = nil
+    state.last_gui = nil
+    if not keep_miss_cache then
+        hover_miss_cache = nil
+    end
+end
+
+function collect_refs(gui, mode, hbag, hidx, hcc, hci)
+    local obj, id, sec = cell_item_info(hcc, hci, hidx)
+    if not (obj or sec) then return {}, id, sec end
+
+    local src = build_src_ctx(obj, id, sec, hbag)
+    -- Infer GL addon -> grenade map from open bags only if hovering a GL addon or ammo/grenade
+    if (src.meta and src.meta.is_gl_addon) or src.is_ammo then
+        infer_gl_from_open_bags(gui, mode)
+    end
+
+    local refs = {}
+    local bags = MODE_BAGS[mode]
+    for bi = 1, #bags do
+        local b = bags[bi]
+        local cc = gui.CC[b]
+        if cc and is_shown(cc) and parent_shown(gui, b) and type(cc.cell) == "table" then
+            local bag_id = cc.ID or b
+            for idx, ci in pairs(cc.cell) do
+                local is_self_cell = (b == hbag and idx == hidx) or rawequal(ci, hci)
+                local is_selected = (cc.selected ~= nil and cc.selected == idx)
+                if not is_self_cell and not is_selected and ci and is_shown(ci) and (ci.ID or ci.section) then
+                    local cobj, cid, csec = cell_item_info(cc, ci, idx)
+                    if not (id and cid and id == cid) and (cobj or csec) then
+                        local cand = {
+                            obj  = cobj,
+                            id   = cid,
+                            sec  = csec,
+                            bag  = bag_id,
+                            meta = csec and get_sec_meta(csec) or nil,
+                        }
+                        if check_pair(src, cand, gui) then
+                            refs[#refs + 1] = {
+                                ci   = ci,
+                                cc   = cc,
+                                idx  = idx,
+                                bag  = bag_id,
+                                main = EQU_BAGS[bag_id] == true,
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return refs, id, sec
+end
+
+function update(gui, paint_fn)
+    ensure_hooks()
+    if is_pick_active() then
+        clear()
+        return false
+    end
+    if not (gui and type(gui.CC) == "table") then
+        clear()
+        return false
+    end
+    local mode = gui.mode or "inventory"
+    if not MODE_BAGS[mode] then
+        clear()
+        return false
+    end
+
+    local hbag, hidx, hcc, hci = resolve_hovered(gui, mode)
+    if not hbag then
+        clear(nil, nil, true)
+        return false
+    end
+
+    if gui ~= state.last_gui then
+        state.paint_dirty = true
+        state.last_gui = gui
+    end
+
+    local obj, id, sec = cell_item_info(hcc, hci, hidx)
+    local uses = get_remaining_uses(obj)
+    local gl_on = (sec and weapon_has_active_gl(obj, get_sec_meta(sec))) and 1 or 0
+    local csig = build_fast_containers_sig(gui, mode)
+    local key = tostring(hbag) .. "|" .. tostring(hidx) .. "|" .. tostring(id or 0)
+        .. "|" .. tostring(sec or "") .. "|" .. tostring(mode)
+        .. "|" .. tostring(uses or -1) .. "|" .. tostring(gl_on)
+        .. "|" .. csig
+
+    if key ~= state.key then
+        clear(hbag, hidx)
+        local refs, hid, hsec = collect_refs(gui, mode, hbag, hidx, hcc, hci)
+        state.key = key
+        state.refs = refs
+        state.hover_bag = hbag
+        state.hover_idx = hidx
+        state.hover_id = hid
+        state.hover_sec = hsec
+        state.last_gui = gui
+        state.compute_count = (state.compute_count or 0) + 1
+        state.paint_dirty = true
+    end
+
+    local pfn = type(paint_fn) == "function" and paint_fn or default_paint
+    if state.paint_dirty or (not unhighlight_hook_bound) or (pfn ~= state.last_paint_fn) then
+        local refs = state.refs
+        if type(refs) == "table" then
+            local prev_in_paint = in_gp_paint
+            in_gp_paint = true
+            for i = 1, #refs do
+                local r = refs[i]
+                if r.ci and type(r.ci.Highlight) == "function" and is_shown(r.ci)
+                    and not (r.cc and r.cc.selected ~= nil and r.cc.selected == r.idx)
+                then
+                    pcall(pfn, r.ci, "blue", r.bag)
+                end
+            end
+            in_gp_paint = prev_in_paint
+        end
+        state.paint_dirty = false
+        state.last_paint_fn = pfn
+    end
+    return true
+end
+
+function on_gui_hide(name)
+    if name == "UIInventory" then
+        clear()
+    end
+end
+
+-- Drop all caches and widget refs WITHOUT dereferencing dead C++ pointers
+function reset()
+    state.key = nil
+    state.refs = nil
+    state.hover_bag = nil
+    state.hover_idx = nil
+    state.hover_id = nil
+    state.hover_sec = nil
+    state.compute_count = 0
+    state.paint_dirty = true
+    state.last_paint_fn = nil
+    state.last_gui = nil
+    sec_cache = {}
+    upgr_cache = {}
+    parts_cache = {}
+    gl_inferred_cache = {}
+    cook_cache = nil
+    parts_ini_cache = nil
+    sci_upval_cache = nil
+    hover_miss_cache = nil
+end
+
+function on_session_teardown()
+    reset()
+end
+
+function on_game_start()
+    ensure_hooks()
+    if callbacks_bound then return end
+    if type(_G.RegisterScriptCallback) == "function" then
+        callbacks_bound = true
+        _G.RegisterScriptCallback("GUI_on_hide", on_gui_hide)
+        _G.RegisterScriptCallback("actor_on_net_destroy", reset)
+    end
+end

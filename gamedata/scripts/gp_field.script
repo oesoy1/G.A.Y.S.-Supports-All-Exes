@@ -25,8 +25,6 @@ local SLOT_PDA      = 8
 local SLOT_DETECTOR = 9
 local SLOT_TORCH    = 10
 
-local quick_lb_mode = "bolt" -- default short LB outside ADS: "bolt" (kWPN_6); E5.1 wheel can set "quick_use_1".."quick_use_4"
-
 local flat_pda_active = false
 local flat_pda_restore_3d_cvar = false
 
@@ -43,22 +41,6 @@ function get_last()
     return last.op, last.result, last.time
 end
 
-function get_quick_lb_mode()
-    return quick_lb_mode
-end
-
-function set_quick_lb_mode(mode)
-    if mode == "bolt"
-        or mode == "quick_use_1"
-        or mode == "quick_use_2"
-        or mode == "quick_use_3"
-        or mode == "quick_use_4"
-    then
-        quick_lb_mode = mode
-        return remember("set_quick_lb_mode", "ok:" .. mode)
-    end
-    return remember("set_quick_lb_mode", "rejected:" .. tostring(mode))
-end
 
 -- D-Pad Up Hold (>= 300 ms) outside ADS: direct NVG power toggle without kNIGHT_VISION injection.
 function toggle_nvg()
@@ -123,12 +105,37 @@ local function is_headlamp_anim_active()
     end
     if lam2 and type(lam2.is_running) == "function" then
         local ok_r, running = pcall(lam2.is_running)
-        if ok_r and running and type(lam2.current_action) == "table" then
-            local ca = lam2.current_action
-            if ca.sec == "liz_headlamp_animation_hud" or ca.tag == "headlamp" or ca.name == "torch_toggle" then
+        if ok_r and running then
+            local ca = (type(lam2.get_current_action) == "function" and select(2, pcall(lam2.get_current_action))) or lam2.current_action
+            if type(ca) == "table" and (ca.sec == "liz_headlamp_animation_hud" or ca.tag == "headlamp" or ca.name == "torch_toggle") then
                 return true
             end
         end
+    end
+    return false
+end
+
+local function is_device_anim_busy()
+    if is_headlamp_anim_active() then return true end
+    if lam2 and type(lam2.is_running) == "function" then
+        local ok_r, running = pcall(lam2.is_running)
+        if ok_r and running then return true end
+    end
+    if game and type(game.only_movekeys_allowed) == "function" then
+        local ok_m, locked = pcall(game.only_movekeys_allowed)
+        if ok_m and locked == true then return true end
+    end
+    if game and type(game.hud_motion_allowed) == "function" then
+        local ok_h, allowed = pcall(game.hud_motion_allowed)
+        if ok_h and allowed == false then return true end
+    end
+    if z_beefs_nvgs and type(z_beefs_nvgs.allow_animation) == "function" then
+        local ok_n, allow_n = pcall(z_beefs_nvgs.allow_animation)
+        if ok_n and allow_n == false then return true end
+    end
+    if actor_effects and type(actor_effects.allow_animation) == "function" then
+        local ok_a, allow_a = pcall(actor_effects.allow_animation)
+        if ok_a and allow_a == false then return true end
     end
     return false
 end
@@ -143,8 +150,7 @@ end
 
 -- D-Pad Up Short (< 300 ms) outside ADS: observer/fallback after C++ injects kTORCH tap
 -- (kTORCH tap triggers both actor_effects.Hit_TorchToggle and zzz_bas_laser_control short-tap when kTORCH is bound).
--- If C++ synthetic kTORCH tap did not already start the headlamp animation or flip torch state (e.g. swallowed by
--- zzz_bas_laser_control / liz_fdda_input_manager or called directly), invokes Hit_TorchToggle / toggle_torch directly.
+-- Never bypasses active NVG/headgear/FDDA animations with an instant toggle_torch() snap.
 function on_torch_tap()
     local actor = db.actor
     if not actor then
@@ -157,6 +163,10 @@ function on_torch_tap()
     local ok_s, sec = pcall(function() return dev:section() end)
     local sec_str = tostring((ok_s and sec) or "unknown")
 
+    if is_device_anim_busy() then
+        return remember("torch_tap", "blocked:anim_busy:" .. sec_str)
+    end
+
     local ktorch_bound = false
     if bind_to_dik and key_bindings and key_bindings.kTORCH then
         local ok_b, dik = pcall(bind_to_dik, key_bindings.kTORCH)
@@ -167,7 +177,7 @@ function on_torch_tap()
         if actor_effects and actor_effects.Hit_TorchToggle then
             local before_on = read_torch_active()
             pcall(actor_effects.Hit_TorchToggle)
-            if not is_headlamp_anim_active() and read_torch_active() == before_on and item_device and type(item_device.toggle_torch) == "function" then
+            if not is_device_anim_busy() and read_torch_active() == before_on and item_device and type(item_device.toggle_torch) == "function" then
                 pcall(item_device.toggle_torch)
             end
             return remember("torch_tap", "fallback_hit_torch:" .. sec_str)
@@ -176,14 +186,12 @@ function on_torch_tap()
             return remember("torch_tap", "fallback_toggle_torch:" .. sec_str)
         end
     else
-        if not is_headlamp_anim_active() then
-            local before_on = read_torch_active()
-            if actor_effects and type(actor_effects.Hit_TorchToggle) == "function" then
-                pcall(actor_effects.Hit_TorchToggle)
-            end
-            if not is_headlamp_anim_active() and read_torch_active() == before_on and item_device and type(item_device.toggle_torch) == "function" then
-                pcall(item_device.toggle_torch)
-            end
+        local before_on = read_torch_active()
+        if actor_effects and type(actor_effects.Hit_TorchToggle) == "function" then
+            pcall(actor_effects.Hit_TorchToggle)
+        end
+        if not is_device_anim_busy() and read_torch_active() == before_on and item_device and type(item_device.toggle_torch) == "function" then
+            pcall(item_device.toggle_torch)
         end
     end
 
@@ -198,10 +206,13 @@ function toggle_torch()
     if not actor then
         return remember("torch_toggle", "blocked:no_actor")
     end
+    if is_device_anim_busy() then
+        return remember("torch_toggle", "blocked:anim_busy")
+    end
     if actor_effects and actor_effects.Hit_TorchToggle then
         local before_on = read_torch_active()
         pcall(actor_effects.Hit_TorchToggle)
-        if not is_headlamp_anim_active() and read_torch_active() == before_on and item_device and type(item_device.toggle_torch) == "function" then
+        if not is_device_anim_busy() and read_torch_active() == before_on and item_device and type(item_device.toggle_torch) == "function" then
             pcall(item_device.toggle_torch)
         end
         return remember("torch_toggle", "called:Hit_TorchToggle")
@@ -282,7 +293,19 @@ function on_3d_pda_tap(direct_call)
         return remember("pda_3d", "fallback_hide:slot0")
     end
 
-    -- 1st tap: PDA is closed -> pull out 3D PDA in hands (slot 8)
+    -- 1st tap: PDA is closed -> pull out 3D PDA in hands (slot 8), or open 2D CUIPdaWnd if g_3d_pda == false
+    local is_2d_pda = false
+    if type(_G.get_console_cmd) == "function" then
+        local ok_c, v3d = pcall(_G.get_console_cmd, 1, "g_3d_pda")
+        if ok_c and v3d == false then is_2d_pda = true end
+    elseif type(_G.get_console) == "function" then
+        local ok_c, con = pcall(_G.get_console)
+        if ok_c and con and type(con.get_bool) == "function" then
+            local ok_b, v3d = pcall(con.get_bool, con, "g_3d_pda")
+            if ok_b and v3d == false then is_2d_pda = true end
+        end
+    end
+
     local kcustom20_bound = false
     if not direct_call and bind_to_dik and key_bindings and key_bindings.kCUSTOM20 then
         local ok_b, dik = pcall(bind_to_dik, key_bindings.kCUSTOM20)
@@ -300,6 +323,12 @@ function on_3d_pda_tap(direct_call)
         pcall(function() pda_menu:SetActiveSubdialog("eptTasks") end)
     end
     pcall(function() actor:activate_slot(SLOT_PDA) end)
+    if is_2d_pda and pda_menu and type(pda_menu.ShowDialog) == "function" then
+        local ok_sh, already_shown = pcall(function() return pda_menu.IsShown and pda_menu:IsShown() end)
+        if not (ok_sh and already_shown) then
+            pcall(function() pda_menu:ShowDialog(true) end)
+        end
+    end
     return remember("pda_3d", "fallback_show:" .. sec_str)
 end
 
@@ -314,10 +343,6 @@ function get_bound_button(action_name, fallback_btn)
     return fallback_btn
 end
 
--- G6, G12: крестовина вниз внутри КПК больше не переводит в плоский КПК и не закрывает КПК.
-function on_pda_dpad_down(trigger_btn)
-    return false
-end
 
 -- MaskClean (default D-Pad Down Hold >= 300 ms) outside ADS: direct mask cleaning without raw DIK_T / kCAM_ZOOM_IN injection.
 function clean_mask()
@@ -358,13 +383,7 @@ function quick_bolt_or_slot()
     if not actor then
         return remember("lb_short", "blocked:no_actor")
     end
-    if quick_lb_mode == "quick_use_1"
-        or quick_lb_mode == "quick_use_2"
-        or quick_lb_mode == "quick_use_3"
-        or quick_lb_mode == "quick_use_4"
-    then
-        return remember("lb_short", quick_lb_mode .. ":selected")
-    end
+
     local ok_b, bolt_sec = pcall(function()
         local bolt = actor:item_in_slot(SLOT_BOLT)
         return bolt and bolt:section() or nil
@@ -434,92 +453,937 @@ function lb_wheel_hold(btn_name)
     return on_wheel_hold(btn_name)
 end
 
--- GrenadeQuick (default RB Press) outside ADS: observer/fallback after C++ injects kCUSTOM19 tap.
--- If actor_effects.Hit_GrenadeQuickthrow is unavailable, returns "fallback_slot4:..." so C++ injects kWPN_4.
-function on_quick_grenade()
-    local actor = db.actor
-    if not actor then
-        return remember("rb_grenade", "blocked:no_actor")
+local function is_grenade_item(itm)
+    if not itm then return false end
+    if type(IsGrenade) == "function" then
+        local ok, v = pcall(IsGrenade, itm)
+        if ok and v then return true end
     end
+    local ok_s, sec = pcall(function() return itm:section() end)
+    if not (ok_s and sec) then return false end
+    local slot = type(SYS_GetParam) == "function" and tonumber(SYS_GetParam(2, sec, "slot")) or nil
+    if slot == nil and ini_sys and type(ini_sys.r_u32_ex) == "function" then
+        local ok_u, u = pcall(ini_sys.r_u32_ex, ini_sys, sec, "slot")
+        if ok_u and type(u) == "number" then slot = u end
+    end
+    return slot == 3
+end
+
+local function ensure_grenade_in_slot4(actor)
     local ok_g, grn = pcall(function() return actor:item_in_slot(SLOT_GRENADE) end)
-    if not ok_g or not grn then
-        return remember("rb_grenade", "no_grenade:slot4_empty")
+    if ok_g and grn then return grn end
+    local found = nil
+    if type(actor.iterate_ruck) == "function" then
+        pcall(actor.iterate_ruck, actor, function(_, itm)
+            if not found and is_grenade_item(itm) then
+                found = itm
+            end
+        end)
     end
+    if found and type(actor.move_to_slot) == "function" then
+        pcall(actor.move_to_slot, actor, found, SLOT_GRENADE, true)
+        local ok2, grn2 = pcall(function() return actor:item_in_slot(SLOT_GRENADE) end)
+        return (ok2 and grn2) or found
+    end
+    return nil
+end
+
+-- Seamless Quick Grenade Throw FSM (item 2: 8a, 9v, 0ms RB with LB+RB ExoPower early-cancel protection).
+-- Does NOT depend on stock actor_effects.Hit_GrenadeQuickthrow (which sets only_allow_movekeys(true)
+-- and blocks kWPN_ZOOM in Level_input.cpp:199).
+local MS_IDLE        = 0
+local MS_SHOWING     = 1
+local MS_HIDING      = 2
+local MS_HIDDEN      = 3
+local MS_BORE        = 4
+local MS_THROW_START = 5
+local MS_READY       = 6
+local MS_THROW       = 7
+local MS_THROW_END   = 8
+
+local QGT_EXO_CANCEL_WINDOW_MS = 65
+local QGT_MIN_SWITCH_DELAY_SEC = 0.08
+local QGT_MAX_SWITCH_DELAY_SEC = 1.50
+local QGT_MIN_FORCE_RAMP_SEC   = 0.55
+local QGT_PHASE_TIMEOUT_MS     = 4000
+local QGT_THROW_TIMEOUT_MS     = 5000
+
+local qgt = {
+    active = false,
+    phase = "idle",         -- "idle" | "hiding" | "switching" | "ready_throw" | "throwing" | "returning"
+    btn_bit = nil,
+    press_ms = 0,
+    phase_ms = 0,
+    switch_due_ms = 0,
+    held = false,
+    snap_saw_down = false,
+    in_slot4_initially = false,
+    last_slot = 0,
+    had_detector = false,
+    hid_wpn = nil,
+    hid_det = nil,
+    grn_id = nil,
+    grn_sec = nil,
+    cpp_min_force_active = false,
+    zoom_pressed = false,
+    fire_pressed = false,
+    release_handled = false,
+    saw_throw_prep = false,
+    saw_throw_exec = false,
+    ready_ms = nil,
+    throw_sent_ms = nil,
+    burer_hooked = false,
+}
+
+local function qgt_now_ms()
+    if type(_G.time_global) == "function" then
+        local ok, t = pcall(_G.time_global)
+        if ok and type(t) == "number" then return t end
+    end
+    return 0
+end
+
+local function qgt_resolve_dik(bind_key, fallback_dik)
+    if type(bind_key) ~= "number" then return fallback_dik end
+    if type(_G.bind_to_dik) == "function" then
+        local ok, dik = pcall(_G.bind_to_dik, bind_key)
+        if ok and type(dik) == "number" and dik > 0 then
+            return dik
+        end
+    end
+    return fallback_dik or bind_key
+end
+
+local function qgt_press_dik(dik)
+    if type(dik) ~= "number" or dik <= 0 then return false end
+    if level and type(level.present) == "function" then
+        local ok_p, pres = pcall(level.present)
+        if ok_p and pres ~= true then return false end
+    end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.synth_press_action) == "function" then
+        local ok, r = pcall(ub.synth_press_action, dik)
+        return ok and r ~= false
+    end
+    if level and type(level.press_action) == "function" then
+        return pcall(level.press_action, dik) == true
+    end
+    return false
+end
+
+local function qgt_release_dik(dik)
+    if type(dik) ~= "number" or dik <= 0 then return false end
+    if level and type(level.present) == "function" then
+        local ok_p, pres = pcall(level.present)
+        if ok_p and pres ~= true then return false end
+    end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.synth_release_action) == "function" then
+        local ok, r = pcall(ub.synth_release_action, dik)
+        return ok and r ~= false
+    end
+    if level and type(level.release_action) == "function" then
+        return pcall(level.release_action, dik) == true
+    end
+    return false
+end
+
+local function qgt_tap_dik(dik)
+    local ok = qgt_press_dik(dik)
+    qgt_release_dik(dik)
+    return ok
+end
+
+local function qgt_set_cpp_min_force(mode, ramp_sec)
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.set_grenade_min_force_mode) == "function" then
+        local ok, res = pcall(ub.set_grenade_min_force_mode, mode, ramp_sec or 0)
+        if ok and res == true then
+            return true
+        end
+    end
+    return false
+end
+
+local function qgt_get_item_state(itm)
+    if not itm or type(itm.get_state) ~= "function" then return nil end
+    local ok, st = pcall(itm.get_state, itm)
+    if ok then return tonumber(st) end
+    return nil
+end
+
+local function qgt_is_actor_zoomed(actor)
+    if actor and type(actor.active_item) == "function" then
+        local ok_i, itm = pcall(actor.active_item, actor)
+        if ok_i and itm then
+            local w = itm
+            if type(itm.cast_Weapon) == "function" then
+                local ok_c, cw = pcall(itm.cast_Weapon, itm)
+                if ok_c and cw ~= nil then w = cw end
+            end
+            if w and type(w.IsZoomed) == "function" then
+                local ok_z, z = pcall(w.IsZoomed, w)
+                if ok_z and z == true then return true end
+            end
+        end
+    end
+    return (type(_G.axr_main) == "table" and _G.axr_main.weapon_is_zoomed == true) and true or false
+end
+
+local function qgt_check_btn_still_held()
+    if not qgt.held then return false end
+    local b = qgt.btn_bit
+    if type(b) ~= "number" or b < 0 or b > 30 then
+        return qgt.held
+    end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) ~= "table" or type(ub.get_last_snap) ~= "function" then
+        return qgt.held
+    end
+    local ok, snap = pcall(ub.get_last_snap)
+    if not ok or type(snap) ~= "table" then
+        return qgt.held
+    end
+    if snap.connected == 0 then
+        return false
+    end
+    local raw = tonumber(snap.buttons_raw)
+    if raw == nil then
+        return qgt.held
+    end
+    local down = (math.floor(raw / (2 ^ b)) % 2) == 1
+    if down then
+        qgt.snap_saw_down = true
+        return true
+    end
+    if qgt.snap_saw_down or snap.connected == 1 or snap.world_active == 1 then
+        return false
+    end
+    return qgt.held
+end
+
+local function qgt_is_force_below_const(grn, now)
+    if not grn then return false end
+    local obj = grn
+    if type(grn.cast_Missile) == "function" then
+        local ok_c, cm = pcall(grn.cast_Missile, grn)
+        if ok_c and cm ~= nil then obj = cm end
+    end
+    if type(obj.GetThrowForce) == "function" and type(obj.GetConstForce) == "function" then
+        local ok_f, tf = pcall(obj.GetThrowForce, obj)
+        local ok_cf, cf = pcall(obj.GetConstForce, obj)
+        local n_tf = ok_f and tonumber(tf) or nil
+        local n_cf = ok_cf and tonumber(cf) or nil
+        if n_tf ~= nil and n_cf ~= nil then
+            return n_tf < n_cf
+        end
+    end
+    local f_min, f_const, f_grow = 10.0, 25.0, 15.0
+    local ok_s, sec = pcall(function() return grn:section() end)
+    if ok_s and type(sec) == "string" and sec ~= "" and _G.ini_sys and type(_G.ini_sys.r_float_ex) == "function" then
+        local ok1, v1 = pcall(_G.ini_sys.r_float_ex, _G.ini_sys, sec, "force_min")
+        local ok2, v2 = pcall(_G.ini_sys.r_float_ex, _G.ini_sys, sec, "force_const")
+        local ok3, v3 = pcall(_G.ini_sys.r_float_ex, _G.ini_sys, sec, "force_grow_speed")
+        if ok1 and tonumber(v1) then f_min = tonumber(v1) end
+        if ok2 and tonumber(v2) then f_const = tonumber(v2) end
+        if ok3 and tonumber(v3) then f_grow = tonumber(v3) end
+    end
+    if f_const > f_min and f_grow > 0 then
+        local req_ms = ((f_const - f_min) / f_grow) * 1000.0
+        local elapsed = (qgt.ready_ms ~= nil and now >= qgt.ready_ms) and (now - qgt.ready_ms) or 0
+        return elapsed < req_ms
+    end
+    return false
+end
+
+local function qgt_reset_state()
+    qgt.active = false
+    qgt.phase = "idle"
+    qgt.btn_bit = nil
+    qgt.press_ms = 0
+    qgt.phase_ms = 0
+    qgt.switch_due_ms = 0
+    qgt.held = false
+    qgt.snap_saw_down = false
+    qgt.in_slot4_initially = false
+    qgt.last_slot = 0
+    qgt.had_detector = false
+    qgt.hid_wpn = nil
+    qgt.hid_det = nil
+    qgt.grn_id = nil
+    qgt.grn_sec = nil
+    qgt.cpp_min_force_active = false
+    qgt.zoom_pressed = false
+    qgt.fire_pressed = false
+    qgt.release_handled = false
+    qgt.saw_throw_prep = false
+    qgt.saw_throw_exec = false
+    qgt.ready_ms = nil
+    qgt.throw_sent_ms = nil
+end
+
+local function qgt_restore_prev_hands(actor)
+    if not actor then return end
+    local ok_cur, cur_slot = pcall(function() return tonumber(actor:active_slot()) or 0 end)
+    if (not ok_cur) or cur_slot ~= qgt.last_slot then
+        pcall(function() actor:activate_slot(qgt.last_slot) end)
+        local ok_g, grn = pcall(function() return actor:item_in_slot(SLOT_GRENADE) end)
+        if ok_g and grn and type(grn.switch_state) == "function" then
+            pcall(grn.switch_state, grn, MS_HIDDEN)
+        end
+    end
+    if qgt.had_detector then
+        if type(actor.show_detector) == "function" then
+            pcall(actor.show_detector, actor, true)
+        end
+        if qgt.hid_det and type(qgt.hid_det.switch_state) == "function" then
+            pcall(qgt.hid_det.switch_state, qgt.hid_det, MS_SHOWING)
+        end
+    end
+end
+
+local function qgt_begin_throw(grn, now)
+    if game and type(game.only_allow_movekeys) == "function" then
+        pcall(game.only_allow_movekeys, false)
+    end
+    qgt.held = qgt_check_btn_still_held()
+    local fire_dik = qgt_resolve_dik(_G.key_bindings and _G.key_bindings.kWPN_FIRE, 337)
+    local zoom_dik = qgt_resolve_dik(_G.key_bindings and _G.key_bindings.kWPN_ZOOM, 338)
+    qgt.ready_ms = nil
+    qgt.saw_throw_prep = false
+    qgt.saw_throw_exec = false
+    qgt.throw_sent_ms = now
+    qgt.phase = "throwing"
+    qgt.phase_ms = now
+
+    if not qgt.held then
+        -- Fast tap: release arrived before throw -> direct kWPN_FIRE at force_const (no eReady/circle)
+        qgt_set_cpp_min_force(0, 0)
+        qgt.cpp_min_force_active = false
+        qgt_press_dik(fire_dik)
+        qgt.fire_pressed = true
+        qgt.zoom_pressed = false
+        qgt.release_handled = true
+    else
+        -- Held RB: arm C++ 8a min-force hook (fallback handled on release if unavailable) and press kWPN_ZOOM
+        qgt.cpp_min_force_active = qgt_set_cpp_min_force(1, QGT_MIN_FORCE_RAMP_SEC)
+        qgt_press_dik(zoom_dik)
+        qgt.zoom_pressed = true
+        qgt.fire_pressed = false
+        qgt.release_handled = false
+    end
+end
+
+local function qgt_handle_throw_release(grn, now)
+    if qgt.release_handled then return end
+    qgt.release_handled = true
+    qgt.phase_ms = now
+    local fire_dik = qgt_resolve_dik(_G.key_bindings and _G.key_bindings.kWPN_FIRE, 337)
+    local zoom_dik = qgt_resolve_dik(_G.key_bindings and _G.key_bindings.kWPN_ZOOM, 338)
+    local st = qgt_get_item_state(grn)
+
+    if st == MS_READY then
+        local need_const_fallback = (not qgt.cpp_min_force_active) and qgt_is_force_below_const(grn, now)
+        if qgt.zoom_pressed then
+            qgt_release_dik(zoom_dik)
+            qgt.zoom_pressed = false
+        end
+        if need_const_fallback then
+            qgt_tap_dik(fire_dik)
+        end
+    elseif st == MS_THROW_START or st == MS_IDLE or st == nil then
+        -- Released before eReady -> kWPN_ZOOM stop (m_throw=true) + tap kWPN_FIRE (m_constpower=true)
+        if qgt.zoom_pressed then
+            qgt_release_dik(zoom_dik)
+            qgt.zoom_pressed = false
+        end
+        qgt_tap_dik(fire_dik)
+        if qgt.cpp_min_force_active then
+            qgt_set_cpp_min_force(0, 0)
+            qgt.cpp_min_force_active = false
+        end
+    else
+        if qgt.zoom_pressed then
+            qgt_release_dik(zoom_dik)
+            qgt.zoom_pressed = false
+        end
+    end
+end
+
+function is_quick_grenade_active()
+    return qgt.active == true
+end
+
+function on_quick_grenade_cancel(reason)
+    local why = tostring(reason or "cancel")
+    if not qgt.active then
+        return remember("rb_grenade_cancel", "idle:" .. why)
+    end
+    if type(_G.RemoveTimeEvent) == "function" then
+        pcall(_G.RemoveTimeEvent, "gp_field", "qgt_tick")
+    end
+    local phase_before = qgt.phase
+    local actor = db and db.actor or nil
+    local alive = true
+    if actor and type(actor.alive) == "function" then
+        local ok_a, al = pcall(actor.alive, actor)
+        if ok_a and al == false then alive = false end
+    end
+
+    local hands_restored = false
+    if phase_before == "throwing" and actor and alive and why ~= "actor_death" then
+        -- Interrupt active grenade throw BEFORE releasing zoom/fire so the engine does not throw at player feet.
+        if not qgt.in_slot4_initially then
+            qgt_restore_prev_hands(actor)
+            hands_restored = true
+        else
+            local ok_g, grn = pcall(function() return actor:item_in_slot(SLOT_GRENADE) end)
+            if ok_g and grn and type(grn.switch_state) == "function" then
+                local st = qgt_get_item_state(grn)
+                if st ~= MS_THROW and st ~= MS_THROW_END and st ~= MS_HIDDEN then
+                    pcall(grn.switch_state, grn, MS_HIDDEN)
+                end
+            end
+        end
+    end
+
+    qgt_set_cpp_min_force(0, 0)
+    local fire_dik = qgt_resolve_dik(_G.key_bindings and _G.key_bindings.kWPN_FIRE, 337)
+    local zoom_dik = qgt_resolve_dik(_G.key_bindings and _G.key_bindings.kWPN_ZOOM, 338)
+    if qgt.zoom_pressed then
+        qgt_release_dik(zoom_dik)
+        qgt.zoom_pressed = false
+    end
+    if qgt.fire_pressed then
+        qgt_release_dik(fire_dik)
+        qgt.fire_pressed = false
+    end
+    if game and type(game.set_actor_allow_ladder) == "function" then
+        pcall(game.set_actor_allow_ladder, true)
+    end
+    if game and type(game.only_allow_movekeys) == "function" then
+        pcall(game.only_allow_movekeys, false)
+    end
+
+    if phase_before == "hiding" then
+        -- Weapon never switched to slot 4 -> quietly restore idle animation on active weapon/detector
+        if actor and alive then
+            if qgt.hid_wpn and type(qgt.hid_wpn.switch_state) == "function" then
+                pcall(qgt.hid_wpn.switch_state, qgt.hid_wpn, MS_IDLE)
+            end
+            if qgt.hid_det and type(qgt.hid_det.switch_state) == "function" then
+                pcall(qgt.hid_det.switch_state, qgt.hid_det, MS_IDLE)
+            end
+        end
+        qgt_reset_state()
+        return remember("rb_grenade_cancel", "cancelled_early:" .. why)
+    elseif (not hands_restored)
+        and (phase_before == "switching" or phase_before == "ready_throw" or phase_before == "throwing" or phase_before == "returning")
+        and actor and alive and (not qgt.in_slot4_initially) and why ~= "actor_death"
+    then
+        qgt_restore_prev_hands(actor)
+    end
+
+    qgt_reset_state()
+    return remember("rb_grenade_cancel", "cancelled:" .. why)
+end
+
+local function qgt_tick()
+    if not qgt.active then
+        return true
+    end
+    local actor = db and db.actor or nil
+    if not actor then
+        on_quick_grenade_cancel("no_actor")
+        return true
+    end
+    if type(actor.alive) == "function" then
+        local ok_a, al = pcall(actor.alive, actor)
+        if ok_a and al == false then
+            on_quick_grenade_cancel("actor_death")
+            return true
+        end
+    end
+
+    local now = qgt_now_ms()
+    if qgt.held and not qgt_check_btn_still_held() then
+        qgt.held = false
+    end
+
+    -- Release kWPN_FIRE after 1 tick (fast-tap throw)
+    if qgt.fire_pressed then
+        local fire_dik = qgt_resolve_dik(_G.key_bindings and _G.key_bindings.kWPN_FIRE, 337)
+        qgt_release_dik(fire_dik)
+        qgt.fire_pressed = false
+    end
+
+    local ok_g, grn = pcall(function() return actor:item_in_slot(SLOT_GRENADE) end)
+    if not ok_g then grn = nil end
+
+    if qgt.phase == "hiding" then
+        if not grn then
+            on_quick_grenade_cancel("no_grenade")
+            return true
+        end
+        if now < qgt.switch_due_ms then
+            if (now - qgt.phase_ms) > QGT_PHASE_TIMEOUT_MS then
+                on_quick_grenade_cancel("timeout_hiding")
+                return true
+            end
+            return false
+        end
+        if qgt.hid_det then
+            if type(qgt.hid_det.switch_state) == "function" then
+                pcall(qgt.hid_det.switch_state, qgt.hid_det, MS_HIDDEN)
+            end
+            if type(actor.force_hide_detector) == "function" then
+                pcall(actor.force_hide_detector, actor)
+            end
+        end
+        pcall(function() actor:activate_slot(SLOT_GRENADE) end)
+        if qgt.hid_wpn and type(qgt.hid_wpn.switch_state) == "function" then
+            pcall(qgt.hid_wpn.switch_state, qgt.hid_wpn, MS_HIDDEN)
+        end
+        if game and type(game.set_actor_allow_ladder) == "function" then
+            pcall(game.set_actor_allow_ladder, false)
+        end
+        qgt.phase = "switching"
+        qgt.phase_ms = now
+        return false
+    elseif qgt.phase == "switching" then
+        if not grn then
+            on_quick_grenade_cancel("no_grenade")
+            return true
+        end
+        local ok_as, cur_slot = pcall(function() return tonumber(actor:active_slot()) or 0 end)
+        if ok_as and cur_slot == SLOT_GRENADE then
+            if qgt_get_item_state(grn) ~= MS_IDLE and type(grn.switch_state) == "function" then
+                pcall(grn.switch_state, grn, MS_IDLE)
+            end
+            qgt.phase = "ready_throw"
+            qgt.phase_ms = now
+            return false
+        end
+        if (now - qgt.phase_ms) > QGT_PHASE_TIMEOUT_MS then
+            on_quick_grenade_cancel("timeout_switching")
+            return true
+        end
+        return false
+    elseif qgt.phase == "ready_throw" then
+        if not grn then
+            on_quick_grenade_cancel("no_grenade")
+            return true
+        end
+        local st = qgt_get_item_state(grn)
+        if st == MS_IDLE or st == nil then
+            qgt_begin_throw(grn, now)
+            return false
+        end
+        if (now - qgt.phase_ms) > QGT_PHASE_TIMEOUT_MS then
+            on_quick_grenade_cancel("timeout_ready_throw")
+            return true
+        end
+        return false
+    elseif qgt.phase == "throwing" then
+        local st = qgt_get_item_state(grn)
+        if st == MS_READY and qgt.ready_ms == nil then
+            qgt.ready_ms = now
+        end
+        if st == MS_THROW_START or st == MS_READY then
+            qgt.saw_throw_prep = true
+        end
+        if st == MS_THROW or st == MS_THROW_END then
+            qgt.saw_throw_exec = true
+        end
+
+        if (not qgt.held) and qgt.zoom_pressed and (not qgt.release_handled) then
+            qgt_handle_throw_release(grn, now)
+        end
+
+        local cur_id = nil
+        if grn and type(grn.id) == "function" then
+            local ok_id, gid = pcall(grn.id, grn)
+            if ok_id then cur_id = gid end
+        end
+
+        local throw_done = false
+        if not grn then
+            throw_done = true
+        elseif qgt.grn_id ~= nil and cur_id ~= nil and cur_id ~= qgt.grn_id then
+            throw_done = true
+        elseif qgt.release_handled then
+            if st == MS_SHOWING or st == MS_HIDING or st == MS_HIDDEN then
+                throw_done = true
+            elseif st == MS_IDLE and (qgt.saw_throw_exec or qgt.saw_throw_prep) then
+                throw_done = true
+            elseif (now - qgt.phase_ms) > QGT_THROW_TIMEOUT_MS then
+                throw_done = true
+            end
+        end
+
+        if throw_done then
+            qgt_set_cpp_min_force(0, 0)
+            qgt.cpp_min_force_active = false
+            if qgt.zoom_pressed then
+                local zoom_dik = qgt_resolve_dik(_G.key_bindings and _G.key_bindings.kWPN_ZOOM, 338)
+                qgt_release_dik(zoom_dik)
+                qgt.zoom_pressed = false
+            end
+            if qgt.in_slot4_initially then
+                if game and type(game.set_actor_allow_ladder) == "function" then
+                    pcall(game.set_actor_allow_ladder, true)
+                end
+                qgt_reset_state()
+                return true
+            end
+            if grn and type(grn.switch_state) == "function" then
+                pcall(grn.switch_state, grn, MS_HIDDEN)
+                qgt.phase = "returning"
+                qgt.phase_ms = now
+                return false
+            end
+            -- Last grenade thrown (grn == nil): restore previous weapon & detector immediately
+            qgt_restore_prev_hands(actor)
+            if game and type(game.set_actor_allow_ladder) == "function" then
+                pcall(game.set_actor_allow_ladder, true)
+            end
+            qgt_reset_state()
+            return true
+        end
+        return false
+    elseif qgt.phase == "returning" then
+        qgt_restore_prev_hands(actor)
+        if game and type(game.set_actor_allow_ladder) == "function" then
+            pcall(game.set_actor_allow_ladder, true)
+        end
+        qgt_reset_state()
+        return true
+    end
+
+    qgt_reset_state()
+    return true
+end
+
+local function qgt_start(btn_bit, start_held, op_name)
+    local op = op_name or "rb_grenade"
+    local actor = db and db.actor or nil
+    if not actor then
+        return remember(op, "blocked:no_actor")
+    end
+    if qgt.active then
+        return remember(op, "blocked:qgt_active")
+    end
+    if type(actor.alive) == "function" then
+        local ok_a, al = pcall(actor.alive, actor)
+        if ok_a and al == false then
+            return remember(op, "blocked:actor_dead")
+        end
+    end
+    if type(actor.get_current_holder) == "function" then
+        local ok_h, h = pcall(actor.get_current_holder, actor)
+        if ok_h and h ~= nil then
+            return remember(op, "blocked:in_vehicle")
+        end
+    end
+    if type(_G.IsMoveState) == "function" then
+        local ok_c, cl = pcall(_G.IsMoveState, "mcClimb")
+        if ok_c and cl == true then
+            return remember(op, "blocked:on_ladder")
+        end
+    end
+    if is_device_anim_busy() or (type(_G.arti_jamming) == "table" and _G.arti_jamming.anim_playing == true) then
+        return remember(op, "blocked:anim_busy")
+    end
+
+    local ok_as, cur_slot = pcall(function() return tonumber(actor:active_slot()) or 0 end)
+    if not ok_as then cur_slot = 0 end
+    local in_slot4 = (cur_slot == SLOT_GRENADE)
+    local cur_wpn = nil
+    if type(actor.active_item) == "function" then
+        local ok_w, w = pcall(actor.active_item, actor)
+        if ok_w then cur_wpn = w end
+    end
+
+    if not in_slot4 and cur_slot ~= 0 and cur_wpn then
+        local wst = qgt_get_item_state(cur_wpn)
+        if wst == 5 or wst == 6 or wst == 7 then
+            return remember(op, "blocked:weapon_busy")
+        end
+    end
+
+    local grn = ensure_grenade_in_slot4(actor)
+    if not grn then
+        return remember(op, "no_grenade:slot4_empty")
+    end
+    if in_slot4 then
+        local gst = qgt_get_item_state(grn)
+        if gst == MS_THROW_START or gst == MS_READY or gst == MS_THROW or gst == MS_THROW_END then
+            return remember(op, "blocked:grenade_busy")
+        end
+    end
+
     local ok_s, grn_sec = pcall(function() return grn:section() end)
     local sec_str = tostring((ok_s and grn_sec) or "grenade")
-    if actor_effects and actor_effects.Hit_GrenadeQuickthrow then
-        return remember("rb_grenade", "quickthrow_kcustom19:" .. sec_str)
+    local ok_gid, gid = pcall(function() return grn:id() end)
+    local now = qgt_now_ms()
+
+    qgt_reset_state()
+    qgt.active = true
+    qgt.btn_bit = tonumber(btn_bit)
+    qgt.press_ms = now
+    qgt.phase_ms = now
+    qgt.held = (start_held == true)
+    qgt.in_slot4_initially = in_slot4
+    qgt.last_slot = cur_slot
+    qgt.grn_id = ok_gid and gid or nil
+    qgt.grn_sec = sec_str
+
+    -- Record whether physical snap already shows btn_bit pressed at start time
+    if qgt.held and qgt.btn_bit ~= nil then
+        local ub = rawget(_G, "gp_universal_bridge")
+        if type(ub) == "table" and type(ub.get_last_snap) == "function" then
+            local ok_sn, snap = pcall(ub.get_last_snap)
+            if ok_sn and type(snap) == "table" and tonumber(snap.buttons_raw) ~= nil then
+                local raw = tonumber(snap.buttons_raw)
+                if (math.floor(raw / (2 ^ qgt.btn_bit)) % 2) == 1 then
+                    qgt.snap_saw_down = true
+                end
+            end
+        end
     end
-    return remember("rb_grenade", "fallback_slot4:" .. sec_str)
+
+    if type(_G.RemoveTimeEvent) == "function" then
+        pcall(_G.RemoveTimeEvent, "gp_field", "qgt_tick")
+    end
+
+    if in_slot4 then
+        local gst = qgt_get_item_state(grn)
+        if gst == MS_IDLE or gst == nil then
+            qgt_begin_throw(grn, now)
+            if type(_G.CreateTimeEvent) == "function" then
+                pcall(_G.CreateTimeEvent, "gp_field", "qgt_tick", 0, qgt_tick)
+            end
+            return remember(op, "qgt_throw:" .. sec_str)
+        end
+        qgt.phase = "ready_throw"
+        if type(_G.CreateTimeEvent) == "function" then
+            pcall(_G.CreateTimeEvent, "gp_field", "qgt_tick", 0, qgt_tick)
+        end
+        return remember(op, "qgt_wait_idle:" .. sec_str)
+    end
+
+    -- Not in slot 4: exit ADS on 0ms, play fast hide anim, defer activate_slot(4) >= 80ms (> 65ms ExoPower window)
+    if qgt_is_actor_zoomed(actor) then
+        local toggle_aim = false
+        if type(_G.get_console_cmd) == "function" then
+            local ok_c, v = pcall(_G.get_console_cmd, 1, "wpn_aim_toggle")
+            if ok_c and (v == true or v == 1 or v == "1" or v == "on") then toggle_aim = true end
+        elseif type(_G.get_console) == "function" then
+            local ok_c, con = pcall(_G.get_console)
+            if ok_c and con and type(con.get_bool) == "function" then
+                local ok_b, v = pcall(con.get_bool, con, "wpn_aim_toggle")
+                if ok_b and v == true then toggle_aim = true end
+            end
+        end
+        local zoom_dik = qgt_resolve_dik(_G.key_bindings and _G.key_bindings.kWPN_ZOOM, 338)
+        if toggle_aim then
+            qgt_tap_dik(zoom_dik)
+        else
+            qgt_release_dik(zoom_dik)
+        end
+    end
+
+    local det_active = nil
+    if type(actor.active_detector) == "function" then
+        local ok_d, d = pcall(actor.active_detector, actor)
+        if ok_d then det_active = d end
+    end
+    qgt.had_detector = (det_active ~= nil)
+    qgt.hid_det = det_active
+
+    local hide_delay_s = 0
+    if cur_slot ~= 0 and cur_wpn then
+        qgt.hid_wpn = cur_wpn
+        if type(cur_wpn.play_hud_motion) == "function" then
+            local ok_m, ms = pcall(cur_wpn.play_hud_motion, cur_wpn, "anm_hide", true, 3, 3.5, 0)
+            if ok_m and tonumber(ms) and tonumber(ms) > 0 then
+                hide_delay_s = tonumber(ms) / 1000.0
+            end
+        end
+    end
+    if det_active and type(det_active.play_hud_motion) == "function" then
+        local ok_d1, dms1 = pcall(det_active.play_hud_motion, det_active, "anm_hide_fast", true, 3, 2, 0)
+        local dsec = (ok_d1 and tonumber(dms1) and tonumber(dms1) > 0) and (tonumber(dms1) / 1000.0) or 0
+        if dsec == 0 then
+            local ok_d2, dms2 = pcall(det_active.play_hud_motion, det_active, "anm_hide", true, 3, 3.5, 0)
+            dsec = (ok_d2 and tonumber(dms2) and tonumber(dms2) > 0) and (tonumber(dms2) / 1000.0) or 0
+        end
+        if dsec > hide_delay_s then hide_delay_s = dsec end
+    end
+
+    local min_delay_s = math.max(QGT_MIN_SWITCH_DELAY_SEC, (QGT_EXO_CANCEL_WINDOW_MS + 15) / 1000.0)
+    local switch_delay_s = math.max(min_delay_s, math.min(QGT_MAX_SWITCH_DELAY_SEC, hide_delay_s))
+    qgt.phase = "hiding"
+    qgt.switch_due_ms = now + math.floor(switch_delay_s * 1000)
+
+    if type(_G.CreateTimeEvent) == "function" then
+        pcall(_G.CreateTimeEvent, "gp_field", "qgt_tick", 0, qgt_tick)
+    end
+    return remember(op, "qgt_hiding:" .. sec_str)
+end
+
+-- GrenadeQuick (default RB Press) on 0 ms when LB is not held (item 2 seamless throw).
+function on_quick_grenade_press(btn_bit)
+    return qgt_start(btn_bit, true, "rb_grenade")
+end
+
+-- GrenadeQuick release (RB released).
+function on_quick_grenade_release(btn_bit)
+    if not qgt.active then
+        return remember("rb_grenade_release", "ignored:not_active")
+    end
+    if btn_bit ~= nil and qgt.btn_bit ~= nil and tonumber(btn_bit) ~= qgt.btn_bit then
+        return remember("rb_grenade_release", "ignored:wrong_btn")
+    end
+    qgt.held = false
+    if qgt.phase == "throwing" and qgt.zoom_pressed and (not qgt.release_handled) then
+        local actor = db and db.actor or nil
+        local ok_g, grn = false, nil
+        if actor then
+            ok_g, grn = pcall(function() return actor:item_in_slot(SLOT_GRENADE) end)
+        end
+        qgt_handle_throw_release(ok_g and grn or nil, qgt_now_ms())
+        return remember("rb_grenade_release", "released:throwing")
+    end
+    return remember("rb_grenade_release", "released:" .. tostring(qgt.phase))
+end
+
+-- Backward-compatible short tap entry point (press + immediate release).
+function on_quick_grenade()
+    return qgt_start(nil, false, "rb_grenade")
 end
 
 -- Direct quick grenade helper for scripts/wheel.
 function quick_grenade()
-    local actor = db.actor
-    if not actor then
-        return remember("quick_grenade", "blocked:no_actor")
-    end
-    local ok_g, grn = pcall(function() return actor:item_in_slot(SLOT_GRENADE) end)
-    if not ok_g or not grn then
-        return remember("quick_grenade", "no_grenade:slot4_empty")
-    end
-    local ok_s, grn_sec = pcall(function() return grn:section() end)
-    local sec_str = tostring((ok_s and grn_sec) or "grenade")
-    if actor_effects and actor_effects.Hit_GrenadeQuickthrow then
-        pcall(actor_effects.Hit_GrenadeQuickthrow)
-        return remember("quick_grenade", "called:Hit_GrenadeQuickthrow_" .. sec_str)
-    end
-    pcall(function() actor:activate_slot(SLOT_GRENADE) end)
-    return remember("quick_grenade", "fallback_activate_slot4:" .. sec_str)
+    return qgt_start(nil, false, "quick_grenade")
 end
 
--- MeleeQuick (default R3 Short < 200 ms) outside ADS: observer/fallback after C++ injects kCUSTOM24 tap.
--- Directly invokes quickdraw.hit_key() (or quickdraw.on_key_press) when quickdraw is idle so melee is reliable
--- even if kCUSTOM24 is unbound or its synthetic tap was not caught.
+local function on_burer_before_weapon_drop(burer, wpn, flags)
+    if qgt.active and type(flags) == "table" then
+        flags.ret_value = false
+    end
+end
+
+local function on_actor_before_death()
+    if qgt.active then
+        on_quick_grenade_cancel("actor_death")
+    end
+end
+
+function on_game_start()
+    if type(_G.RegisterScriptCallback) == "function" and not qgt.burer_hooked then
+        qgt.burer_hooked = true
+        pcall(_G.RegisterScriptCallback, "burer_on_before_weapon_drop", on_burer_before_weapon_drop)
+        pcall(_G.RegisterScriptCallback, "actor_on_before_death", on_actor_before_death)
+    end
+end
+-- MeleeQuick (default R3 Short < 200 ms) outside ADS:
+-- Directly invokes quickdraw.hit_key() (or quickdraw.on_key_press) when quickdraw is installed.
+-- Fallback for clean Anomaly without quickdraw: activates knife slot (slot 1 or slot 5 VISION).
 function on_quick_melee_tap()
     local actor = db.actor
     if not actor then
         return remember("r3_melee", "blocked:no_actor")
     end
-    local ok_k, knife_sec = pcall(function()
-        local knife = actor:item_in_slot(SLOT_KNIFE)
-        return knife and knife:section() or nil
-    end)
+    local ok_k1, knife1 = pcall(function() return actor:item_in_slot(SLOT_KNIFE) end)
+    if not ok_k1 then knife1 = nil end
+    local ok_s1, knife_sec = pcall(function() return knife1 and knife1:section() or nil end)
+    if not ok_s1 then knife_sec = nil end
     local qd = quickdraw
     local has_qd = (type(qd) == "table" and (type(qd.hit_key) == "function" or type(qd.on_key_press) == "function")) and "quickdraw" or "no_quickdraw"
-    if ok_k and knife_sec and type(qd) == "table" and (qd.anm_state == nil or qd.anm_state == 0) then
-        local active_melee = false
-        if type(IsMelee) == "function" then
-            local ok_m, is_m = pcall(function()
-                local itm = actor:active_item()
-                return itm ~= nil and IsMelee(itm)
-            end)
-            active_melee = (ok_m and is_m) and true or false
-        end
-        if not active_melee then
-            if type(qd.hit_key) == "function" then
-                pcall(qd.hit_key)
-            elseif type(qd.on_key_press) == "function" then
-                local dik = 0
-                if type(bind_to_dik) == "function" and key_bindings and key_bindings.kCUSTOM24 then
-                    local ok_d, d = pcall(bind_to_dik, key_bindings.kCUSTOM24)
-                    if ok_d and type(d) == "number" then dik = d end
+    if has_qd == "quickdraw" then
+        if knife_sec and (qd.anm_state == nil or qd.anm_state == 0) then
+            local active_melee = false
+            if type(IsMelee) == "function" then
+                local ok_m, is_m = pcall(function()
+                    local itm = actor:active_item()
+                    return itm ~= nil and IsMelee(itm)
+                end)
+                active_melee = (ok_m and is_m) and true or false
+            end
+            if not active_melee then
+                if type(qd.hit_key) == "function" then
+                    pcall(qd.hit_key)
+                elseif type(qd.on_key_press) == "function" then
+                    local dik = 0
+                    if type(bind_to_dik) == "function" and key_bindings and key_bindings.kCUSTOM24 then
+                        local ok_d, d = pcall(bind_to_dik, key_bindings.kCUSTOM24)
+                        if ok_d and type(d) == "number" then dik = d end
+                    end
+                    pcall(qd.on_key_press, dik)
                 end
-                pcall(qd.on_key_press, dik)
             end
         end
+        return remember("r3_melee", "kcustom24_sent:quickdraw:" .. tostring(knife_sec or "no_knife_slot1"))
     end
-    return remember("r3_melee", "kcustom24_sent:" .. has_qd .. ":" .. tostring((ok_k and knife_sec) or "no_knife_slot1"))
+    -- Clean Anomaly fallback without quickdraw: draw knife from slot 1 or slot 5 (VISION)
+    if is_knife_item(knife1) then
+        pcall(function() actor:activate_slot(SLOT_KNIFE) end)
+        return remember("r3_melee", "fallback_activate_slot1:" .. tostring(knife_sec or "knife"))
+    end
+    local ok_k5, knife5 = pcall(function() return actor:item_in_slot(SLOT_VISION) end)
+    if ok_k5 and is_knife_item(knife5) then
+        local ok_s5, sec5 = pcall(function() return knife5:section() end)
+        pcall(function() actor:activate_slot(SLOT_VISION) end)
+        return remember("r3_melee", "fallback_activate_slot5:" .. tostring((ok_s5 and sec5) or "knife"))
+    end
+    return remember("r3_melee", "kcustom24_sent:no_quickdraw:no_knife_slot1")
+end
+
+local function is_next_weapon_hands_busy(actor)
+    local ws = rawget(_G, "gp_weapon_select")
+    if type(ws) == "table" and type(ws.hands_busy) == "function" then
+        local ok_b, busy = pcall(ws.hands_busy, actor)
+        if ok_b then return busy == true end
+    end
+    if is_device_anim_busy() then return true end
+    if not actor or type(actor.active_item) ~= "function" then return false end
+    local ok_it, it = pcall(actor.active_item, actor)
+    if not ok_it or not it or type(it.get_state) ~= "function" then return false end
+    local ok_st, st = pcall(it.get_state, it)
+    st = ok_st and tonumber(st) or nil
+    if st == nil or st == 0 or st == 3 or st == 4 then return false end
+    if st == 8 or st == 11 or st == 12 then
+        local ok_w, is_w = pcall(function()
+            return type(IsWeapon) == "function" and IsWeapon(it) == true
+                and not is_knife_item(it)
+                and not (type(IsItem) == "function" and IsItem("fake_ammo_wpn", nil, it))
+        end)
+        if ok_w and is_w then
+            if type(SYS_GetParam) == "function" and type(it.section) == "function" then
+                local ok_s, sec = pcall(it.section, it)
+                if ok_s and type(sec) == "string" and sec ~= "" then
+                    local ok_a, ac = pcall(SYS_GetParam, 0, sec, "ammo_class")
+                    if ok_a then return ac == nil end
+                end
+            end
+            return false
+        end
+    end
+    return true
 end
 
 -- NextWeapon (default Y Short) outside ADS: cycle occupied weapon slots 1..4 (Knife, Pistol/Secondary, Primary 1, Primary 2).
 function on_next_weapon()
-    if gp_weapon and type(gp_weapon.next_weapon_slot) == "function" then
-        return remember("next_weapon", gp_weapon.next_weapon_slot())
-    end
     local actor = db.actor
     if not actor then
         return remember("next_weapon", "blocked:no_actor")
+    end
+    if is_next_weapon_hands_busy(actor) then
+        return remember("next_weapon", "blocked:hands_busy")
+    end
+    if gp_weapon and type(gp_weapon.next_weapon_slot) == "function" then
+        return remember("next_weapon", gp_weapon.next_weapon_slot())
     end
     local ok_cur, cur_slot = pcall(function() return tonumber(actor:active_slot()) or 0 end)
     if not ok_cur then cur_slot = 0 end
@@ -629,6 +1493,13 @@ function on_world_action(action_name, phase, button_name)
         end
         return remember("lb_short", "blocked:no_gp_wheel")
     elseif act == "GrenadeQuick" then
+        if ph == "press" then
+            return on_quick_grenade_press()
+        elseif ph == "release" or ph == "released" then
+            return on_quick_grenade_release()
+        elseif ph == "cancel" then
+            return on_quick_grenade_cancel("world_action")
+        end
         return on_quick_grenade()
     elseif act == "TorchToggle" then
         return on_torch_tap()

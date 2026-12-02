@@ -17,17 +17,21 @@ _GP_FILE_MARKER = "GAYS_REL1_20261114"
         - Fixed some bugs
 ]]
 
+local function is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
 function scale_ui(ele, adjust_x, anchor, anchor_point, parent_width)
-	p_width = parent_width or 1024
-	p_center = p_width/2
-	width = ele:GetWidth()
-	pos = ele:GetWndPos()
-	anchorpos = {}
+	local p_width = parent_width or 1024
+	local p_center = p_width/2
+	local width = ele:GetWidth()
+	local pos = ele:GetWndPos()
+	local anchorpos = {}
 	anchorpos.left = pos.x
 	anchorpos.right = anchorpos.left + width
 	anchorpos.center = anchorpos.left + width/2
-	ratio = (device().height / device().width) / (768 / 1024)
-	xadjust = anchorpos.left
+	local ratio = (device().height / device().width) / (768 / 1024)
+	local xadjust = anchorpos.left
 	if adjust_x then
 		if anchor_point == "right" then
 			xadjust = p_width - (p_width - (anchor and anchorpos[anchor] or anchorpos.left))*ratio
@@ -37,16 +41,24 @@ function scale_ui(ele, adjust_x, anchor, anchor_point, parent_width)
 			xadjust = ratio * (anchor and anchorpos[anchor] or anchorpos.left)
 		end
 	end
-	ele:SetWndSize(vector2():set(ele:GetWidth() * ratio, ele:GetHeight()))
-	ele:SetWndPos( vector2():set(xadjust , pos.y ) )
+	local ew, eh = ele:GetWidth(), ele:GetHeight()
+	if vector2 and is_finite_num(ew) and is_finite_num(eh) and is_finite_num(ratio) then
+		local sw = ew * ratio
+		if is_finite_num(sw) then ele:SetWndSize(vector2():set(sw, eh)) end
+	end
+	if vector2 and pos and is_finite_num(xadjust) and is_finite_num(pos.y) then
+		ele:SetWndPos(vector2():set(xadjust, pos.y))
+	end
 end
 
 function move_and_center_element(element, x, y)
-    local pos = vector2()
-    pos.x = x - element:GetWidth()/2
-    pos.y = y - element:GetHeight()/2
-
-    element:SetWndPos(pos)
+    if not (element and vector2 and is_finite_num(x) and is_finite_num(y)) then return end
+    local w, h = element:GetWidth(), element:GetHeight()
+    if not (is_finite_num(w) and is_finite_num(h)) then return end
+    local px, py = x - w / 2, y - h / 2
+    if is_finite_num(px) and is_finite_num(py) then
+        element:SetWndPos(vector2():set(px, py))
+    end
 end
 
 States = {
@@ -79,8 +91,8 @@ function WheelOption:__init(xml, parent)
     
     self.state                  = States.ENABLED
 
-    self.x                      = tonumber(xml:ReadAttribute("container", 0, "x"))
-    self.y                      = tonumber(xml:ReadAttribute("container", 0, "y"))
+    self.x                      = (type(xml.ReadAttribute) == "function" and tonumber(xml:ReadAttribute("container", 0, "x"))) or 0
+    self.y                      = (type(xml.ReadAttribute) == "function" and tonumber(xml:ReadAttribute("container", 0, "y"))) or 0
 
     self.angle                  = 0
 end
@@ -110,8 +122,10 @@ end
 
 -- kill kill destwoy I'm not bottom uwu quirky (kill the element to draw it again, also kill the events and callbacks if you use any)
 function WheelOption:Destroy()
-    if self.container then
-        self.parent:DetachChild(self.container)
+    local c, p = self.container, self.parent
+    self.container = nil
+    if c and p and p.DetachChild then
+        pcall(p.DetachChild, p, c)
     end
 end
 
@@ -129,10 +143,14 @@ function WheelOption:Click()
 end
 
 function WheelOption:CenterElement(element)
+    if not (element and vector2) then return end
     local w = element:GetWidth()
     local h = element:GetHeight()
-
-    element:SetWndPos(vector2():set(((self.w * 0.5) - (w  * 0.5)), (self.h * 0.5) - (h  * 0.5)))
+    if not (is_finite_num(self.w) and is_finite_num(self.h) and is_finite_num(w) and is_finite_num(h)) then return end
+    local px, py = (self.w * 0.5) - (w * 0.5), (self.h * 0.5) - (h * 0.5)
+    if is_finite_num(px) and is_finite_num(py) then
+        element:SetWndPos(vector2():set(px, py))
+    end
 end
 
 function WheelOption:SetState(state)
@@ -164,7 +182,12 @@ function UIAdvancedRadialMenu:__init(xml) super()
     
     self.options = {}
 
-    self.center = vector2():set(self:GetWidth()/2, self:GetHeight()/2)
+    local cw, ch = self:GetWidth(), self:GetHeight()
+    if is_finite_num(cw) and is_finite_num(ch) then
+        self.center = vector2():set(cw / 2, ch / 2)
+    else
+        self.center = vector2():set(512, 384)
+    end
     
     self.bg = self.xml:InitStatic("bg", self)
     move_and_center_element(self.bg, self.center.x, self.center.y)
@@ -254,7 +277,8 @@ function UIAdvancedRadialMenu:Update()
 	CUIScriptWnd.Update(self)
 
     -- Update Cursor pos and rot
-    local cur_pos = vector2():set(0, -self.cursor:GetHeight()/2)
+    local ch = self.cursor and self.cursor:GetHeight() or 0
+    local cur_pos = vector2():set(0, is_finite_num(ch) and (-ch / 2) or 0)
     local mouse_pos = GetCursorPosition()
 
     local x_scale = (device().height / device().width) / (768 / 1024)
@@ -335,4 +359,8 @@ function UIAdvancedRadialMenu:Close()
 	self:HideDialog()
     
 	Unregister_UI("UIAdvancedRadialMenu")
+end
+
+function create_radial_menu(xml)
+    return UIAdvancedRadialMenu(xml)
 end

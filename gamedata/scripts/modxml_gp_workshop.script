@@ -46,21 +46,39 @@ function apply_workshop_dxml(xml_file_name, xml_obj)
     end
 
     local specs = TAB_SPECS_16
+    local explicit_w = nil
     local frame_res = xml_obj:query("workshop > frame")
     if frame_res and frame_res[1] and type(xml_obj.getElementAttr) == "function" then
         local attr = xml_obj:getElementAttr(frame_res[1])
-        if attr and tonumber(attr.width) == 969 then
+        explicit_w = attr and tonumber(attr.width) or nil
+        if explicit_w == 969 then
             specs = TAB_SPECS_43
         end
     end
 
+    local allow_tex = true
+    local fp_mod = _G.gp_ui_fingerprint
+    if fp_mod and type(fp_mod.resolve_screen_profile) == "function" then
+        local ok_p, prof = pcall(fp_mod.resolve_screen_profile, "workshop")
+        if ok_p and type(prof) == "table" and prof.has_evidence then
+            local tsm = prof.spec and prof.spec.tabs_scale_mode or nil
+            if tsm == "proportional_frame" then
+                specs = TAB_SPECS_43
+            elseif tsm == "fixed_775" then
+                specs = TAB_SPECS_16
+            end
+            if (prof.tier or 1) >= 2 or (prof.spec and prof.spec.frame_tex_override == "none") then
+                allow_tex = false
+            end
+        end
+    end
     local frame_tex = xml_obj:query("workshop > frame > texture")
-    if frame_tex and frame_tex[1] then
+    if allow_tex and frame_tex and frame_tex[1] then
         xml_obj:setText(frame_tex[1], "ui_gp_workshop_tabs_background")
     end
 
     local cap_text = xml_obj:query("workshop > cap_tab > text")
-    if cap_text and cap_text[1] then
+    if allow_tex and cap_text and cap_text[1] then
         xml_obj:setElementAttr(cap_text[1], { a = 0 })
     end
 
@@ -77,7 +95,7 @@ function apply_workshop_dxml(xml_file_name, xml_obj)
             })
         end
         local btn_tex = xml_obj:query("workshop > " .. spec.tag .. " > texture")
-        if btn_tex and btn_tex[1] then
+        if allow_tex and btn_tex and btn_tex[1] then
             xml_obj:removeElement(btn_tex[1])
         end
     end

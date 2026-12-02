@@ -11,7 +11,9 @@
 -- =============================================================================
 
 local hooked = setmetatable({}, { __mode = "k" })
-local main_menu_cb_rsc = nil
+local main_menu_cb_registered = false
+local lighting_actor_cb_registered = false
+local pending_lighting_start = nil
 
 local WORKSHOP_TABS_16 = {
     ["workshop:btn_state"]   = { x = 125, y = 21, w = 132, h = 34 },
@@ -38,6 +40,7 @@ local NEW_GAME_BTNS = {
     ["main_dialog:btn_start"]   = "start",
     ["main_dialog:btn_back"]    = "back",
     ["main_dialog:btn_random"]  = "random",
+    ["main_dialog:btn_rand"]    = "random",
     ["main_dialog:btn_faction"] = "faction",
     ["main_dialog:btn_icon"]    = "icon",
 }
@@ -123,10 +126,23 @@ local function is_workshop_dxml_applied(raw_xml)
     return false
 end
 
+local function workshop_skin_allowed()
+    local fp_mod = _G.gp_ui_fingerprint
+    if fp_mod and type(fp_mod.resolve_screen_profile) == "function" then
+        local ok_p, prof = pcall(fp_mod.resolve_screen_profile, "workshop")
+        if ok_p and type(prof) == "table" and prof.has_evidence then
+            if (prof.tier or 1) >= 2 or (prof.spec and prof.spec.frame_tex_override == "none") then
+                return false
+            end
+        end
+    end
+    return true
+end
+
 local WORKSHOP_XML_HANDLERS = {
     InitStatic = function(raw_xml, path, parent)
         local wnd = raw_xml:InitStatic(path, parent)
-        if path == "workshop:frame" and not is_workshop_dxml_applied(raw_xml) then
+        if path == "workshop:frame" and not is_workshop_dxml_applied(raw_xml) and workshop_skin_allowed() then
             if wnd and wnd.InitTexture then
                 wnd:InitTexture("ui_gp_workshop_tabs_background")
             end
@@ -152,8 +168,17 @@ local WORKSHOP_XML_HANDLERS = {
         if not spec16 or is_workshop_dxml_applied(raw_xml) then
             return raw_xml:Init3tButton(path, parent)
         end
-        local is_43 = parent and parent.GetWidth and ((tonumber(parent:GetWidth()) or 0) > 900)
-        local spec = is_43 and WORKSHOP_TABS_43[path] or spec16
+        local frame_w = parent and parent.GetWidth and (tonumber(parent:GetWidth()) or 0) or 0
+        local dev = type(_G.device) == "function" and _G.device() or nil
+        local is_43_asp = dev and (tonumber(dev.width) or 0) > 0 and (tonumber(dev.height) or 0) > 0
+            and ((tonumber(dev.width) / tonumber(dev.height)) <= 1.38)
+        local spec = spec16
+        if frame_w > 900 then
+            spec = WORKSHOP_TABS_43[path] or spec16
+        elseif (is_43_asp or frame_w > 780) and frame_w >= 400 then
+            local k = frame_w / 775.0
+            spec = { x = math.floor(spec16.x * k + 0.5), y = spec16.y, w = math.floor(spec16.w * k + 0.5), h = spec16.h }
+        end
         local btn
         if _G.CUI3tButton then
             btn = _G.CUI3tButton()
@@ -167,10 +192,12 @@ local WORKSHOP_XML_HANDLERS = {
             btn = raw_xml:Init3tButton(path, parent)
         end
         if btn and _G.vector2 then
-            if btn.SetWndPos then
+            if btn.SetWndPos and type(spec.x) == "number" and spec.x == spec.x and spec.x ~= math.huge and spec.x ~= -math.huge
+                and type(spec.y) == "number" and spec.y == spec.y and spec.y ~= math.huge and spec.y ~= -math.huge then
                 btn:SetWndPos(_G.vector2():set(spec.x, spec.y))
             end
-            if btn.SetWndSize then
+            if btn.SetWndSize and type(spec.w) == "number" and spec.w == spec.w and spec.w ~= math.huge and spec.w ~= -math.huge
+                and type(spec.h) == "number" and spec.h == spec.h and spec.h ~= math.huge and spec.h ~= -math.huge then
                 btn:SetWndSize(_G.vector2():set(spec.w, spec.h))
             end
         end
@@ -224,6 +251,79 @@ local LIGHTING_XML_HANDLERS = {
     end,
 }
 
+local function is_lighting_mm_active()
+    local br = rawget(_G, "gp_universal_bridge")
+    if type(br) == "table" then
+        if type(br.is_in_dialog_update) == "function" then
+            local ok_u, in_u = pcall(br.is_in_dialog_update)
+            if ok_u and in_u then return true end
+        end
+        if type(br.is_native_main_menu_active) == "function" then
+            local ok_n, n_act = pcall(br.is_native_main_menu_active)
+            if ok_n and n_act ~= nil then return n_act == true end
+        end
+        if type(br.is_main_menu_open) == "function" then
+            local ok_m, m_act = pcall(br.is_main_menu_open)
+            if ok_m and m_act then return true end
+        end
+    end
+    if type(_G.MainMenu) == "function" then
+        local ok_mm, mm = pcall(_G.MainMenu)
+        if ok_mm and mm and type(mm.IsActive) == "function" then
+            local ok_a, act = pcall(mm.IsActive, mm)
+            if ok_a then return act == true end
+        end
+    end
+    return false
+end
+
+local function run_ctrl_lighting_start(mod, orig_start, ...)
+    local gui = mod.GUI
+    if gui and gui.IsShown and not gui:IsShown() then
+        gui._gp_close = nil
+        if type(_G.get_console_cmd) == "function" and gui.Track and gui.Value and gui.Num then
+            for i = 1, #LIGHTING_CVARS do
+                local val = tonumber(_G.get_console_cmd(0, LIGHTING_CVARS[i]))
+                if val and gui.Track[i] then
+                    gui.Track[i]:SetFValue(val)
+                    gui.Value[i] = val
+                    if gui.Num[i] then
+                        gui.Num[i]:SetText(val)
+                    end
+                end
+            end
+        end
+    end
+    local res = orig_start(...)
+    if mod.GUI and not gui then
+        mod.GUI._gp_close = nil
+    end
+    return res
+end
+
+function on_actor_update_lighting()
+    local p = pending_lighting_start
+    if not p then return end
+    if is_lighting_mm_active() then
+        p.ticks = (p.ticks or 0) + 1
+        if p.ticks >= 60 then
+            pending_lighting_start = nil
+        end
+        return
+    end
+    local lvl = rawget(_G, "level")
+    if type(lvl) == "table" and type(lvl.present) == "function" then
+        local ok_p, pres = pcall(lvl.present)
+        if ok_p and not pres then
+            p.ticks = (p.ticks or 0) + 1
+            if p.ticks >= 60 then pending_lighting_start = nil end
+            return
+        end
+    end
+    pending_lighting_start = nil
+    return run_ctrl_lighting_start(p.mod, p.orig_start, unpack(p.args, 1, p.nargs))
+end
+
 -- 3. ui_ctrl_lighting (UILightControl + start + gamepad_close)
 function hook_ctrl_lighting()
     local mod = get_module("ui_ctrl_lighting")
@@ -248,27 +348,30 @@ function hook_ctrl_lighting()
     if type(mod.start) == "function" then
         local orig_start = mod.start
         mod.start = function(...)
-            local gui = mod.GUI
-            if gui and gui.IsShown and not gui:IsShown() then
-                gui._gp_close = nil
-                if type(_G.get_console_cmd) == "function" and gui.Track and gui.Value and gui.Num then
-                    for i = 1, #LIGHTING_CVARS do
-                        local val = tonumber(_G.get_console_cmd(0, LIGHTING_CVARS[i]))
-                        if val and gui.Track[i] then
-                            gui.Track[i]:SetFValue(val)
-                            gui.Value[i] = val
-                            if gui.Num[i] then
-                                gui.Num[i]:SetText(val)
-                            end
-                        end
+            if is_lighting_mm_active() then
+                pending_lighting_start = {
+                    mod = mod,
+                    orig_start = orig_start,
+                    args = { ... },
+                    nargs = select("#", ...),
+                    ticks = 0,
+                }
+                local rsc = _G.RegisterScriptCallback
+                if type(rsc) == "function" and not lighting_actor_cb_registered then
+                    lighting_actor_cb_registered = true
+                    rsc("actor_on_update", on_actor_update_lighting)
+                end
+                if type(_G.exec_console_cmd) == "function" then
+                    pcall(_G.exec_console_cmd, "main_menu off")
+                elseif type(_G.get_console) == "function" then
+                    local ok_c, con = pcall(_G.get_console)
+                    if ok_c and con and type(con.execute) == "function" then
+                        pcall(con.execute, con, "main_menu off")
                     end
                 end
+                return nil
             end
-            local res = orig_start(...)
-            if mod.GUI and not gui then
-                mod.GUI._gp_close = nil
-            end
-            return res
+            return run_ctrl_lighting_start(mod, orig_start, ...)
         end
     end
 
@@ -343,6 +446,14 @@ function hook_faction_select()
                 end
                 return wnd
             end,
+            InitComboBox = function(raw_xml, path, parent)
+                local wnd = raw_xml:InitComboBox(path, parent)
+                local ub = rawget(_G, "gp_universal_bridge")
+                if type(ub) == "table" and type(ub.combo_track_instance) == "function" then
+                    ub.combo_track_instance(wnd)
+                end
+                return wnd
+            end,
         }
         return with_xml_interceptor(handlers, orig_main, self, ...)
     end
@@ -403,9 +514,13 @@ function hook_blackjack()
     end
 
     local info_cls = mod.information_block
-    if info_cls and type(info_cls.Show) == "function" then
-        local orig_show = info_cls.Show
-        info_cls.Show = function(self, mb_type, reason_type, text, extra_value)
+    local ok_ishow, orig_show = false, nil
+    if info_cls ~= nil then
+        ok_ishow, orig_show = pcall(function() return info_cls.Show end)
+    end
+    if ok_ishow and type(orig_show) == "function" then
+        pcall(function()
+            info_cls.Show = function(self, mb_type, reason_type, text, extra_value)
             local wname = (reason_type == "card_game_21_point") and "GABlackjackMessage" or ""
             if self.information_mb and self.information_mb.SetWindowName then
                 self.information_mb:SetWindowName(wname)
@@ -415,7 +530,8 @@ function hook_blackjack()
                 self.information_mb:SetWindowName(wname)
             end
             return res
-        end
+            end
+        end)
     end
 
     return true
@@ -448,8 +564,14 @@ function on_game_start()
     end
     install()
     local rsc = _G.RegisterScriptCallback
-    if type(rsc) == "function" and main_menu_cb_rsc ~= rsc then
-        main_menu_cb_rsc = rsc
-        rsc("main_menu_on_init", on_main_menu_init)
+    if type(rsc) == "function" then
+        if not main_menu_cb_registered then
+            main_menu_cb_registered = true
+            rsc("main_menu_on_init", on_main_menu_init)
+        end
+        if not lighting_actor_cb_registered then
+            lighting_actor_cb_registered = true
+            rsc("actor_on_update", on_actor_update_lighting)
+        end
     end
 end

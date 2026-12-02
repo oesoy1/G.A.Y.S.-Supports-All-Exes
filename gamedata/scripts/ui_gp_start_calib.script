@@ -1,0 +1,925 @@
+_GP_FILE_MARKER = "GAYS_REL1_20261202"
+-- Startup gamepad calibration screen ("Start" / first-launch wizard).
+-- Pure ASCII source (CP1251-compatible without BOM); localized strings live in XML.
+
+local UI_NAME = "UIGpStartCalib"
+local XML_FILE = "ui_gp_start_calib.xml"
+
+local BASE_PW = 660
+local BASE_PH = 430
+
+local gui = nil
+local on_close_cb = nil
+local session_auto_opened = false
+local pending_auto_open = false
+local callbacks_registered = false
+
+local BUTTON_ALIASES = {
+    A = "A", SOUTH = "A", CROSS = "A",
+    B = "B", EAST = "B", CIRCLE = "B",
+}
+
+local function clamp(v, lo, hi)
+    local n = tonumber(v)
+    if not n or n ~= n or n == math.huge or n == -math.huge then
+        return lo
+    end
+    if n < lo then return lo end
+    if n > hi then return hi end
+    return n
+end
+
+local function kx()
+    local aspect = 16 / 9
+    if _G.device then
+        local ok, d = pcall(_G.device)
+        if ok and d and tonumber(d.width) and tonumber(d.height) and d.height > 0 then
+            aspect = d.width / d.height
+        end
+    end
+    return (4 / 3) / aspect
+end
+
+local function tr(key)
+    if _G.game and type(_G.game.translate_string) == "function" then
+        local ok, s = pcall(_G.game.translate_string, key)
+        if ok and type(s) == "string" and s ~= "" then
+            return s
+        end
+    end
+    return tostring(key or "")
+end
+
+local function clr(a, r, g, b)
+    if _G.GetARGB then
+        return _G.GetARGB(a, r, g, b)
+    end
+    return 0
+end
+
+local function set_rect(w, x, y, width, height)
+    if not w then return end
+    local rx = tonumber(x) or 0
+    local ry = tonumber(y) or 0
+    local rw = tonumber(width) or 1
+    local rh = tonumber(height) or 1
+    if rx ~= rx or rx == math.huge or rx == -math.huge then rx = 0 end
+    if ry ~= ry or ry == math.huge or ry == -math.huge then ry = 0 end
+    if rw ~= rw or rw == math.huge or rw == -math.huge or rw < 1 then rw = 1 end
+    if rh ~= rh or rh == math.huge or rh == -math.huge or rh < 1 then rh = 1 end
+    if w.SetWndPos and _G.vector2 then
+        w:SetWndPos(_G.vector2():set(rx, ry))
+    end
+    if w.SetWndSize and _G.vector2 then
+        w:SetWndSize(_G.vector2():set(rw, rh))
+    end
+end
+
+local function make_fill(parent, x, y, width, height, color)
+    local s = CUIStatic()
+    s:SetAutoDelete(true)
+    set_rect(s, x, y, width, height)
+    s:InitTexture("ui_gp_white")
+    s:SetStretchTexture(true)
+    s:SetTextureColor(color)
+    parent:AttachChild(s)
+    return s
+end
+
+local function make_border(parent, x, y, width, height, color)
+    return {
+        t = make_fill(parent, x, y, width, 1, color),
+        b = make_fill(parent, x, y + height - 1, width, 1, color),
+        l = make_fill(parent, x, y, 1, height, color),
+        r = make_fill(parent, x + width - 1, y, 1, height, color),
+    }
+end
+
+local function update_border(b, x, y, width, height)
+    if not b then return end
+    set_rect(b.t, x, y, width, 1)
+    set_rect(b.b, x, y + height - 1, width, 1)
+    set_rect(b.l, x, y, 1, height)
+    set_rect(b.r, x + width - 1, y, 1, height)
+end
+
+local function capture_rect(w)
+    if not w then return { x = 0, y = 0, w = 1, h = 1 } end
+    local p = w.GetWndPos and w:GetWndPos() or { x = 0, y = 0 }
+    local ww = w.GetWidth and w:GetWidth() or (w.GetWndSize and w:GetWndSize().x) or 1
+    local hh = w.GetHeight and w:GetHeight() or (w.GetWndSize and w:GetWndSize().y) or 1
+    return {
+        x = tonumber(p.x) or 0,
+        y = tonumber(p.y) or 0,
+        w = tonumber(ww) or 1,
+        h = tonumber(hh) or 1,
+    }
+end
+
+local function set_widget_text(w, text)
+    if not w then return end
+    local s = tostring(text or "")
+    if w.TextControl then
+        local tc = w:TextControl()
+        if tc and tc.SetText then
+            tc:SetText(s)
+            return
+        end
+    end
+    if w.SetText then
+        w:SetText(s)
+    end
+end
+
+local function normalize_btn(btn)
+    local key = string.upper(tostring(btn or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+    return BUTTON_ALIASES[key]
+end
+
+local function is_in_coroutine()
+    return _G.coroutine and type(_G.coroutine.running) == "function" and _G.coroutine.running() ~= nil
+end
+
+local function is_precache_active()
+    if _G.device then
+        local ok, d = pcall(_G.device)
+        if ok and d and tonumber(d.precache_frame) and tonumber(d.precache_frame) > 0 then
+            return true
+        end
+    end
+    return false
+end
+
+local function wnd_is_shown(w)
+    local tw = type(w)
+    if tw ~= "table" and tw ~= "userdata" then return false end
+    local fn = w.IsShown
+    if type(fn) ~= "function" then return false end
+    local ok, sh = pcall(fn, w)
+    return ok and sh == true
+end
+
+local function is_actor_dead()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.is_actor_dead) == "function" then
+        local ok, dead = pcall(ub.is_actor_dead)
+        if ok and dead == true then return true end
+    end
+    local actor = _G.db and _G.db.actor
+    if actor ~= nil and type(actor.alive) == "function" then
+        local ok, alive = pcall(actor.alive, actor)
+        if ok and alive == false then return true end
+    end
+    return false
+end
+
+local function is_pda_open()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.is_pda_open) == "function" then
+        local ok, opened = pcall(ub.is_pda_open)
+        if ok and opened == true then return true end
+    end
+    local pda_mod = rawget(_G, "gp_pda")
+    if type(pda_mod) == "table" and type(pda_mod.is_active) == "function" then
+        local ok, act = pcall(pda_mod.is_active)
+        if ok and act == true then return true end
+    end
+    if _G.ActorMenu and type(_G.ActorMenu.get_pda_menu) == "function" then
+        local ok, pm = pcall(_G.ActorMenu.get_pda_menu)
+        if ok and wnd_is_shown(pm) then
+            return true
+        end
+    end
+    return false
+end
+
+local function is_wheel_ui_open()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.is_wheel_ui_open) == "function" then
+        local ok, opened = pcall(ub.is_wheel_ui_open)
+        if ok and opened == true then return true end
+    end
+    local gw = rawget(_G, "gp_wheel")
+    if type(gw) == "table" and type(gw.is_open) == "function" then
+        local ok, opened = pcall(gw.is_open)
+        if ok and opened == true then return true end
+    end
+    local hq = rawget(_G, "haru_quick_action_wheel_mcm")
+    if type(hq) == "table" and hq.GUI ~= nil and wnd_is_shown(hq.GUI) then
+        return true
+    end
+    local fb = rawget(_G, "gp_qaw_fallback")
+    if type(fb) == "table" and fb.GUI ~= nil and wnd_is_shown(fb.GUI) then
+        return true
+    end
+    return false
+end
+
+local function is_osk_open()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.is_osk_open) == "function" then
+        local ok, opened = pcall(ub.is_osk_open)
+        if ok and opened == true then return true end
+    end
+    local osk = rawget(_G, "gp_osk")
+    if type(osk) == "table" and type(osk.is_open) == "function" then
+        local ok, opened = pcall(osk.is_open)
+        if ok and opened == true then return true end
+    end
+    return false
+end
+
+local function read_live_state()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.get_live_calib_state) == "function" then
+        local ok, st = pcall(ub.get_live_calib_state)
+        if ok and type(st) == "table" then
+            local conn = (st.connected == true) or (tonumber(st.connected) == 1)
+            local dev_name = tostring(st.name or st.device_name or "")
+            if dev_name == "" and type(ub.get_active_name) == "function" then
+                local ok_n, n = pcall(ub.get_active_name)
+                if ok_n and type(n) == "string" then dev_name = n end
+            end
+            return {
+                connected = conn,
+                name = dev_name,
+                lx = clamp(st.lx or 0, -1, 1),
+                ly = clamp(st.ly or 0, -1, 1),
+                rx = clamp(st.rx or 0, -1, 1),
+                ry = clamp(st.ry or 0, -1, 1),
+                lt = clamp(st.lt or 0, 0, 1),
+                rt = clamp(st.rt or 0, 0, 1),
+            }
+        end
+    end
+    if type(ub) == "table" and type(ub.get_last_snapshot) == "function" then
+        local ok_s, snap = pcall(ub.get_last_snapshot)
+        if ok_s and type(snap) == "table" then
+            local conn = (snap.connected == true) or (tonumber(snap.connected) == 1)
+            local dev_name = ""
+            if type(ub.get_active_name) == "function" then
+                local ok_n, n = pcall(ub.get_active_name)
+                if ok_n and type(n) == "string" then dev_name = n end
+            end
+            return {
+                connected = conn,
+                name = dev_name,
+                lx = clamp(snap.lx or 0, -1, 1),
+                ly = clamp(snap.ly or 0, -1, 1),
+                rx = clamp(snap.rx or 0, -1, 1),
+                ry = clamp(snap.ry or 0, -1, 1),
+                lt = clamp(snap.lt or 0, 0, 1),
+                rt = clamp(snap.rt or 0, 0, 1),
+            }
+        end
+    end
+    return {
+        connected = false,
+        name = "",
+        lx = 0,
+        ly = 0,
+        rx = 0,
+        ry = 0,
+        lt = 0,
+        rt = 0,
+    }
+end
+
+local function read_profile_deadzone(sec)
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.profile_get_value) == "function" then
+        local ok, v = pcall(ub.profile_get_value, sec, "deadzone")
+        if ok and v ~= nil then
+            local n = tonumber(v)
+            if n and n == n then
+                return clamp(n, 0.05, 0.30)
+            end
+        end
+    end
+    return 0.15
+end
+
+local function is_first_launch_done()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.profile_get_value) == "function" then
+        local ok, v = pcall(ub.profile_get_value, "other", "first_launch_done")
+        if ok and tostring(v or "") == "1" then
+            return true
+        end
+    end
+    return false
+end
+
+local function set_first_launch_done(done)
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) ~= "table" then return false end
+    if type(ub.profile_set_value) == "function" then
+        pcall(ub.profile_set_value, "other", "first_launch_done", done and "1" or "0")
+    end
+    if type(ub.profile_save) == "function" then
+        pcall(ub.profile_save)
+    end
+    return true
+end
+
+local function has_other_active_dialog()
+    if is_actor_dead() or is_pda_open() or is_wheel_ui_open() or is_osk_open() then
+        return true
+    end
+    for _, mod_name in ipairs({ "ui_gp_button_test", "gp_class_c_wizard", "ui_gp_controls", "ui_gp_aim", "ui_gp_native" }) do
+        local m = rawget(_G, mod_name)
+        if type(m) == "table" and type(m.is_open) == "function" then
+            local ok, opened = pcall(m.is_open)
+            if ok and opened == true then
+                return true
+            end
+        end
+    end
+    if _G.ActorMenu and type(_G.ActorMenu.get_actor_menu) == "function" then
+        local ok_am, am = pcall(_G.ActorMenu.get_actor_menu)
+        if ok_am and wnd_is_shown(am) then
+            return true
+        end
+    end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.get_top_dialog_info) == "function" then
+        local ok_d, info = pcall(ub.get_top_dialog_info)
+        if ok_d and type(info) == "table" then
+            local name = tostring(info.name or "")
+            if name ~= "" and name ~= "main_menu" and name ~= "UIMainMenu" and name ~= UI_NAME then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function apply_icon_texture(icon_w, btn_id)
+    if not icon_w then return end
+    local tex = nil
+    local gp_ic = rawget(_G, "gp_icons")
+    if type(gp_ic) == "table" and type(gp_ic.tex) == "function" then
+        local ok, t = pcall(gp_ic.tex, btn_id, "round")
+        if ok and type(t) == "string" and t ~= "" then
+            tex = t
+        end
+    end
+    if tex and icon_w.InitTexture then
+        pcall(icon_w.InitTexture, icon_w, tex)
+    end
+    if icon_w.SetStretchTexture then
+        pcall(icon_w.SetStretchTexture, icon_w, true)
+    end
+end
+
+class "UIGpStartCalib" (CUIScriptWnd)
+
+function UIGpStartCalib:__init() super()
+    self:SetAutoDelete(false)
+    self:InitWndRect()
+    self:InitControls()
+    self:ResetState()
+end
+
+function UIGpStartCalib:InitWndRect()
+    self:SetWndPos(vector2():set(0, 0))
+    self:SetWndSize(vector2():set(1024, 768))
+end
+
+function UIGpStartCalib:InitControls()
+    local xml = CScriptXmlInit()
+    xml:ParseFile(XML_FILE)
+    self.xml = xml
+
+    -- Strict Z-order: backdrop -> panel_bg + outer border -> panel (9-slice frame)
+    self.backdrop = xml:InitStatic("backdrop", self)
+    if self.backdrop and self.backdrop.SetTextureColor then
+        self.backdrop:SetTextureColor(clr(195, 8, 9, 11))
+    end
+
+    self.panel_bg = make_fill(self, 182, 169, BASE_PW, BASE_PH, clr(246, 17, 19, 21))
+    self.panel_border = make_border(self, 182, 169, BASE_PW, BASE_PH, clr(90, 120, 125, 130))
+
+    self.panel = xml:InitFrame("panel", self)
+
+    self.header_bar = xml:InitFrameLine("header_bar", self.panel)
+    self.header_text = xml:InitStatic("header_text", self.panel)
+    self.device_dot = xml:InitStatic("device_dot", self.panel)
+    self.device_text = xml:InitStatic("device_text", self.panel)
+
+    self.body_bg = make_fill(self.panel, 16, 70, 628, 270, clr(230, 11, 13, 15))
+    self.body_frame = xml:InitFrame("body_frame", self.panel)
+
+    self.lbl_ls = xml:InitStatic("lbl_ls", self.panel)
+    self.lbl_rs = xml:InitStatic("lbl_rs", self.panel)
+    self.lbl_lt = xml:InitStatic("lbl_lt", self.panel)
+    self.lbl_rt = xml:InitStatic("lbl_rt", self.panel)
+
+    self.ls_box = xml:InitStatic("ls_box", self.panel)
+    self.rs_box = xml:InitStatic("rs_box", self.panel)
+    self.ls_box_border = make_border(self.panel, 79, 108, 113, 150, clr(95, 125, 130, 135))
+    self.rs_box_border = make_border(self.panel, 269, 108, 113, 150, clr(95, 125, 130, 135))
+    self.ls_dz = xml:InitStatic("ls_dz", self.panel)
+    self.rs_dz = xml:InitStatic("rs_dz", self.panel)
+    self.ls_ch_h = xml:InitStatic("ls_ch_h", self.panel)
+    self.ls_ch_v = xml:InitStatic("ls_ch_v", self.panel)
+    self.rs_ch_h = xml:InitStatic("rs_ch_h", self.panel)
+    self.rs_ch_v = xml:InitStatic("rs_ch_v", self.panel)
+    self.ls_dot = xml:InitStatic("ls_dot", self.panel)
+    self.rs_dot = xml:InitStatic("rs_dot", self.panel)
+    self.ls_val = xml:InitStatic("ls_val", self.panel)
+    self.rs_val = xml:InitStatic("rs_val", self.panel)
+
+    self.lt_bar = xml:InitStatic("lt_bar", self.panel)
+    self.rt_bar = xml:InitStatic("rt_bar", self.panel)
+    self.lt_bar_border = make_border(self.panel, 486, 108, 28, 150, clr(100, 130, 135, 140))
+    self.rt_bar_border = make_border(self.panel, 532, 108, 28, 150, clr(100, 130, 135, 140))
+    self.lt_fill = xml:InitStatic("lt_fill", self.panel)
+    self.rt_fill = xml:InitStatic("rt_fill", self.panel)
+    self.lt_val = xml:InitStatic("lt_val", self.panel)
+    self.rt_val = xml:InitStatic("rt_val", self.panel)
+
+    self.trig_hint = xml:InitStatic("trig_hint", self.panel)
+    self.footer_hint = xml:InitStatic("footer_hint", self.panel)
+
+    self.btn_done_bg = make_fill(self.panel, 186, 382, 136, 30, clr(225, 24, 27, 31))
+    self.btn_done_border = make_border(self.panel, 186, 382, 136, 30, clr(115, 140, 145, 150))
+    self.btn_done = xml:Init3tButton("btn_done", self.panel)
+    self.btn_done_icon = xml:InitStatic("btn_done_icon", self.panel)
+
+    self.btn_skip_bg = make_fill(self.panel, 338, 382, 136, 30, clr(225, 24, 27, 31))
+    self.btn_skip_border = make_border(self.panel, 338, 382, 136, 30, clr(115, 140, 145, 150))
+    self.btn_skip = xml:Init3tButton("btn_skip", self.panel)
+    self.btn_skip_icon = xml:InitStatic("btn_skip_icon", self.panel)
+
+    self._base_rect = {
+        panel = capture_rect(self.panel),
+        header_bar = capture_rect(self.header_bar),
+        header_text = capture_rect(self.header_text),
+        device_dot = capture_rect(self.device_dot),
+        device_text = capture_rect(self.device_text),
+        body_frame = capture_rect(self.body_frame),
+        lbl_ls = capture_rect(self.lbl_ls),
+        lbl_rs = capture_rect(self.lbl_rs),
+        lbl_lt = capture_rect(self.lbl_lt),
+        lbl_rt = capture_rect(self.lbl_rt),
+        ls_box = capture_rect(self.ls_box),
+        rs_box = capture_rect(self.rs_box),
+        ls_dot = capture_rect(self.ls_dot),
+        rs_dot = capture_rect(self.rs_dot),
+        ls_val = capture_rect(self.ls_val),
+        rs_val = capture_rect(self.rs_val),
+        lt_bar = capture_rect(self.lt_bar),
+        rt_bar = capture_rect(self.rt_bar),
+        lt_val = capture_rect(self.lt_val),
+        rt_val = capture_rect(self.rt_val),
+        trig_hint = capture_rect(self.trig_hint),
+        footer_hint = capture_rect(self.footer_hint),
+        btn_done = capture_rect(self.btn_done),
+        btn_skip = capture_rect(self.btn_skip),
+        btn_done_icon = capture_rect(self.btn_done_icon),
+        btn_skip_icon = capture_rect(self.btn_skip_icon),
+    }
+
+    apply_icon_texture(self.btn_done_icon, "A")
+    apply_icon_texture(self.btn_skip_icon, "B")
+
+    self:Register(self.btn_done, "btn_done")
+    self:Register(self.btn_skip, "btn_skip")
+    self:AddCallback("btn_done", ui_events.BUTTON_CLICKED, self.OnDone, self)
+    self:AddCallback("btn_skip", ui_events.BUTTON_CLICKED, self.OnSkip, self)
+
+    set_widget_text(self.header_text, tr("ui_gp_sc_title"))
+    set_widget_text(self.lbl_ls, tr("ui_gp_sc_ls"))
+    set_widget_text(self.lbl_rs, tr("ui_gp_sc_rs"))
+    set_widget_text(self.lbl_lt, tr("ui_gp_sc_lt"))
+    set_widget_text(self.lbl_rt, tr("ui_gp_sc_rt"))
+    set_widget_text(self.trig_hint, tr("ui_gp_sc_trig_hint"))
+    set_widget_text(self.footer_hint, tr("ui_gp_sc_hint"))
+    set_widget_text(self.btn_done, tr("ui_gp_sc_done"))
+    set_widget_text(self.btn_skip, tr("ui_gp_sc_skip"))
+end
+
+function UIGpStartCalib:ApplyAspectLayout()
+    local k = kx()
+    self._last_kx = k
+
+    local sx = math.min(920 / BASE_PW, k / 0.75)
+    local pw = math.floor(BASE_PW * sx + 0.5)
+    local ph = BASE_PH
+    local px = math.floor((1024 - pw) * 0.5 + 0.5)
+    local py = math.floor((768 - ph) * 0.5 + 0.5)
+
+    set_rect(self.panel, px, py, pw, ph)
+    set_rect(self.panel_bg, px, py, pw, ph)
+    update_border(self.panel_border, px, py, pw, ph)
+
+    local function scale_xw(w, r)
+        if not w or not r then return 0, 0, 1, 1 end
+        local rx = math.floor(r.x * sx + 0.5)
+        local rw = math.max(1, math.floor(r.w * sx + 0.5))
+        set_rect(w, rx, r.y, rw, r.h)
+        return rx, r.y, rw, r.h
+    end
+
+    scale_xw(self.header_bar, self._base_rect.header_bar)
+    scale_xw(self.header_text, self._base_rect.header_text)
+
+    local ddot_r = self._base_rect.device_dot
+    local ddot_h = math.max(6, ddot_r.h)
+    local ddot_w = math.max(4, math.floor(ddot_h * k + 0.5))
+    set_rect(self.device_dot, math.floor(ddot_r.x * sx + 0.5), ddot_r.y, ddot_w, ddot_h)
+    scale_xw(self.device_text, self._base_rect.device_text)
+
+    local bx, by, bw, bh = scale_xw(self.body_frame, self._base_rect.body_frame)
+    set_rect(self.body_bg, bx, by, bw, bh)
+
+    scale_xw(self.lbl_ls, self._base_rect.lbl_ls)
+    scale_xw(self.lbl_rs, self._base_rect.lbl_rs)
+    scale_xw(self.lbl_lt, self._base_rect.lbl_lt)
+    scale_xw(self.lbl_rt, self._base_rect.lbl_rt)
+    scale_xw(self.ls_val, self._base_rect.ls_val)
+    scale_xw(self.rs_val, self._base_rect.rs_val)
+    scale_xw(self.lt_val, self._base_rect.lt_val)
+    scale_xw(self.rt_val, self._base_rect.rt_val)
+    scale_xw(self.trig_hint, self._base_rect.trig_hint)
+    scale_xw(self.footer_hint, self._base_rect.footer_hint)
+
+    local function layout_stick(box_w, box_border, dz_w, ch_h_w, ch_v_w, base_box, dz_val)
+        local cx = (base_box.x + base_box.w * 0.5) * sx
+        local cy = base_box.y + base_box.h * 0.5
+        local sbh = math.max(10, base_box.h)
+        local sbw = math.floor(sbh * k + 0.5)
+        local sbx = math.floor(cx - sbw * 0.5 + 0.5)
+        local sby = math.floor(cy - sbh * 0.5 + 0.5)
+        set_rect(box_w, sbx, sby, sbw, sbh)
+        update_border(box_border, sbx, sby, sbw, sbh)
+
+        local dz_h = math.max(2, math.floor(sbh * dz_val + 0.5))
+        local dz_ww = math.max(2, math.floor(dz_h * k + 0.5))
+        set_rect(dz_w, math.floor(cx - dz_ww * 0.5 + 0.5), math.floor(cy - dz_h * 0.5 + 0.5), dz_ww, dz_h)
+
+        set_rect(ch_h_w, sbx, math.floor(cy + 0.5), sbw, 1)
+        set_rect(ch_v_w, math.floor(cx + 0.5), sby, 1, sbh)
+        return cx, cy, sbw, sbh
+    end
+
+    local dz_l = read_profile_deadzone("left_stick")
+    local dz_r = read_profile_deadzone("right_stick")
+    local l_cx, l_cy, l_bw, l_bh = layout_stick(self.ls_box, self.ls_box_border, self.ls_dz, self.ls_ch_h, self.ls_ch_v, self._base_rect.ls_box, dz_l)
+    local r_cx, r_cy, r_bw, r_bh = layout_stick(self.rs_box, self.rs_box_border, self.rs_dz, self.rs_ch_h, self.rs_ch_v, self._base_rect.rs_box, dz_r)
+
+    local dot_h_l = math.max(4, self._base_rect.ls_dot.h)
+    local dot_h_r = math.max(4, self._base_rect.rs_dot.h)
+    self._stick_geom = {
+        ls = { cx = l_cx, cy = l_cy, bw = l_bw, bh = l_bh, dot_h = dot_h_l, dot_w = math.max(3, math.floor(dot_h_l * k + 0.5)) },
+        rs = { cx = r_cx, cy = r_cy, bw = r_bw, bh = r_bh, dot_h = dot_h_r, dot_w = math.max(3, math.floor(dot_h_r * k + 0.5)) },
+    }
+
+    local ltx, lty, ltw, lth = scale_xw(self.lt_bar, self._base_rect.lt_bar)
+    local rtx, rty, rtw, rth = scale_xw(self.rt_bar, self._base_rect.rt_bar)
+    update_border(self.lt_bar_border, ltx, lty, ltw, lth)
+    update_border(self.rt_bar_border, rtx, rty, rtw, rth)
+    self._trig_geom = {
+        lt = { x = ltx, y = lty, w = ltw, h = lth },
+        rt = { x = rtx, y = rty, w = rtw, h = rth },
+    }
+
+    local dnx, dny, dnw, dnh = scale_xw(self.btn_done, self._base_rect.btn_done)
+    set_rect(self.btn_done_bg, dnx, dny, dnw, dnh)
+    update_border(self.btn_done_border, dnx, dny, dnw, dnh)
+
+    local skx, sky, skw, skh = scale_xw(self.btn_skip, self._base_rect.btn_skip)
+    set_rect(self.btn_skip_bg, skx, sky, skw, skh)
+    update_border(self.btn_skip_border, skx, sky, skw, skh)
+
+    local function layout_icon(ic, base_ic)
+        if not ic or not base_ic then return end
+        local ih = math.max(8, base_ic.h)
+        local iw = math.max(6, math.floor(ih * k + 0.5))
+        local cx = (base_ic.x + base_ic.w * 0.5) * sx
+        local cy = base_ic.y + base_ic.h * 0.5
+        set_rect(ic, math.floor(cx - iw * 0.5 + 0.5), math.floor(cy - ih * 0.5 + 0.5), iw, ih)
+    end
+    layout_icon(self.btn_done_icon, self._base_rect.btn_done_icon)
+    layout_icon(self.btn_skip_icon, self._base_rect.btn_skip_icon)
+end
+
+function UIGpStartCalib:ResetState()
+    self.calib = {
+        frames = 0,
+        max_l = 0,
+        max_r = 0,
+        max_lt = 0,
+        max_rt = 0,
+        prev_l = nil,
+        prev_r = nil,
+        steady_l = 0,
+        steady_r = 0,
+        drift_l = nil,
+        drift_r = nil,
+    }
+    self:ApplyAspectLayout()
+    self:ApplyLiveState({
+        connected = false,
+        name = "",
+        lx = 0,
+        ly = 0,
+        rx = 0,
+        ry = 0,
+        lt = 0,
+        rt = 0,
+    })
+end
+
+function UIGpStartCalib:RecordSample(st)
+    local c = self.calib
+    c.frames = c.frames + 1
+
+    local mag_l = math.sqrt(st.lx * st.lx + st.ly * st.ly)
+    local mag_r = math.sqrt(st.rx * st.rx + st.ry * st.ry)
+    if mag_l > c.max_l then c.max_l = mag_l end
+    if mag_r > c.max_r then c.max_r = mag_r end
+    if st.lt > c.max_lt then c.max_lt = st.lt end
+    if st.rt > c.max_rt then c.max_rt = st.rt end
+
+    local function update_drift(mag, prev_mag, steady, drift)
+        if mag > 0.04 and mag < 0.25 then
+            if prev_mag ~= nil and math.abs(mag - prev_mag) < 0.02 then
+                steady = steady + 1
+            else
+                steady = 1
+            end
+            if steady >= 3 then
+                if drift == nil or mag > drift then
+                    drift = mag
+                end
+            end
+        else
+            steady = 0
+        end
+        return mag, steady, drift
+    end
+
+    c.prev_l, c.steady_l, c.drift_l = update_drift(mag_l, c.prev_l, c.steady_l, c.drift_l)
+    c.prev_r, c.steady_r, c.drift_r = update_drift(mag_r, c.prev_r, c.steady_r, c.drift_r)
+end
+
+function UIGpStartCalib:ApplyLiveState(st)
+    if self._last_kx ~= kx() then
+        self:ApplyAspectLayout()
+    end
+
+    if st.connected and st.name ~= "" then
+        set_widget_text(self.device_text, tr("ui_gp_sc_detected") .. " " .. st.name)
+        if self.device_dot and self.device_dot.SetTextureColor then
+            self.device_dot:SetTextureColor(clr(255, 110, 220, 130))
+        end
+    else
+        set_widget_text(self.device_text, tr("ui_gp_sc_no_device"))
+        if self.device_dot and self.device_dot.SetTextureColor then
+            self.device_dot:SetTextureColor(clr(255, 140, 140, 145))
+        end
+    end
+
+    local function place_dot(dot, g, ax, ay)
+        if not dot or not g then return end
+        local mag = math.sqrt(ax * ax + ay * ay)
+        local nx, ny = ax, ay
+        if mag > 1 then
+            nx = ax / mag
+            ny = ay / mag
+        end
+        local rx = math.max(1, g.bw * 0.5 - g.dot_w * 0.5)
+        local ry = math.max(1, g.bh * 0.5 - g.dot_h * 0.5)
+        local px = g.cx + nx * rx - g.dot_w * 0.5
+        local py = g.cy + ny * ry - g.dot_h * 0.5
+        set_rect(dot, px, py, g.dot_w, g.dot_h)
+    end
+
+    place_dot(self.ls_dot, self._stick_geom.ls, st.lx, st.ly)
+    place_dot(self.rs_dot, self._stick_geom.rs, st.rx, st.ry)
+
+    set_widget_text(self.ls_val, string.format("X: %.2f \183 Y: %.2f", st.lx, st.ly))
+    set_widget_text(self.rs_val, string.format("X: %.2f \183 Y: %.2f", st.rx, st.ry))
+
+    local function update_trigger(fill, val_lbl, bar_geom, val)
+        local v = clamp(val, 0, 1)
+        if fill and bar_geom then
+            if v <= 0.005 then
+                fill:Show(false)
+            else
+                fill:Show(true)
+                local fh = math.max(1, math.floor(bar_geom.h * v + 0.5))
+                local fy = bar_geom.y + bar_geom.h - fh
+                set_rect(fill, bar_geom.x, fy, bar_geom.w, fh)
+            end
+        end
+        set_widget_text(val_lbl, string.format("%d%%", math.floor(v * 100 + 0.5)))
+    end
+
+    update_trigger(self.lt_fill, self.lt_val, self._trig_geom.lt, st.lt)
+    update_trigger(self.rt_fill, self.rt_val, self._trig_geom.rt, st.rt)
+end
+
+function UIGpStartCalib:Tick()
+    local st = read_live_state()
+    self:RecordSample(st)
+    self:ApplyLiveState(st)
+end
+
+function UIGpStartCalib:Update()
+    CUIScriptWnd.Update(self)
+    if self:IsShown() then
+        self:Tick()
+    end
+end
+
+function UIGpStartCalib:OnDone()
+    close(true)
+end
+
+function UIGpStartCalib:OnSkip()
+    close(false)
+end
+
+function UIGpStartCalib:OnKeyboard(dik, action)
+    if _G.ui_events and action == _G.ui_events.WINDOW_KEY_PRESSED and _G.DIK_keys then
+        if dik == _G.DIK_keys.DIK_RETURN or dik == _G.DIK_keys.DIK_NUMPADENTER then
+            self:OnDone()
+            return true
+        elseif dik == _G.DIK_keys.DIK_ESCAPE then
+            self:OnSkip()
+            return true
+        end
+    end
+    return CUIScriptWnd.OnKeyboard(self, dik, action)
+end
+
+function is_open()
+    return gui ~= nil and gui:IsShown() == true
+end
+
+function get_gui()
+    return gui
+end
+
+function open(opts)
+    if is_in_coroutine() then
+        return false
+    end
+    local options = (type(opts) == "table") and opts or {}
+    if not gui then
+        gui = UIGpStartCalib()
+    end
+    on_close_cb = options.on_close
+    gui:ResetState()
+    gui:ShowDialog(true)
+    if _G.Register_UI then
+        pcall(_G.Register_UI, UI_NAME, "ui_gp_start_calib")
+    end
+    return true
+end
+
+function close(applied)
+    local was_open = is_open()
+    pending_auto_open = false
+    if gui then
+        if applied == true and gui.calib then
+            local ub = rawget(_G, "gp_universal_bridge")
+            local function apply_dz(sec, drift)
+                if drift and drift > 0.05 and drift < 0.25 then
+                    local dz = clamp(drift + 0.04, 0.10, 0.25)
+                    local val_str = string.format("%.2f", dz)
+                    if type(ub) == "table" and type(ub.calib_set_param) == "function" then
+                        pcall(ub.calib_set_param, sec, "deadzone", val_str)
+                    elseif type(ub) == "table" and type(ub.profile_set_value) == "function" then
+                        pcall(ub.profile_set_value, sec, "deadzone", val_str)
+                    end
+                end
+            end
+            apply_dz("left_stick", gui.calib.drift_l)
+            apply_dz("right_stick", gui.calib.drift_r)
+            set_first_launch_done(true)
+            if type(ub) == "table" and type(ub.calib_save) == "function" then
+                pcall(ub.calib_save)
+            end
+        elseif was_open then
+            set_first_launch_done(true)
+        end
+
+        if gui:IsShown() and gui.HideDialog then
+            local ok_hd = pcall(gui.HideDialog, gui)
+            if not ok_hd and gui.Show then
+                pcall(gui.Show, gui, false)
+            end
+        end
+    end
+
+    if _G.Unregister_UI then
+        pcall(_G.Unregister_UI, UI_NAME)
+    end
+
+    local cb = on_close_cb
+    on_close_cb = nil
+    if type(cb) == "function" then
+        cb(applied == true)
+    end
+    return was_open
+end
+
+function handle_gamepad_button(btn)
+    if not is_open() then
+        return false
+    end
+    local id = normalize_btn(btn)
+    if id == "A" then
+        close(true)
+        return true
+    elseif id == "B" then
+        close(false)
+        return true
+    end
+    return false
+end
+
+function reset_first_launch()
+    session_auto_opened = false
+    pending_auto_open = false
+    return set_first_launch_done(false)
+end
+
+function can_auto_open()
+    if is_in_coroutine() then return false end
+    if session_auto_opened then return false end
+    if is_first_launch_done() then return false end
+    if is_open() then return false end
+    if is_precache_active() then return false end
+    local st = read_live_state()
+    if not st.connected or st.name == "" then
+        return false
+    end
+    if has_other_active_dialog() then
+        return false
+    end
+    return true
+end
+
+local function try_open_pending(reason)
+    if not can_auto_open() then
+        return false
+    end
+    pending_auto_open = false
+    session_auto_opened = true
+    return open({ manual = false, reason = reason })
+end
+
+function on_gamepad_trigger(reason)
+    if is_first_launch_done() or is_open() then
+        return false
+    end
+    pending_auto_open = true
+    return try_open_pending(reason)
+end
+
+function poll_pending_auto_open()
+    if not pending_auto_open or is_first_launch_done() or is_open() then
+        return false
+    end
+    return try_open_pending("deferred")
+end
+
+function maybe_auto_open(reason)
+    return try_open_pending(reason or "manual_auto")
+end
+
+function cleanup_on_exit()
+    pending_auto_open = false
+    if gui then
+        on_close_cb = nil
+        if gui:IsShown() and gui.HideDialog then
+            pcall(gui.HideDialog, gui)
+        elseif gui.Show then
+            pcall(gui.Show, gui, false)
+        end
+        gui = nil
+    end
+    if _G.Unregister_UI then
+        pcall(_G.Unregister_UI, UI_NAME)
+    end
+end
+
+function reset_for_test()
+    cleanup_on_exit()
+    session_auto_opened = false
+    pending_auto_open = false
+    callbacks_registered = false
+end
+
+function on_game_start()
+    if not callbacks_registered and type(_G.RegisterScriptCallback) == "function" then
+        callbacks_registered = true
+        pcall(_G.RegisterScriptCallback, "actor_on_net_destroy", cleanup_on_exit)
+        pcall(_G.RegisterScriptCallback, "main_menu_on_quit", cleanup_on_exit)
+    end
+end

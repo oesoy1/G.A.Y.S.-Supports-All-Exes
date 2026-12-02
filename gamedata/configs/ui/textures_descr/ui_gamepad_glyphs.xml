@@ -101,50 +101,6 @@
     <texture id="ui_gp_xbox_dpleft" x="512" y="768" width="128" height="128" />
     <texture id="ui_gp_xbox_view_round" x="640" y="768" width="128" height="128" />
   </file>
-  <file name="ui\ui_gp_xbox_hold_p12">
-    <texture id="ui_gp_xbox_south_hold_50" x="0" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_west_hold_50" x="64" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_north_hold_50" x="128" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_east_hold_50" x="192" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_ltrigger_hold_50" x="256" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_rtrigger_hold_50" x="320" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_lshoulder_hold_50" x="384" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_rshoulder_hold_50" x="448" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_ls_hold_50" x="512" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_rs_hold_50" x="576" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_lstick_hold_50" x="640" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_rstick_hold_50" x="704" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_back_hold_50" x="768" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_start_hold_50" x="832" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_share_hold_50" x="896" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_guide_hold_50" x="960" y="0" width="64" height="64" />
-    <texture id="ui_gp_xbox_dpad_hold_50" x="0" y="64" width="64" height="64" />
-    <texture id="ui_gp_xbox_dpup_hold_50" x="64" y="64" width="64" height="64" />
-    <texture id="ui_gp_xbox_dpright_hold_50" x="128" y="64" width="64" height="64" />
-    <texture id="ui_gp_xbox_dpdown_hold_50" x="192" y="64" width="64" height="64" />
-    <texture id="ui_gp_xbox_dpleft_hold_50" x="256" y="64" width="64" height="64" />
-    <texture id="ui_gp_xbox_south_hold_100" x="0" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_west_hold_100" x="64" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_north_hold_100" x="128" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_east_hold_100" x="192" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_ltrigger_hold_100" x="256" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_rtrigger_hold_100" x="320" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_lshoulder_hold_100" x="384" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_rshoulder_hold_100" x="448" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_ls_hold_100" x="512" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_rs_hold_100" x="576" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_lstick_hold_100" x="640" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_rstick_hold_100" x="704" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_back_hold_100" x="768" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_start_hold_100" x="832" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_share_hold_100" x="896" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_guide_hold_100" x="960" y="128" width="64" height="64" />
-    <texture id="ui_gp_xbox_dpad_hold_100" x="0" y="192" width="64" height="64" />
-    <texture id="ui_gp_xbox_dpup_hold_100" x="64" y="192" width="64" height="64" />
-    <texture id="ui_gp_xbox_dpright_hold_100" x="128" y="192" width="64" height="64" />
-    <texture id="ui_gp_xbox_dpdown_hold_100" x="192" y="192" width="64" height="64" />
-    <texture id="ui_gp_xbox_dpleft_hold_100" x="256" y="192" width="64" height="64" />
-  </file>
   <file name="ui\ui_gp_focus_controls_p12">
     <texture id="ui_gp_menu_focus_slider" x="2" y="2" width="21" height="16" />
     <texture id="ui_gp_menu_focus_check_off" x="27" y="2" width="88" height="58" />
@@ -158,5 +114,8 @@
   <file name="ui\ui_gp_focus_controls_p14">
     <texture id="ui_gp_menu_focus_radio_e_p14" x="211" y="2" width="94" height="56" />
     <texture id="ui_gp_menu_focus_radio_t_p14" x="309" y="2" width="94" height="56" />
+  </file>
+  <file name="ui\ui_gp_smart_lb_frame">
+    <texture id="ui_gp_smart_lb_frame" x="0" y="0" width="64" height="64" />
   </file>
 </w>

@@ -1,0 +1,34 @@
+-- Neutralization stub for external Quick Action Wheel (HarukaSai / GAMMA Balance).
+-- Keeps minimal globals & TAB_MANAGER.classes stubs for GAMMA Mags Reloaded patches
+-- while registering no MCM tab, keybinds, functors, or ammo-wheel overrides.
+
+_GP_FILE_MARKER = "GAYS_REL1_20261114"
+_GP_STUB = true
+
+GUI = nil
+wheel_states = {}
+override_quick_keys = {}
+MCM_SETTINGS = {
+    override_ammo_wheel = false,
+    slowmo = false,
+    tab_count = 3,
+    dynamic_tabs = {},
+}
+
+local function noop()
+end
+
+TAB_MANAGER = {
+    classes = {
+        QMagazineWheelOption = {
+            LoadInActiveWeapon = noop,
+            OnState = noop,
+        },
+        QAmmoWheelOption = {
+            LoadInActiveWeapon = noop,
+        },
+    },
+}
+
+function on_game_start()
+end

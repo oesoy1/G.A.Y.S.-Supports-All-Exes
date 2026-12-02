@@ -1,0 +1,206 @@
+_GP_FILE_MARKER = "GAYS_REL1_20261114"
+-- RF-Receiver frequency tuning with D-Pad Up/Down and progressive acceleration + haptics.
+
+local INITIAL_DELAY_MS = 320
+local STAGE1_END_MS = 1100
+local STAGE2_END_MS = 2300
+local STAGE1_INT_MS = 110
+local STAGE2_INT_MS = 110
+local STAGE3_INT_MS = 125
+
+local SUPPRESSED_WORLD_ACTIONS = {
+    TorchToggle = true,
+    NightVision = true,
+    AmmoTypeNext = true,
+    AmmoWheel = true,
+    Pda3DToggle = true,
+    MaskClean = true,
+}
+
+local hold = nil
+local last_press_ms = nil
+
+local function is_radio_section(sec)
+    if type(sec) ~= "string" then return false end
+    if sec == "detector_radio" then return true end
+    if ini_sys and type(ini_sys.r_string_ex) == "function" then
+        local ok, parent = pcall(ini_sys.r_string_ex, ini_sys, sec, "parent_section")
+        if ok and parent == "detector_radio" then return true end
+    end
+    if type(_G.SYS_GetParam) == "function" then
+        local ok, parent = pcall(_G.SYS_GetParam, 0, sec, "parent_section")
+        if ok and parent == "detector_radio" then return true end
+    end
+    return false
+end
+
+local function has_power(det, sec)
+    local cond = 1.0
+    if type(det.condition) == "function" then
+        local ok, c = pcall(det.condition, det)
+        if ok and type(c) == "number" then cond = c end
+    end
+    local crit = nil
+    if type(det.power_critical) == "function" then
+        local ok, p = pcall(det.power_critical, det)
+        if ok and type(p) == "number" then crit = p end
+    end
+    if crit == nil and ini_sys and type(ini_sys.r_float_ex) == "function" then
+        local ok, p = pcall(ini_sys.r_float_ex, ini_sys, sec, "power_critical")
+        if ok and type(p) == "number" then crit = p end
+    end
+    return cond >= (crit or 0.01)
+end
+
+function is_active(snap, is_ads)
+    if not snap or snap.world_active ~= 1 or snap.active_source ~= 1 then return false end
+    if is_ads == true then return false end
+    -- LB not held (bit 9)
+    local btns = snap.buttons_world or snap.buttons_raw or 0
+    if bit and bit.band(btns, bit.lshift(1, 9)) ~= 0 then return false end
+    -- actor_menu.get_last_mode() == 0
+    if not actor_menu or type(actor_menu.get_last_mode) ~= "function" then return false end
+    local ok_m, mode = pcall(actor_menu.get_last_mode)
+    if not ok_m or mode ~= 0 then return false end
+    -- 3D PDA not open
+    if item_device and type(item_device.is_pda_active) == "function" then
+        local ok_p, pda_on = pcall(item_device.is_pda_active)
+        if ok_p and pda_on then return false end
+    end
+    if gp_pda and type(gp_pda.is_active) == "function" then
+        local ok_gp, gp_on = pcall(gp_pda.is_active)
+        if ok_gp and gp_on then return false end
+    end
+    -- No wheel open
+    if gp_wheel and type(gp_wheel.is_any_wheel_open) == "function" then
+        local ok_w, w_on = pcall(gp_wheel.is_any_wheel_open)
+        if ok_w and w_on then return false end
+    elseif gp_wheel and type(gp_wheel.is_open) == "function" then
+        local ok_w, w_on = pcall(gp_wheel.is_open)
+        if ok_w and w_on then return false end
+    end
+    if gp_weapon_select and type(gp_weapon_select.is_open) == "function" then
+        local ok_ws, ws_on = pcall(gp_weapon_select.is_open)
+        if ok_ws and ws_on then return false end
+    end
+    -- Active detector is detector_radio (or subclass) with sufficient charge
+    if not db or not db.actor or type(db.actor.active_detector) ~= "function" then return false end
+    local ok_d, det = pcall(db.actor.active_detector, db.actor)
+    if not ok_d or not det or type(det.section) ~= "function" then return false end
+    local ok_s, sec = pcall(det.section, det)
+    if not ok_s or not is_radio_section(sec) then return false end
+    if not has_power(det, sec) then return false end
+    -- item_radio.change_freq must exist
+    local ir = rawget(_G, "item_radio")
+    if type(ir) ~= "table" or type(ir.change_freq) ~= "function" then return false end
+    return true
+end
+
+local function emit_haptic(kind, intensity)
+    if game and type(game.trigger_gamepad_haptics) == "function" then
+        pcall(game.trigger_gamepad_haptics, kind, intensity)
+    end
+end
+
+local function apply_step(delta)
+    local ir = rawget(_G, "item_radio")
+    if type(ir) ~= "table" or type(ir.change_freq) ~= "function" then return false end
+    local before = (type(ir.get_freq) == "function") and ir.get_freq() or nil
+    pcall(ir.change_freq, delta)
+    local after = (type(ir.get_freq) == "function") and ir.get_freq() or nil
+    if before ~= nil and after ~= nil then
+        if after ~= before then
+            emit_haptic("tick", 0.10)
+            return true, "moved"
+        else
+            emit_haptic("edge", 0.22)
+            return true, "edge"
+        end
+    end
+    emit_haptic("tick", 0.10)
+    return true, "moved"
+end
+
+function reset()
+    hold = nil
+    last_press_ms = nil
+end
+
+function on_raw_press(dir, now_ms, snap, is_ads)
+    if dir ~= 1 and dir ~= -1 then return false end
+    if not is_active(snap, is_ads) then
+        reset()
+        return false
+    end
+    local t = tonumber(now_ms) or 0
+    apply_step(dir)
+    hold = {
+        dir = dir,
+        start_ms = t,
+        next_ms = t + INITIAL_DELAY_MS,
+    }
+    last_press_ms = t
+    return true
+end
+
+function on_raw_release(dir)
+    if hold and (dir == nil or hold.dir == dir) then
+        hold = nil
+    end
+end
+
+function should_suppress_world_action(act, snap, is_ads, button_bit)
+    if not SUPPRESSED_WORLD_ACTIONS[act] then return false end
+    if button_bit ~= nil and button_bit ~= 11 and button_bit ~= 12 then
+        return false
+    end
+    if hold ~= nil then return true end
+    return is_active(snap, is_ads)
+end
+
+function step(snap, now_ms, is_ads)
+    if not is_active(snap, is_ads) then
+        if hold ~= nil then reset() end
+        return false
+    end
+    if not hold then return false end
+    local bit_idx = (hold.dir == 1) and 11 or 12
+    local btns = snap.buttons_raw
+    if type(btns) ~= "number" then btns = snap.buttons_world end
+    if type(btns) == "number" and bit and bit.band(btns, bit.lshift(1, bit_idx)) == 0 then
+        reset()
+        return false
+    end
+    local t = tonumber(now_ms) or 0
+    local stepped = false
+    local guard = 0
+    while t >= hold.next_ms and guard < 8 do
+        guard = guard + 1
+        local elapsed = hold.next_ms - hold.start_ms
+        local mag, interval
+        if elapsed < STAGE1_END_MS then
+            mag, interval = 1, STAGE1_INT_MS
+        elseif elapsed < STAGE2_END_MS then
+            mag, interval = 10, STAGE2_INT_MS
+        else
+            mag, interval = 50, STAGE3_INT_MS
+        end
+        apply_step(hold.dir * mag)
+        hold.next_ms = hold.next_ms + interval
+        stepped = true
+    end
+    if guard >= 8 and t >= hold.next_ms then
+        hold.next_ms = t + STAGE3_INT_MS
+    end
+    return stepped
+end
+
+function get_state()
+    return {
+        holding = hold ~= nil,
+        dir = hold and hold.dir or 0,
+        start_ms = hold and hold.start_ms or nil,
+        next_ms = hold and hold.next_ms or nil,
+        last_press_ms = last_press_ms,
+    }
+end

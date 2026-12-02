@@ -117,14 +117,17 @@
 	<string id="ui_mm_control_gamepad_x_target_angle_desc">
 		<text>Насколько близко к подсказке (тайник, труп, НПС, дверь) должен быть прицел, чтобы короткое X не перезаряжало оружие. 0 = только точно на подсказке. Только для геймпада: в этом радиусе подсказка игры и Dot Marks уже показывают объект, X/F его используют без точного наведения. С мышью и клавиатурой всё как в оригинале.</text>
 	</string>
-	<string id="ui_mm_control_gamepad_ammo_wheel_max_types">
-		<text>Колесо патронов: максимум видов патронов</text>
-	</string>
-	<string id="ui_mm_control_gamepad_ammo_wheel_max_types_desc">
-		<text>Сколько подходящих видов патронов показывать в колесе патронов для текущего оружия (от 1 до 6, по умолчанию 3). Колесо патронов включено по умолчанию. Если подходящих патронов больше этого числа, сначала показывается сейчас заряженный тип, а затем патроны из рюкзака и снаряжённых магазинов по убыванию количества.</text>
-	</string>
 	<string id="ui_mm_desc_gamepad_qaw_warn">
 		<text>Предупреждение при установке: наше колесо быстрого доступа заменяет Quick Action Wheel от HarukaSai и G.A.M.M.A. Quick Action Wheel Balance. Выключите оба внешних мода колеса в Mod Organizer 2.</text>
+	</string>
+	<string id="ui_mm_desc_gamepad_unavailable_b2">
+		<text>Управление с геймпада сейчас отключено: эта сборка игры пока не поддерживается модом, поэтому включён безопасный режим без вмешательства в игру. Клавиатура и мышь работают как обычно. Отчёт для разработчика сохранён в файле appdata\gp_universal_diag.log.</text>
+	</string>
+	<string id="ui_mm_desc_gamepad_unavailable_dll">
+		<text>Управление с геймпада сейчас недоступно: не удалось запустить модуль геймпада из папки мода (gamedata\plugins\win64\gp_universal.dll). Проверьте установку мода в Mod Organizer 2 и при необходимости посмотрите отчёт в файле appdata\gp_universal_diag.log. Клавиатура и мышь работают как обычно.</text>
+	</string>
+	<string id="ui_mm_desc_gamepad_unavailable_engine">
+		<text>Управление с геймпада сейчас недоступно: запущена несовместимая версия игры или не найден модуль поддержки геймпада. Настройки геймпада временно скрыты, клавиатура и мышь работают как обычно. Подробности можно посмотреть в файле appdata\gp_universal_diag.log.</text>
 	</string>
 	<string id="ui_mm_desc_gamepad_mod_status_header">
 		<text>Совместимость модов (возможность -> мод -> состояние):</text>
@@ -434,7 +437,7 @@
 		<text>Бег</text>
 	</string>
 	<string id="ui_gp_act_MeleeQuick">
-		<text>Удар ножом</text>
+		<text>Быстрый нож</text>
 	</string>
 	<string id="ui_gp_act_Freelook">
 		<text>Свободный обзор</text>
@@ -446,19 +449,19 @@
 		<text>Прицелиться</text>
 	</string>
 	<string id="ui_gp_act_ContextUseReload">
-		<text>Перезарядка / действие</text>
+		<text>Перезарядка / Действие</text>
 	</string>
 	<string id="ui_gp_act_AmmoCheck">
-		<text>Проверка магазина</text>
+		<text>Умное действие / Патроны</text>
 	</string>
 	<string id="ui_gp_act_FastReload">
 		<text>Быстрая перезарядка</text>
 	</string>
 	<string id="ui_gp_act_NextWeapon">
-		<text>Смена ствола</text>
+		<text>След. оружие</text>
 	</string>
 	<string id="ui_gp_act_WeaponWheel">
-		<text>Колесо оружия</text>
+		<text>Колесо доступа</text>
 	</string>
 	<string id="ui_gp_act_GrenadeQuick">
 		<text>Быстрая граната</text>
@@ -532,9 +535,6 @@
 	<string id="ui_gp_act_PanelSwitch">
 		<text>Рюкзак / экипировка</text>
 	</string>
-	<string id="ui_gp_act_CancelQueue">
-		<text>Убрать последнее из очереди</text>
-	</string>
 	<string id="ui_gp_act_CursorStick">
 		<text>Курсор</text>
 	</string>
@@ -556,6 +556,12 @@
 	<string id="ui_gp_act_QuickSlotAssign">
 		<text>В слот F1–F4</text>
 	</string>
+	<string id="ui_gp_act_QuickSlotUse">
+		<text>Быстрые слоты F1–F4</text>
+	</string>
+	<string id="ui_gp_qaw_hold_dpad_assign">
+		<text>Удерж. крестовину — назначить F1–F4</text>
+	</string>
 	<string id="ui_gp_chord_lb_dpad">
 		<text>LB + крестовина</text>
 	</string>
@@ -569,7 +575,7 @@
 		<text>Нажмите кнопку...</text>
 	</string>
 	<string id="ui_gp_ctrl_reset_confirm">
-		<text>Сбросить вкладку к стандартным настройкам?  [A] Да   [B] Отмена</text>
+		<text>Сбросить вкладку к стандартным настройкам?  [X] Да   [B] Отмена</text>
 	</string>
 	<string id="ui_gp_ctrl_reset_done">
 		<text>Стандартные настройки вкладки восстановлены</text>
@@ -584,7 +590,7 @@
 		<text>Нельзя оставить меню без кнопки «Назад»</text>
 	</string>
 	<string id="ui_gp_act_QuickBoltOrSlot">
-		<text>Быстрые расходники (позже)</text>
+		<text>Умный слот</text>
 	</string>
 	<string id="ui_gp_act_SwitchPanel">
 		<text>Рюкзак / экипировка</text>
@@ -690,6 +696,24 @@
 	</string>
 	<string id="ui_gp_aim_scope">
 		<text>Отключать в оптике и 3D-прицелах</text>
+	</string>
+	<string id="ui_gp_aim_cover_peek">
+		<text>Автовыглядывание из укрытия</text>
+	</string>
+	<string id="ui_gp_aim_dark_filter">
+		<text>Не наводиться в темноте</text>
+	</string>
+	<string id="ui_gp_aim_easy_aim_recoil">
+		<text>Облегчённая стрельба (-15%)</text>
+	</string>
+	<string id="ui_gp_n_aim_easy_aim_recoil">
+		<text>Облегчённая стрельба</text>
+	</string>
+	<string id="ui_gp_aim_easy_aim_recoil_desc">
+		<text>При стрельбе с геймпада через прицел отдача на 15% слабее. При управлении мышью и клавиатурой отдача обычная.</text>
+	</string>
+	<string id="ui_gp_aim_micro_tracking">
+		<text>Микродоводка</text>
 	</string>
 	<string id="ui_gp_aim_curve_lin">
 		<text>Линейная</text>
@@ -808,12 +832,6 @@
 	<string id="ui_mm_control_gamepad_inv_hl_deep_desc">
 		<text>Выключено: выделение везде (рюкзак и слоты снаряжения) как в рюкзаке — светлое бирюзовое. Включено: везде чуть более глубокий синий, как на слотах снаряжения в прошлой сборке. Только для геймпада.</text>
 	</string>
-	<string id="ui_mm_control_gamepad_ui_editor">
-		<text>Редактор интерфейса</text>
-	</string>
-	<string id="ui_mm_control_gamepad_ui_editor_desc">
-		<text>Скрытая функция: открывает «Редактор интерфейса» в оверлее (F10, меню Debug). Позволяет двигать, растягивать и перекрашивать элементы экранов. Правки хранятся в appdata\gamepad\ui-layout\user.ltx.</text>
-	</string>
 	<string id="ui_mm_control_gamepad_reset_ui_layout">
 		<text>Сбросить интерфейс</text>
 	</string>
@@ -833,7 +851,7 @@
 		<text>Болт</text>
 	</string>
 	<string id="ui_gp_act_WeaponSelect">
-		<text>Выбор ствола</text>
+		<text>Убрать оружие</text>
 	</string>
 	<string id="ui_gp_act_ForceReload">
 		<text>Перезарядка (принудительно)</text>
@@ -978,25 +996,13 @@
 		<text>Проверка кнопок</text>
 	</string>
 	<string id="ui_gp_oth_btn_test_desc">
-		<text>Открывает схему геймпада, где каждая нажатая кнопка, курок, крестовина и стик сразу подсвечиваются белым. Выход — удержание B 1 секунду.</text>
-	</string>
-	<string id="ui_gp_oth_dbg_calib_open">
-		<text>Калибровка стиков и курков</text>
-	</string>
-	<string id="ui_gp_oth_dbg_calib_open_desc">
-		<text>Пошаговая калибровка центра и мёртвых зон стиков и хода курков для геймпадов с уводом оси.</text>
+		<text>Открывает схему геймпада, где каждая нажатая кнопка, курок, крестовина и стик сразу подсвечиваются белым. Выход — удержание B.</text>
 	</string>
 	<string id="ui_gp_oth_dbg_calib_reset">
 		<text>Сброс калибровки</text>
 	</string>
 	<string id="ui_gp_oth_dbg_calib_reset_desc">
 		<text>Возвращает заводские пороги стиков и курков по умолчанию и сразу сохраняет их в профиль.</text>
-	</string>
-	<string id="ui_gp_oth_dbg_remap_open">
-		<text>Отладочное переназначение</text>
-	</string>
-	<string id="ui_gp_oth_dbg_remap_open_desc">
-		<text>Открывает служебное окно низкоуровневого переназначения входов движка (для диагностики нестандартных устройств).</text>
 	</string>
 	<string id="ui_gp_oth_dbg_wizard_c">
 		<text>Мастер настройки (Уровень C)</text>
@@ -1052,23 +1058,11 @@
 	<string id="ui_gp_oth_inv_hl_blue">
 		<text>Глубокий синий</text>
 	</string>
-	<string id="ui_gp_oth_ui_editor">
-		<text>Редактор интерфейса</text>
-	</string>
-	<string id="ui_gp_oth_ui_editor_desc">
-		<text>Разрешает отладочную панель подгонки положения элементов интерфейса в оверлее F10.</text>
-	</string>
 	<string id="ui_gp_oth_dbg_ui_reset">
 		<text>Сброс правок интерфейса</text>
 	</string>
 	<string id="ui_gp_oth_dbg_ui_reset_desc">
 		<text>Сохраняет резервную копию пользовательских сдвигов интерфейса и возвращает все элементы на штатные места.</text>
-	</string>
-	<string id="ui_gp_oth_dbg_compat">
-		<text>Совместимость с модами</text>
-	</string>
-	<string id="ui_gp_oth_dbg_compat_desc">
-		<text>Показывает сводку обнаруженных оружейных и интерфейсных модов G.A.M.M.A. Нажмите A или Y для просмотра полного отчёта.</text>
 	</string>
 	<string id="ui_gp_oth_reload_guard">
 		<text>Защита от случайной перезарядки</text>
@@ -1109,15 +1103,6 @@
 	<string id="ui_gp_oth_press_a_run">
 		<text>A — выполнить действие</text>
 	</string>
-	<string id="ui_gp_oth_hint_short">
-		<text>Y — подробная справка. Изменения сохраняются по кнопке «Применить».</text>
-	</string>
-	<string id="ui_gp_oth_hint_short_rumble">
-		<text>X — проверить вибрацию на этой строке. Y — подробная справка.</text>
-	</string>
-	<string id="ui_gp_oth_f_test">
-		<text>Проверить</text>
-	</string>
 	<string id="ui_gp_oth_status_rumble_test">
 		<text>Проба вибрации запущена</text>
 	</string>
@@ -1140,7 +1125,7 @@
 		<text>Короткое нажатие B проверяет саму кнопку B и не закрывает окно</text>
 	</string>
 	<string id="ui_gp_btntest_exit_hold">
-		<text>Удерживайте B (1 сек) для выхода</text>
+		<text>Удерживайте B для выхода</text>
 	</string>
 	<string id="ui_gp_btntest_guide">
 		<text>Кнопка Guide</text>
@@ -1169,12 +1154,6 @@
 		<text>Удерж.</text>
 	</string>
 	<!-- CURSOR1_END -->
-	<string id="ui_gp_act_WheelMaskClean">
-		<text>Протереть маску (колесо)</text>
-	</string>
-	<string id="ui_gp_act_WheelLaser">
-		<text>ЛЦУ (колесо)</text>
-	</string>
 	<string id="ui_gp_oth_pda_reticle">
 		<text>Метка на карте КПК</text>
 	</string>
@@ -1195,5 +1174,101 @@
 	</string>
 	<string id="ui_gp_oth_pda_reticle_size_desc">
 		<text>Размер метки в центре карты КПК. Чем больше метка, тем дальше она замечает задания и прилипает к ним.</text>
+	</string>
+	<string id="ui_gp_act_ExoPower">
+		<text>Экзоскелет</text>
+	</string>
+	<string id="ui_gp_act_DragObject">
+		<text>Тащить объект</text>
+	</string>
+	<string id="ui_gp_act_SwitchSight">
+		<text>Смена прицела</text>
+	</string>
+	<string id="ui_gp_act_ScopeZoom">
+		<text>Зум прицела</text>
+	</string>
+	<string id="ui_gp_act_ScopeReticleNV">
+		<text>Марка / ПНВ прицела</text>
+	</string>
+	<string id="ui_gp_oth_smart_quick">
+		<text>Умный быстрый слот</text>
+	</string>
+	<string id="ui_gp_oth_smart_quick_desc">
+		<text>В умном режиме короткое нажатие LB само выбирает бинт при кровотечении, аптечку при ранении или антирад при облучении, а в спокойном состоянии использует закреплённый расходник. В ручном режиме LB всегда использует закреплённый расходник.</text>
+	</string>
+	<string id="ui_gp_oth_smart_quick_smart">
+		<text>Умный</text>
+	</string>
+	<string id="ui_gp_oth_smart_quick_manual">
+		<text>Ручной</text>
+	</string>
+	<string id="ui_gp_oth_grp_context">
+		<text>Контекстные действия</text>
+	</string>
+	<string id="ui_gp_oth_ctx_smart_x">
+		<text>Умная кнопка X</text>
+	</string>
+	<string id="ui_gp_oth_ctx_smart_x_desc">
+		<text>Включено: X подсвечивает или подбирает лут, когда нечего перезаряжать или когда смотришь вниз на доступный предмет вне боя. В бою X отдаёт приоритет зарядке пустого оружия или устранению клина. Выключено: классическое поведение X.</text>
+	</string>
+	<string id="ui_gp_oth_ctx_partial_reload">
+		<text>Дозарядка неполного магазина на X</text>
+	</string>
+	<string id="ui_gp_oth_ctx_partial_reload_desc">
+		<text>Включено: короткое нажатие X пополняет неполный магазин, если нет взаимодействия. Выключено: X заряжает только пустое оружие или устраняет клин. LT + X всегда заряжает вручную.</text>
+	</string>
+	<string id="ui_gp_oth_ctx_auto_reload">
+		<text>Автоперезарядка при пустом магазине</text>
+	</string>
+	<string id="ui_gp_oth_ctx_auto_reload_desc">
+		<text>Включено: пустое оружие перезаряжается само, как только оно готово и есть запас патронов. Клин устраняется на X. Выключено: перезарядка только вручную.</text>
+	</string>
+	<string id="ui_gp_oth_ctx_action_queue">
+		<text>Очередь действий</text>
+	</string>
+	<string id="ui_gp_oth_ctx_action_queue_desc">
+		<text>Включено: запоминает нажатие смены оружия, выбор в меню Y, проверку магазина и быструю перезарядку во время анимаций и выполняет их сразу, как только освободятся руки. Выключено: при занятых руках эти действия не ставятся в очередь.</text>
+	</string>
+	<string id="ui_gp_compat_b2_toast">
+		<text>Эта версия игры пока незнакома моду. Включён базовый режим совместимости — клавиатура и мышь работают как обычно.</text>
+	</string>
+	<string id="ui_gp_compat_partial_toast">
+		<text>Некоторые функции геймпада упрощены для этой версии игры (%s). Остальное управление работает в обычном режиме.</text>
+	</string>
+	<string id="ui_gp_health_status_label">
+		<text>Состояние систем</text>
+	</string>
+	<string id="ui_gp_health_status_ok">
+		<text>Все системы геймпада работают в полном режиме</text>
+	</string>
+	<string id="ui_gp_health_status_degraded">
+		<text>Режим совместимости (упрощено: %s)</text>
+	</string>
+	<string id="ui_gp_health_status_b2">
+		<text>Базовый режим совместимости (незнакомая версия игры)</text>
+	</string>
+	<string id="ui_gp_btn_collect_report">
+		<text>Собрать отчёт об ошибке</text>
+	</string>
+	<string id="ui_gp_btn_collect_report_help">
+		<text>Сохраняет подробный файл с информацией о работе геймпада, чтобы его можно было приложить к сообщению об ошибке.</text>
+	</string>
+	<string id="ui_gp_oth_dbg_diag_trace">
+		<text>Подробная запись</text>
+	</string>
+	<string id="ui_gp_oth_dbg_diag_trace_desc">
+		<text>Записывает расширенную историю кнопок, стиков и соседних модов для поиска редких плавающих ошибок. Остаётся включённой между запусками игры, пока вы не выключите её вручную, и может снижать частоту кадров на 3-5%.</text>
+	</string>
+	<string id="ui_gp_report_copied_msg">
+		<text>Отчёт сохранён! Путь скопирован в буфер обмена (Ctrl+V)</text>
+	</string>
+	<string id="ui_gp_report_saved_fallback_msg">
+		<text>Отчёт сохранён в appdata\logs\gamepad_report_latest.txt</text>
+	</string>
+	<string id="ui_gp_report_help_copied">
+		<text>Путь к файлу уже в буфере обмена — нажмите Ctrl+V в Discord или окне выбора файла:</text>
+	</string>
+	<string id="ui_gp_report_help_saved">
+		<text>Отчёт сохранён (не удалось скопировать в буфер обмена):</text>
 	</string>
 </string_table>

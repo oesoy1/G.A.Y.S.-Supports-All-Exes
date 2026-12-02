@@ -1,0 +1,1010 @@
+-- QA6 In-Game File Bridge for Automated Test Bench (tools/autotest/)
+-- Pure ASCII file (compatible with both UTF-8 and Windows-1251 without BOM).
+-- Eliminates blind console toggling (~) and Ctrl+V pasting completely.
+
+local STATE_FILE = "gpqa_state.txt"
+local CMD_FILE   = "gpqa_cmd.txt"
+local ACK_FILE   = "gpqa_ack.txt"
+
+local ticker_wnd = nil
+local last_state_ms = -1000
+local last_cmd_poll_ms = -1000
+local last_seq_id = ""
+local spawned_npc_id = nil
+
+local function is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function safe_vec3(x, y, z)
+    if not (is_finite_num(x) and is_finite_num(y) and is_finite_num(z)) then
+        return nil
+    end
+    if vector == nil then
+        return nil
+    end
+    return vector():set(x, y, z)
+end
+
+local function now_ms()
+    if device then
+        local ok, t = pcall(function()
+            local d = device()
+            return d and d.time_continual and d:time_continual() or nil
+        end)
+        if ok and type(t) == "number" then
+            return t
+        end
+    end
+    if time_continual then
+        return time_continual()
+    end
+    if time_global then
+        return time_global()
+    end
+    return 0
+end
+
+local function log_path(name)
+    local ok, p = pcall(function()
+        return getFS():update_path("$logs$", name)
+    end)
+    if ok and type(p) == "string" and p ~= "" then
+        return p
+    end
+    return nil
+end
+
+local function write_text_file(name, content)
+    local p = log_path(name)
+    if not p or not io or not io.open then
+        return false
+    end
+    local ok, f = pcall(io.open, p, "wb")
+    if ok and f then
+        f:write(content)
+        f:flush()
+        f:close()
+        return true
+    end
+    return false
+end
+
+local function read_text_file(name)
+    local p = log_path(name)
+    if not p or not io or not io.open then
+        return nil
+    end
+    local ok, f = pcall(io.open, p, "rb")
+    if not ok or not f then
+        return nil
+    end
+    local data = f:read("*a")
+    f:close()
+    return data
+end
+
+local function safe_bool(fn)
+    local ok, v = pcall(fn)
+    return (ok and v) and true or false
+end
+
+local function safe_str(fn, fallback)
+    local ok, v = pcall(fn)
+    if ok and v ~= nil and tostring(v) ~= "" then
+        return tostring(v)
+    end
+    return fallback or "none"
+end
+
+local function safe_num(fn, fallback)
+    local ok, v = pcall(fn)
+    if ok and type(v) == "number" then
+        return v
+    end
+    return fallback or 0
+end
+
+local function collect_state_text()
+    local ts = now_ms()
+    local lvl = safe_str(function() return level and level.name and level.name() end, "none")
+    local precache = safe_num(function() return device and device().precache_frame or 0 end, 0)
+    local actor_ok = safe_bool(function() return db and db.actor ~= nil and level and level.present and level.present() end)
+    local actor_ready = (actor_ok and precache <= 0)
+    local paused = safe_bool(function() return device and device():is_paused() end)
+
+    local active_scr = safe_str(function()
+        return gp_screens and gp_screens.get_active_screen and gp_screens.get_active_screen() or "none"
+    end, "none")
+    local active_ext = safe_str(function()
+        return gp_screens_ext and gp_screens_ext.get_active_ext_screen and gp_screens_ext.get_active_ext_screen() or "none"
+    end, "none")
+
+    local inv_shown = safe_bool(function()
+        return ui_inventory and ui_inventory.GUI and ui_inventory.GUI:IsShown()
+    end)
+    local inv_mode = inv_shown and safe_str(function()
+        return ui_inventory.GUI.mode or "inventory"
+    end, "inventory") or "none"
+
+    local hover_bag = inv_shown and safe_str(function()
+        return ui_inventory.GUI.hover and ui_inventory.GUI.hover.bag or "none"
+    end, "none") or "none"
+    local hover_idx = inv_shown and safe_str(function()
+        return ui_inventory.GUI.hover and ui_inventory.GUI.hover.idx or "none"
+    end, "none") or "none"
+
+    local pda_shown = safe_bool(function()
+        local p = ActorMenu and ActorMenu.get_pda_menu and ActorMenu.get_pda_menu()
+        return p and p:IsShown()
+    end)
+    local active_slot = safe_num(function()
+        return db and db.actor and db.actor.active_slot and db.actor:active_slot() or 0
+    end, 0)
+    local pda_3d = (active_slot == 8) or safe_bool(function()
+        return gp_field and gp_field.is_flat_pda_active and gp_field.is_flat_pda_active()
+    end)
+
+    local wheel_open = safe_bool(function()
+        local s = gp_wheel and gp_wheel.get_state_summary and gp_wheel.get_state_summary()
+        return s and s.open
+    end)
+    local ammo_wheel_open = safe_bool(function()
+        local s = gp_wheel and gp_wheel.get_state_summary and gp_wheel.get_state_summary()
+        return s and s.ammo_wheel_open
+    end)
+
+    local talking = safe_bool(function()
+        return db and db.actor and db.actor.is_talking and db.actor:is_talking()
+    end)
+    local controls_open = safe_bool(function()
+        return ui_gp_controls and ui_gp_controls.is_controls_window_open and ui_gp_controls.is_controls_window_open()
+    end)
+    local aim_open = safe_bool(function()
+        return ui_gp_aim and ui_gp_aim.is_open and ui_gp_aim.is_open()
+    end)
+
+    local cx, cy = 0, 0
+    pcall(function()
+        if GetCursorPosition then
+            local pos = GetCursorPosition()
+            if pos then
+                cx = pos.x or 0
+                cy = pos.y or 0
+            end
+        end
+    end)
+
+    local q_size = safe_num(function()
+        return gp_lifecycle and gp_lifecycle.get_queue_size and gp_lifecycle.get_queue_size() or 0
+    end, 0)
+
+    local lines = {
+        string.format("ts_ms=%d", ts),
+        string.format("level=%s", lvl),
+        string.format("actor_ready=%s", tostring(actor_ready)),
+        string.format("paused=%s", tostring(paused)),
+        string.format("active_screen=%s", active_scr),
+        string.format("active_ext_screen=%s", active_ext),
+        string.format("inv_shown=%s", tostring(inv_shown)),
+        string.format("inv_mode=%s", inv_mode),
+        string.format("hover_bag=%s", hover_bag),
+        string.format("hover_idx=%s", hover_idx),
+        string.format("pda_shown=%s", tostring(pda_shown)),
+        string.format("pda_3d=%s", tostring(pda_3d)),
+        string.format("wheel_open=%s", tostring(wheel_open)),
+        string.format("ammo_wheel_open=%s", tostring(ammo_wheel_open)),
+        string.format("talking=%s", tostring(talking)),
+        string.format("controls_open=%s", tostring(controls_open)),
+        string.format("aim_open=%s", tostring(aim_open)),
+        string.format("cursor_x=%.1f", cx),
+        string.format("cursor_y=%.1f", cy),
+        string.format("active_slot=%d", active_slot),
+        string.format("queue_size=%d", q_size),
+        string.format("actor_pos=%.2f,%.2f,%.2f",
+            (actor_ready and db.actor:position().x) or 0,
+            (actor_ready and db.actor:position().y) or 0,
+            (actor_ready and db.actor:position().z) or 0),
+    }
+    return table.concat(lines, "\n") .. "\n"
+end
+
+function write_state_now()
+    local txt = collect_state_text()
+    write_text_file(STATE_FILE, txt)
+    last_state_ms = now_ms()
+end
+
+local function hide_console_safe()
+    pcall(function()
+        if get_console and get_console() and get_console().hide then
+            get_console():hide()
+        end
+    end)
+end
+
+local function flush_console_safe()
+    pcall(function()
+        if get_console and get_console() then
+            get_console():execute("flush")
+        end
+    end)
+end
+
+local function reset_to_world()
+    hide_console_safe()
+    pcall(function()
+        if ui_gp_aim and ui_gp_aim.close then
+            ui_gp_aim.close()
+        end
+    end)
+    pcall(function()
+        if ui_gp_controls then
+            if ui_gp_controls.close_controls_window then
+                ui_gp_controls.close_controls_window()
+            elseif ui_gp_controls.close then
+                ui_gp_controls.close()
+            end
+        end
+    end)
+    pcall(function()
+        if gp_wheel and gp_wheel.close then
+            gp_wheel.close()
+        end
+    end)
+    pcall(function()
+        if item_repair and item_repair.GUI then
+            item_repair.GUI.use_actor_effects = false
+            item_repair.GUI.hasCraftedItem = false
+            if item_repair.GUI:IsShown() then
+                if item_repair.GUI.OnCancel then
+                    item_repair.GUI:OnCancel()
+                elseif item_repair.GUI.HideDialog then
+                    item_repair.GUI:HideDialog()
+                end
+            end
+        end
+    end)
+    pcall(function()
+        if ui_inventory and ui_inventory.GUI and ui_inventory.GUI:IsShown() then
+            if _G.hide_hud_inventory then
+                _G.hide_hud_inventory()
+            elseif ui_inventory.hide_actor_menu then
+                ui_inventory.hide_actor_menu()
+            elseif ui_inventory.GUI.Close then
+                ui_inventory.GUI:Close()
+            end
+        elseif ActorMenu and ActorMenu.get_actor_menu and ActorMenu.get_actor_menu():IsShown() then
+            ActorMenu.get_actor_menu():HideDialog()
+        end
+    end)
+    pcall(function()
+        if db and db.actor and db.actor.is_talking and db.actor:is_talking() then
+            db.actor:stop_talk()
+        end
+    end)
+    pcall(function()
+        if gp_field and gp_field.is_flat_pda_active and gp_field.is_flat_pda_active() and gp_field.on_flat_pda_closed then
+            gp_field.on_flat_pda_closed()
+        end
+        local p = ActorMenu and ActorMenu.get_pda_menu and ActorMenu.get_pda_menu()
+        if p and p:IsShown() then
+            p:HideDialog()
+        end
+        if db and db.actor and db.actor.active_slot and db.actor:active_slot() == 8 then
+            db.actor:activate_slot(0)
+        end
+    end)
+    pcall(function()
+        if get_console and get_console() then
+            get_console():execute("gp_calib close")
+            get_console():execute("gp_focus_test close")
+            get_console():execute("g_3d_pda 1")
+            get_console():execute("hud_draw on")
+            for _ = 1, 8 do
+                get_console():execute("gp_pause_pop")
+            end
+        end
+    end)
+    pcall(function()
+        if device and device():is_paused() then
+            device():pause(false)
+        end
+    end)
+    pcall(function()
+        if gp_lifecycle and gp_lifecycle.recover_stuck_hands then
+            gp_lifecycle.recover_stuck_hands("autotest_reset")
+        end
+        if xr_effects and xr_effects.enable_ui_lite and db and db.actor then
+            xr_effects.enable_ui_lite(db.actor, nil)
+        end
+        if xr_effects and xr_effects.enable_imput and db and db.actor then
+            xr_effects.enable_imput(db.actor, nil)
+        end
+        if level and level.show_indicators then
+            level.show_indicators()
+        end
+        if level and level.enable_input then
+            level.enable_input()
+        end
+        if game and game.only_allow_movekeys then
+            game.only_allow_movekeys(false)
+        end
+        if db and db.actor and db.actor.restore_weapon then
+            for _ = 1, 5 do
+                db.actor:restore_weapon()
+            end
+        end
+    end)
+    return "reset_ok"
+end
+
+local function find_or_spawn_talk_npc()
+    if not db or not db.actor then
+        return "no_actor"
+    end
+    local actor = db.actor
+    local apos = actor:position()
+    local best_npc = nil
+    local best_dist = 999999
+
+    if db.storage then
+        for id, st in pairs(db.storage) do
+            if id ~= 0 and st and st.object then
+                local obj = st.object
+                local ok_s, is_valid = pcall(function()
+                    return IsStalker(obj) and obj:alive() and obj:relation(actor) ~= game_object.enemy
+                end)
+                if ok_s and is_valid then
+                    local d = obj:position():distance_to(apos)
+                    if d < best_dist then
+                        best_dist = d
+                        best_npc = obj
+                    end
+                end
+            end
+        end
+    end
+
+    if not best_npc or best_dist > 15.0 then
+        local dev = device and device() or nil
+        local dir = dev and dev.cam_dir or nil
+        local spawn_pos = (apos and dir and is_finite_num(apos.x) and is_finite_num(apos.y)
+            and is_finite_num(apos.z) and is_finite_num(dir.x) and is_finite_num(dir.z))
+            and safe_vec3(apos.x + dir.x * 1.35, apos.y, apos.z + dir.z * 1.35)
+            or nil
+        if not spawn_pos then
+            return "no_npc_found"
+        end
+        local ok_sp, se_obj = pcall(function()
+            return alife_create("sim_default_csky_2", spawn_pos, actor:level_vertex_id(), actor:game_vertex_id())
+        end)
+        if ok_sp and se_obj then
+            spawned_npc_id = se_obj.id
+            return string.format("spawned_id=%d", tonumber(se_obj.id) or -1)
+        end
+        return "no_npc_found"
+    end
+
+    pcall(function()
+        if best_npc.enable_talk then best_npc:enable_talk() end
+        if best_npc.enable_trade then best_npc:enable_trade() end
+        if actor.enable_talk then actor:enable_talk() end
+        if best_npc.set_relation then best_npc:set_relation(game_object.friend, actor) end
+        local npos = best_npc:position()
+        if best_dist > 1.75 or best_dist < 0.75 then
+            -- Step toward the room center relative to the NPC so we never clip outside the 10x10m room walls
+            local dx = -npos.x
+            local dz = -npos.z
+            local len = math.sqrt(dx * dx + dz * dz)
+            if len < 0.05 then
+                dx, dz, len = 1.0, 0.0, 1.0
+            end
+            local new_apos = (npos and is_finite_num(npos.x) and is_finite_num(npos.y) and is_finite_num(npos.z))
+                and safe_vec3(npos.x + (dx / len) * 1.25, npos.y, npos.z + (dz / len) * 1.25)
+                or nil
+            if new_apos then
+                actor:set_actor_position(new_apos)
+                apos = actor:position()
+                best_dist = npos:distance_to(apos)
+            end
+        end
+        local eye = (apos and is_finite_num(apos.x) and is_finite_num(apos.y) and is_finite_num(apos.z))
+            and safe_vec3(apos.x, apos.y + 1.55, apos.z)
+            or nil
+        local target = (npos and is_finite_num(npos.x) and is_finite_num(npos.y) and is_finite_num(npos.z))
+            and safe_vec3(npos.x, npos.y + 1.20, npos.z)
+            or nil
+        if eye and target then
+            local look = target:sub(eye)
+            actor:set_actor_direction(-look:getH(), look:getP())
+        end
+    end)
+
+    return string.format("aimed_id=%d;dist=%.2f", tonumber(best_npc:id()) or -1, best_dist)
+end
+
+local function force_start_talk()
+    find_or_spawn_talk_npc()
+    if not db or not db.actor then
+        return "no_actor"
+    end
+    local actor = db.actor
+    if actor.is_talking and actor:is_talking() then
+        return "already_talking"
+    end
+    local best_npc = nil
+    local best_dist = 999999
+    local apos = actor:position()
+    if db.storage then
+        for id, st in pairs(db.storage) do
+            if id ~= 0 and st and st.object then
+                local obj = st.object
+                local ok_s, is_valid = pcall(function()
+                    return IsStalker(obj) and obj:alive()
+                end)
+                if ok_s and is_valid then
+                    local d = obj:position():distance_to(apos)
+                    if d < best_dist then
+                        best_dist = d
+                        best_npc = obj
+                    end
+                end
+            end
+        end
+    end
+    if not best_npc then
+        return "no_npc"
+    end
+    pcall(function()
+        local npos = best_npc:position()
+        if npos and npos:distance_to(actor:position()) > 2.0 then
+            local tp_pos = safe_vec3(npos.x, npos.y, npos.z)
+            if tp_pos then
+                actor:set_actor_position(tp_pos)
+            end
+        end
+        if best_npc.enable_talk then best_npc:enable_talk() end
+        if best_npc.enable_trade then best_npc:enable_trade() end
+        if actor.enable_talk then actor:enable_talk() end
+        actor:run_talk_dialog(best_npc, false)
+        if actor.is_talking and not actor:is_talking() then
+            actor:run_talk_dialog(best_npc, true)
+        end
+    end)
+    return "talk_started:" .. tostring(actor.is_talking and actor:is_talking() or false)
+end
+
+local function open_repair_window()
+    if not db or not db.actor then
+        return "no_actor"
+    end
+    local actor = db.actor
+    -- Ensure weapons and outfit have slightly damaged condition (0.85) so repair kits list them
+    local targets = { "wpn_vityaz", "wpn_pm_custom", "wpn_ak74", "wpn_toz34", "novice_outfit" }
+    for _, sec in ipairs(targets) do
+        pcall(function()
+            if type(sec) ~= "string" or sec == "" then return end
+            local obj = actor:object(sec)
+            if obj and obj.set_condition then
+                local c = obj:condition()
+                if c > 0.92 or c < 0.50 then
+                    obj:set_condition(0.85)
+                end
+            end
+        end)
+    end
+    local kits = {
+        "cleaning_kit_p",
+        "cleaning_kit_s",
+        "cleaning_kit_r5",
+        "cleaning_kit_r7",
+        "sewing_kit_b",
+        "sewing_kit_a",
+        "gun_oil",
+        "gun_oil_ru_d",
+        "solvent",
+        "toolkit_p",
+        "toolkit_s",
+    }
+    for _, ksec in ipairs(kits) do
+        local kit = (type(ksec) == "string" and ksec ~= "") and actor:object(ksec) or nil
+        if kit then
+            pcall(function()
+                if item_repair then
+                    if type(item_repair.func_repair) == "function" then
+                        item_repair.func_repair(kit)
+                    elseif type(item_repair.start) == "function" then
+                        item_repair.start(kit, ksec)
+                    end
+                end
+            end)
+            local ok_s, shown = pcall(function()
+                return item_repair and item_repair.GUI and item_repair.GUI:IsShown()
+            end)
+            if ok_s and shown then
+                pcall(function()
+                    item_repair.GUI.use_actor_effects = false
+                    item_repair.GUI.hasCraftedItem = false
+                end)
+                return "repair_opened:" .. ksec
+            end
+        end
+    end
+    return "repair_not_opened"
+end
+
+local function focus_top_actor_bag()
+    local gui = ui_inventory and ui_inventory.GUI
+    if not gui or not gui:IsShown() or type(gui.CC) ~= "table" then
+        return "no_inv"
+    end
+    local cc = gui.CC["actor_bag"]
+    if not cc then
+        return "no_bag"
+    end
+    pcall(function()
+        if cc.scroll and type(cc.scroll.ScrollToBegin) == "function" then
+            cc.scroll:ScrollToBegin()
+        end
+    end)
+    local target_idx = 1
+    if type(cc.cell) == "table" then
+        for idx, ci in ipairs(cc.cell) do
+            if ci and (ci.ID ~= nil and ci.ID ~= false or ci.section ~= nil and ci.section ~= false) then
+                target_idx = idx
+                break
+            end
+        end
+    end
+    pcall(function()
+        gui.hover = gui.hover or {}
+        gui.hover.bag = "actor_bag"
+        gui.hover.idx = target_idx
+        cc.selected = target_idx
+        if type(cc.hover) == "table" then
+            cc.hover.idx = target_idx
+        end
+        if type(cc.On_Hover) == "function" then
+            cc:On_Hover(target_idx)
+        end
+        if type(gui.On_CC_Hover) == "function" then
+            gui:On_CC_Hover("actor_bag", target_idx)
+        end
+        if SetCursorPosition and vector2 then
+            SetCursorPosition(vector2():set(715, 175))
+        end
+    end)
+    return "focused_idx=" .. tostring(target_idx)
+end
+
+local function preload_pda_globals()
+    pcall(function()
+        local preload = {
+            "pda",
+            "gp_pda",
+            "gp_bridge",
+            "ui_inventory",
+            "utils_ui",
+            "zz_ui_inventory_better_stats_bars",
+            "tasks_placeable_waypoints",
+            "ui_pda_npc_tab",
+            "ui_pda_taskboard_tab",
+            "ui_pda_relations_tab",
+            "ui_pda_contacts_tab",
+            "ui_pda_encyclopedia_tab",
+            "ui_pda_radio_tab",
+        }
+        for _, m in ipairs(preload) do
+            pcall(function() local _ = _G[m] end)
+        end
+        -- Prevent gp_pda.get_global from triggering XRAY_AutoLoadMetaTable (_G.__index)
+        -- when GamepadContextDispatcher.cpp:5955 temporarily sets s_pdaGlobals[i] = nil during gp_cursor selftest
+        if _G.gp_pda and type(_G.gp_pda) == "table" then
+            _G.gp_pda.get_global = function(name)
+                return rawget(_G, name)
+            end
+        end
+        if _G.pda and type(_G.pda.get_stat) == "function" and not _G.pda._qa6_safe_get_stat then
+            local orig_get_stat = _G.pda.get_stat
+            _G.pda._qa6_safe_get_stat = true
+            _G.pda.get_stat = function(index)
+                local ok, val = pcall(orig_get_stat, index)
+                if ok and type(val) == "string" then
+                    return val
+                end
+                return "0/0"
+            end
+        end
+    end)
+end
+
+local function equip_loadout_slots()
+    if not db or not db.actor then
+        return "no_actor"
+    end
+    local actor = db.actor
+    pcall(function()
+        if actor.set_actor_max_weight then actor:set_actor_max_weight(5000.0) end
+        if actor.set_actor_max_walk_weight then actor:set_actor_max_walk_weight(5000.0) end
+    end)
+    local equipped = 0
+    local slot_plan = {
+        { sec = "wpn_knife",          slot = 1 },
+        { sec = "wpn_pm_custom",      slot = 2 },
+        { sec = "wpn_vityaz",         slot = 3 },
+        { sec = "wpn_binoc_inv",      slot = 5 },
+        { sec = "novice_outfit",      slot = 7 },
+        { sec = "device_pda_1",       slot = 8 },
+        { sec = "detector_simple",    slot = 9 },
+        { sec = "device_torch_dummy", slot = 10 },
+        { sec = "backpack_small",     slot = 13 },
+    }
+    for _, entry in ipairs(slot_plan) do
+        pcall(function()
+            local esec = entry and entry.sec or nil
+            if type(esec) ~= "string" or esec == "" then return end
+            local obj = actor:object(esec)
+            if obj then
+                if obj.set_condition and (entry.slot == 8 or entry.slot == 9 or entry.slot == 10) then
+                    obj:set_condition(0.99)
+                end
+                local cur = actor:item_in_slot(entry.slot)
+                if not cur or cur:id() ~= obj:id() then
+                    actor:move_to_slot(obj, entry.slot)
+                    equipped = equipped + 1
+                end
+            end
+        end)
+    end
+    pcall(function()
+        if gp_lifecycle and gp_lifecycle.recover_stuck_hands then
+            gp_lifecycle.recover_stuck_hands("equip_loadout")
+        end
+        if xr_effects and xr_effects.enable_ui_lite then
+            xr_effects.enable_ui_lite(actor, nil)
+        end
+        if xr_effects and xr_effects.enable_imput then
+            xr_effects.enable_imput(actor, nil)
+        end
+        if level and level.show_indicators then
+            level.show_indicators()
+        end
+        if get_console and get_console() then
+            get_console():execute("hud_draw on")
+        end
+        if actor.restore_weapon then
+            for _ = 1, 5 do actor:restore_weapon() end
+        end
+        local active = actor:active_slot()
+        if active ~= 3 and active ~= 2 then
+            if actor:item_in_slot(3) then
+                actor:activate_slot(3)
+            elseif actor:item_in_slot(2) then
+                actor:activate_slot(2)
+            end
+        end
+    end)
+    return string.format("equipped=%d;active_slot=%s", equipped, tostring(actor:active_slot()))
+end
+
+local function ensure_test_loadout()
+    if not db or not db.actor then
+        return "no_actor"
+    end
+    local actor = db.actor
+    preload_pda_globals()
+    pcall(function()
+        if get_console and get_console() then
+            get_console():execute("g_god 1")
+            get_console():execute("g_unlimitedammo 0")
+        end
+        if actor.set_actor_max_weight then actor:set_actor_max_weight(5000.0) end
+        if actor.set_actor_max_walk_weight then actor:set_actor_max_walk_weight(5000.0) end
+    end)
+    if actor:object("wpn_vityaz") and actor:object("wpn_svd") and actor:object("cleaning_kit_p") then
+        local eq = equip_loadout_slots()
+        find_or_spawn_talk_npc()
+        return "loadout_already_present;" .. eq
+    end
+    pcall(function()
+        if actor.give_money then
+            actor:give_money(200000)
+        end
+    end)
+    local items = {
+        "device_pda_1",
+        "device_torch_dummy",
+        "detector_simple",
+        "detector_advanced",
+        "detector_elite",
+        "novice_outfit",
+        "stalker_outfit",
+        "berill_5m_outfit",
+        "cs_light_outfit",
+        "dolg_outfit",
+        "backpack_small",
+        "wpn_knife",
+        "wpn_knife2",
+        "wpn_knife3",
+        "wpn_knife4",
+        "wpn_knife5",
+        "wpn_binoc_inv",
+        "wpn_pm_custom",
+        "wpn_pm",
+        "wpn_pb",
+        "wpn_fort",
+        "wpn_beretta",
+        "wpn_walther",
+        "wpn_colt1911",
+        "wpn_usp",
+        "wpn_sig220",
+        "wpn_hpsa",
+        "wpn_tt33",
+        "wpn_aps",
+        "wpn_oc33",
+        "wpn_vityaz",
+        "wpn_toz34",
+        "wpn_bm16",
+        "wpn_wincheaster1300",
+        "wpn_spas12",
+        "wpn_ak74u",
+        "wpn_mp5",
+        "wpn_ak74",
+        "wpn_abakan",
+        "wpn_l85",
+        "wpn_lr300",
+        "wpn_sig550",
+        "wpn_groza",
+        "wpn_val",
+        "wpn_vintorez",
+        "wpn_svu",
+        "wpn_svd",
+        "ammo_9x18_fmj",
+        "ammo_9x18_ap",
+        "ammo_9x18_pmm",
+        "ammo_9x19_fmj",
+        "ammo_9x19_pbp",
+        "ammo_9x19_ap",
+        "ammo_5.45x39_fmj",
+        "ammo_5.45x39_ap",
+        "cleaning_kit_p",
+        "cleaning_kit_s",
+        "cleaning_kit_r5",
+        "sewing_kit_b",
+        "gun_oil",
+        "gun_oil_ru_d",
+        "solvent",
+        "toolkit_p",
+        "medkit",
+        "medkit",
+        "medkit_army",
+        "medkit_scientic",
+        "bandage",
+        "bandage",
+        "antirad",
+        "stimpack",
+        "morphine",
+        "adrenalin",
+        "tetrad",
+        "yadulin",
+        "akvatab",
+        "caffeine",
+        "water_drink",
+        "vodka",
+        "bread",
+        "conserva",
+        "kolbasa",
+        "swiss_knife",
+        "rope",
+        "steel_wool",
+        "jar",
+        "cards",
+        "guitar_a",
+    }
+    local spawned = 0
+    for _, sec in ipairs(items) do
+        pcall(function()
+            if ini_sys and ini_sys:section_exist(sec) then
+                if alife_create_item then
+                    alife_create_item(sec, actor)
+                    spawned = spawned + 1
+                elseif alife and alife().create then
+                    alife():create(sec, actor:position(), actor:level_vertex_id(), actor:game_vertex_id(), actor:id())
+                    spawned = spawned + 1
+                end
+            end
+        end)
+    end
+    find_or_spawn_talk_npc()
+    return string.format("loadout_spawned=%d", spawned)
+end
+
+local function execute_lua_snippet(code)
+    local fn, err = loadstring("return " .. code)
+    if not fn then
+        fn, err = loadstring(code)
+    end
+    if not fn then
+        return false, "compile_err:" .. tostring(err)
+    end
+    local ok, res = pcall(fn)
+    if not ok then
+        return false, "runtime_err:" .. tostring(res)
+    end
+    return true, tostring(res == nil and "nil" or res)
+end
+
+local function handle_cmd_line(line)
+    if not line or line == "" then
+        return
+    end
+    line = string.gsub(line, "[\r\n]+$", "")
+    local s1 = string.find(line, "|", 1, true)
+    if not s1 then
+        return
+    end
+    local seq_id = string.sub(line, 1, s1 - 1)
+    if seq_id == "" or seq_id == last_seq_id then
+        return
+    end
+    local rest = string.sub(line, s1 + 1)
+    local s2 = string.find(rest, "|", 1, true)
+    local cmd_type = s2 and string.sub(rest, 1, s2 - 1) or rest
+    local payload = s2 and string.sub(rest, s2 + 1) or ""
+
+    last_seq_id = seq_id
+    hide_console_safe()
+
+    local ok = true
+    local result = "ok"
+
+    if cmd_type == "CON" then
+        preload_pda_globals()
+        local lua_sub = string.match(payload, "^run_string%s+(.+)$")
+        if lua_sub then
+            ok, result = execute_lua_snippet(lua_sub)
+        else
+            local ok_c, err_c = pcall(function()
+                get_console():execute(payload)
+            end)
+            if not ok_c then
+                ok = false
+                result = tostring(err_c)
+            end
+        end
+        flush_console_safe()
+    elseif cmd_type == "LUA" then
+        ok, result = execute_lua_snippet(payload)
+        flush_console_safe()
+    elseif cmd_type == "RESET_TO_WORLD" then
+        result = reset_to_world()
+        flush_console_safe()
+    elseif cmd_type == "PREPARE_NPC" then
+        result = find_or_spawn_talk_npc()
+        flush_console_safe()
+    elseif cmd_type == "ENSURE_LOADOUT" then
+        result = ensure_test_loadout()
+        flush_console_safe()
+    elseif cmd_type == "EQUIP_LOADOUT" then
+        result = equip_loadout_slots()
+        flush_console_safe()
+    elseif cmd_type == "START_TALK" then
+        result = force_start_talk()
+        flush_console_safe()
+    elseif cmd_type == "OPEN_REPAIR" then
+        result = open_repair_window()
+        flush_console_safe()
+    elseif cmd_type == "FOCUS_BAG" then
+        result = focus_top_actor_bag()
+        flush_console_safe()
+    else
+        ok = false
+        result = "unknown_cmd_type:" .. tostring(cmd_type)
+    end
+
+    hide_console_safe()
+    write_state_now()
+    local status_str = ok and "OK" or "ERR"
+    local clean_res = string.gsub(tostring(result or ""), "[\r\n]+", " ")
+    write_text_file(ACK_FILE, string.format("%s|%s|%s\n", seq_id, status_str, clean_res))
+end
+
+function tick()
+    local t = now_ms()
+    if t - last_cmd_poll_ms >= 50 then
+        last_cmd_poll_ms = t
+        local cmd_data = read_text_file(CMD_FILE)
+        if cmd_data and cmd_data ~= "" then
+            handle_cmd_line(cmd_data)
+        end
+    end
+    if t - last_state_ms >= 200 then
+        write_state_now()
+    end
+end
+
+class "UIGpQaBridgeTicker" (CUIScriptWnd)
+
+function UIGpQaBridgeTicker:__init() super()
+    self:SetWndRect(Frect():set(0, 0, 1, 1))
+    self:SetAutoDelete(true)
+    if self.AllowWorkInPause then
+        self:AllowWorkInPause(true)
+    end
+end
+
+function UIGpQaBridgeTicker:__finalize()
+end
+
+function UIGpQaBridgeTicker:Update()
+    CUIScriptWnd.Update(self)
+    if qa_autotest_bridge and qa_autotest_bridge.tick then
+        qa_autotest_bridge.tick()
+    end
+end
+
+local function ensure_ticker()
+    if ticker_wnd then
+        return
+    end
+    pcall(function()
+        if get_hud and get_hud() then
+            local w = UIGpQaBridgeTicker()
+            get_hud():AddDialogToRender(w)
+            ticker_wnd = w
+        end
+    end)
+end
+
+local function actor_on_first_update()
+    preload_pda_globals()
+    ensure_ticker()
+    hide_console_safe()
+    write_state_now()
+    flush_console_safe()
+end
+
+local function actor_on_update()
+    ensure_ticker()
+    tick()
+end
+
+local function actor_on_net_destroy()
+    if ticker_wnd then
+        pcall(function()
+            if get_hud and get_hud() then
+                get_hud():RemoveDialogToRender(ticker_wnd)
+            end
+        end)
+        ticker_wnd = nil
+    end
+end
+
+local function is_qa_enabled()
+    local cmd = (type(_G.command_line) == "function" and tostring(_G.command_line() or "")) or ""
+    if cmd:find("-gpqa", 1, true) then
+        return true
+    end
+    if type(_G.getFS) == "function" then
+        local ok, exists = pcall(function()
+            local fs = _G.getFS()
+            return fs and fs.exist and fs:exist("$app_data_root$", "gpqa_enable.flag") ~= nil
+        end)
+        if ok and exists then
+            return true
+        end
+    end
+    return false
+end
+
+function on_game_start()
+    if not is_qa_enabled() then
+        return
+    end
+    preload_pda_globals()
+    RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+    RegisterScriptCallback("actor_on_update", actor_on_update)
+    RegisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
+    printf("[QA6] qa_autotest_bridge initialized")
+end

@@ -1,0 +1,95 @@
+; GAYS Universal - Tier 1 Crafted Profile: G.A.M.M.A. 0.9.5 (Standard UI)
+
+[profile_meta]
+id              = gamma_095
+priority        = 200
+title           = S.T.A.L.K.E.R. G.A.M.M.A. 0.9.5 (Standard UI)
+
+[screen_inventory]
+match_class          = UIInventory
+veto_sort_count      = 10
+veto_required_node   = equipment:sorter:btn_10
+veto_forbidden_node  = equipment:cont_pockets,equipment:cont_rig
+veto_rect_node       = equipment
+veto_rect_x          = 375
+veto_rect_tol        = 18
+veto_rect_min_aspect = 1.50
+feature_nodes        = equipment:sorter:btn_10,equipment:actor_state_info:br_class_sensor
+slot_rect_mode       = plates
+equ_bg_override      = v6_aligned
+sort_icons_map       = all,weapon,outfit,ammo,arty,utility,tool,meds_consumable,food_drink,misc
+quick_med_tab        = 8
+panel_cycle_1        = actor_equ,actor_bag
+panel_cycle_2        = npc_bag,actor_equ,actor_bag
+footer_layout        = gamma_v6
+allow_wide_rail      = true
+
+[screen_inventory@4x3]
+slot_rect_mode       = plates
+equ_bg_override      = v6_aligned
+allow_wide_rail      = true
+footer_layout        = gamma_v6
+
+[screen_inventory@16x9]
+footer_layout        = gamma_v6
+
+[screen_inventory@16x10]
+footer_layout        = gamma_v6
+
+[screen_inventory@21x9]
+footer_layout        = gamma_v6
+
+[screen_inventory@32x9]
+footer_layout        = gamma_v6
+
+[screen_pda]
+match_rtti           = CUIPdaWnd
+veto_required_node   = tab:eptTaskboard
+feature_nodes        = tab:eptTaskboard
+tabs_order           = eptTasks,eptTaskboard,eptRanking,eptRelations,eptContacts,eptEncyclopedia,eptRadio,eptLogs
+dynamic_tabs         = eptNPC
+allow_paw            = true
+
+[screen_talk]
+match_rtti           = CUITalkWnd
+veto_ans_x_range     = 430,620
+feature_ans_x_range  = 460,595
+footer_anchor        = gamma_right_1008
+
+[screen_talk@4x3]
+footer_anchor        = dialog_frame_inner
+
+[screen_options]
+match_class          = UIOptions
+veto_required_node   = main:tree_3,elements:btn_list
+feature_nodes        = main:tree_3,hint_wnd
+checkbox_y_shift     = -3.26
+allow_footer_arrange = true
+use_embedded_subtabs = true
+
+[screen_workshop]
+match_class          = UIWorkshop
+veto_required_node   = dlg_state:pic_toolkit_6_b
+feature_nodes        = dlg_state:pic_toolkit_6_b,dlg_craft
+toolkit_count        = 6
+frame_tex_override   = ui_gp_workshop_tabs_background
+tabs_scale_mode      = fixed_775
+
+[screen_workshop@4x3]
+tabs_scale_mode      = proportional_frame
+
+[screen_main_menu]
+match_rtti           = CMainMenu
+feature_globals      = ui_mcm, actor_status
+strip_y              = 700
+avoid_disclaimer     = true
+
+[screen_hud]
+feature_globals      = ui_hud_dotmarks,zzz_player_injuries
+world_interact_badge = dotmarks_mod
+hide_quick_help      = false
+
+[screen_wheel]
+feature_globals        = haru_quick_action_wheel_mcm
+wheel_provider         = haru_qaw
+clean_vanilla_defaults = false

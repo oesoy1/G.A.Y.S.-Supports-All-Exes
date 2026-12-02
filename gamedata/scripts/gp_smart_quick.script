@@ -1,0 +1,1789 @@
+-- gp_smart_quick.script — Smart LB quick consumable selector + 1-to-1 HUD icon beside Overweight.
+-- Works in G.A.M.M.A. (with BHS zzz_player_injuries + Minimalist HUD alticons) and pure Anomaly 1.5.3.
+
+local CFG = {
+    bleed_min       = 0.01,
+    bleed_med       = 0.15,
+    bleed_heavy     = 0.35,
+    hp_low          = 0.70,
+    hp_heavy        = 0.50,
+    hp_crit         = 0.35,
+    bhs_core_low    = 0.65,
+    bhs_core_heavy  = 0.55,
+    bhs_core_crit   = 0.30,
+    bhs_limb_low    = 0.40,
+    bhs_limb_heavy  = 0.20,
+    rad_mild        = 0.08,
+    rad_mod         = 0.22,
+    rad_high        = 0.45,
+    bleed_boost_min = 0.003,
+    hp_boost_min    = 0.002,
+    rad_mild_min    = 0.0005,
+    rad_mod_min     = 0.0008,
+    power_low       = 0.20,
+    thirst_crit_tier = 4,
+    satiety_crit_tier = 4,
+    satiety_crit    = 0.15,
+    hud_period_ms   = 200,
+}
+
+local LISTS = {
+    bleed_heavy   = { "jgut", "bandage_israeli", "bio_bandage", "bandage" },
+    bleed_light   = { "bandage", "bandage_israeli", "bio_bandage", "jgut" },
+
+    hp_heavy = {
+        "stimpack_army", "stimpack_scientic", "stimpack",
+        "medkit_army", "medkit_scientic", "medkit_elite", "medkit",
+    },
+    hp_med = {
+        "stimpack", "stimpack_army", "stimpack_scientic", "medkit",
+    },
+
+    rad_high = {
+        "antirad", "vodka_quality", "antirad_kalium", "vodka2", "vodka", "tea",
+        "tobacco", "hand_rolling_tobacco", "cigar3", "cigar2", "cigar1", "cigar",
+        "cigarettes_lucky", "cigarettes", "cigarettes_russian",
+    },
+    rad_mod = {
+        "antirad_kalium", "vodka_quality", "vodka2", "vodka", "antirad", "tea",
+        "tobacco", "hand_rolling_tobacco", "cigar3", "cigar2", "cigar1", "cigar",
+        "cigarettes_lucky", "cigarettes", "cigarettes_russian",
+    },
+    rad_mild = {
+        "cigarettes_lucky", "cigarettes",
+        "cigar1", "cigar2", "cigar3", "cigar",
+        "tobacco", "hand_rolling_tobacco", "cigarettes_russian",
+        "vodka", "vodka2", "tea",
+        "antirad_kalium", "vodka_quality", "antirad",
+    },
+
+    stamina  = { "energy_drink", "glucose_s", "glucose" },
+    thirst   = { "water_drink", "mineral_water", "flask", "tea", "cocacola" },
+    hunger   = {
+        "ration_ru", "ration_ukr", "mre", "tushonka", "conserva",
+        "sausage", "kolbasa", "bread", "chocolate", "nuts", "corn", "beans",
+    },
+}
+
+local FORBIDDEN_AUTO = {
+    rebirth             = true,
+    drug_anabiotic      = true,
+    survival_kit        = true,
+    akvatab             = true,
+    yadulin             = true,
+    tetanus             = true,
+    antirad_cystamine   = true,
+    drug_radioprotector = true,
+    bottle_metal        = true,
+    medkit_ai1          = true,
+    medkit_ai2          = true,
+    medkit_ai3          = true,
+    items_anm_dummy     = true,
+    drug_coagulant      = true,
+    analgetic           = true,
+    salicidic_acid      = true,
+    morphine            = true,
+    cocaine             = true,
+    adrenalin           = true,
+    glucose             = true,
+    glucose_s           = true,
+    caffeine            = true,
+    drug_sleepingpills  = true,
+    drug_psy_blockade   = true,
+    drug_antidot        = true,
+    drug_booster        = true,
+    antiemetic          = true,
+    mint                = true,
+    energy_drink        = true,
+    water_drink         = true,
+    mineral_water       = true,
+    flask               = true,
+    beer                = true,
+    beer_2              = true,
+    cocacola            = true,
+}
+
+local DISALLOWED_BOOST_KINDS = {
+    i_food          = true,
+    i_mutant_cooked = true,
+    i_mutant_raw    = true,
+}
+
+local state = {
+    smart_enabled   = true,
+    option_synced   = false,
+    pending_hud_refresh = false,
+    hud             = nil,
+    hud_attached    = false,
+    hud_via_level   = false,
+    last_refresh_ms = 0,
+    last_sec        = nil,
+    last_reason     = nil,
+    last_critical   = false,
+    last_label      = nil,
+    last_rect       = nil,
+    visible         = false,
+    use_alticons    = nil,
+    callbacks_ready = false,
+    treatments      = {},
+    boost_cache     = {},
+    icon_cache      = {},
+    _cache_ini      = nil,
+    _cache_sys      = nil,
+    _cache_anim     = nil,
+    anim_ini        = nil,
+    anim_ini_tried  = false,
+}
+
+-- Reusable scratch state for allocation-free iterate_inventory callbacks.
+local scan = {
+    actor          = nil,
+    param_name     = nil,
+    min_val        = 0,
+    prefer_strong  = true,
+    prefer_helm_ok = false,
+    no_stimpack    = false,
+    best_sec       = nil,
+    best_obj       = nil,
+    best_helm      = -1,
+    best_rate      = 0,
+    best_total     = 0,
+    target_sec     = nil,
+    min_uses       = nil,
+    min_obj        = nil,
+}
+
+local function now_ms()
+    if type(_G.time_global) == "function" then
+        local ok, t = pcall(_G.time_global)
+        if ok and type(t) == "number" then return t end
+    end
+    if type(_G.device) == "function" then
+        local ok, dev = pcall(_G.device)
+        if ok and dev and type(dev.time_continual) == "function" then
+            local ok2, t2 = pcall(dev.time_continual, dev)
+            if ok2 and type(t2) == "number" then return t2 end
+        end
+    end
+    return 0
+end
+
+local function is_ctor(x)
+    local t = type(x)
+    return t == "function" or t == "userdata" or t == "table"
+end
+
+local function is_forbidden_auto(sec)
+    if type(sec) ~= "string" or sec == "" then return true end
+    if FORBIDDEN_AUTO[sec] then return true end
+    if string.sub(sec, 1, 8) == "antibio_" then return true end
+    if string.sub(sec, 1, 5) == "meat_" then return true end
+    if string.sub(sec, 1, 12) == "mutant_part_" then return true end
+    if string.sub(sec, 1, 6) == "coffee" then return true end
+    if string.sub(sec, 1, 13) == "brewed_coffee" then return true end
+    return false
+end
+
+local function sys_float(sec, key, def)
+    if type(sec) ~= "string" or sec == "" or type(key) ~= "string" or key == "" then return def end
+    if _G.ini_sys and type(_G.ini_sys.r_float_ex) == "function" then
+        local ok, v = pcall(_G.ini_sys.r_float_ex, _G.ini_sys, sec, key)
+        if ok and tonumber(v) ~= nil then return tonumber(v) end
+    end
+    if type(_G.SYS_GetParam) == "function" then
+        local ok, v = pcall(_G.SYS_GetParam, 2, sec, key, def)
+        if ok and tonumber(v) ~= nil then return tonumber(v) end
+    end
+    return def
+end
+
+local function sys_string(sec, key, def)
+    if type(sec) ~= "string" or sec == "" or type(key) ~= "string" or key == "" then return def end
+    if _G.ini_sys and type(_G.ini_sys.r_string_ex) == "function" then
+        local ok, v = pcall(_G.ini_sys.r_string_ex, _G.ini_sys, sec, key)
+        if ok and type(v) == "string" and v ~= "" then return v end
+    end
+    if type(_G.SYS_GetParam) == "function" then
+        local ok, v = pcall(_G.SYS_GetParam, 0, sec, key, def)
+        if ok and type(v) == "string" and v ~= "" then return v end
+    end
+    return def
+end
+
+local function sys_bool(sec, key, def)
+    if type(sec) ~= "string" or sec == "" or type(key) ~= "string" or key == "" then return def end
+    if _G.ini_sys and type(_G.ini_sys.r_bool_ex) == "function" then
+        local ok, v = pcall(_G.ini_sys.r_bool_ex, _G.ini_sys, sec, key)
+        if ok and type(v) == "boolean" then return v end
+    end
+    if type(_G.SYS_GetParam) == "function" then
+        local ok, v = pcall(_G.SYS_GetParam, 1, sec, key, def)
+        if ok and v ~= nil then return v == true or v == 1 or v == "true" or v == "1" end
+    end
+    return def
+end
+
+local function ensure_caches()
+    if not rawequal(state._cache_ini, _G.ini_sys)
+        or not rawequal(state._cache_sys, _G.SYS_GetParam)
+        or not rawequal(state._cache_anim, _G.ini_file)
+    then
+        state._cache_ini = _G.ini_sys
+        state._cache_sys = _G.SYS_GetParam
+        state._cache_anim = _G.ini_file
+        state.boost_cache = {}
+        state.icon_cache = {}
+        state.anim_ini = nil
+        state.anim_ini_tried = false
+    end
+end
+
+local function infer_fallback_kind(sec, cls, obj)
+    if cls == "AMMO" or cls == "AMMO_S" or (obj and IsAmmo and IsAmmo(obj) == true) then
+        return "w_ammo", true
+    end
+    if (type(cls) == "string" and cls:sub(1, 3) == "WP_")
+        or (obj and IsWeapon and IsWeapon(obj) == true)
+        or sys_string(sec, "ammo_class", nil) ~= nil
+        or sys_string(sec, "grenade_class", nil) ~= nil then
+        return "w_rifle", true
+    end
+    local repair_type = sys_string(sec, "repair_type", nil)
+    local slot_num = sys_float(sec, "slot", nil)
+    if cls == "E_STLK" or cls == "EQU_STLK" or cls == "E_HLMET"
+        or (obj and ((IsOutfit and IsOutfit(obj) == true) or (IsHelmet and IsHelmet(obj) == true)))
+        or (type(repair_type) == "string" and repair_type ~= "")
+        or slot_num == 7 or slot_num == 12 then
+        return "o_medium", true
+    end
+    return nil, false
+end
+
+local function get_item_meta(sec, obj)
+    ensure_caches()
+    local meta = state.boost_cache[sec]
+    if meta then return meta end
+    local cls = sys_string(sec, "class", nil)
+    local u1f = sys_string(sec, "use1_functor", nil)
+    local req = sys_string(sec, "required_tool", nil)
+    if req == "none" then req = nil end
+    local btime = sys_float(sec, "boost_time", 0) or 0
+    if btime < 0 then btime = 0 end
+    local kind = sys_string(sec, "kind", nil)
+    local non_eatable = (cls == "II_ATTCH" or u1f == "itms_manager.menu_unpack")
+    if not kind or kind == "" then
+        local fb_kind, fb_non_eat = infer_fallback_kind(sec, cls, obj)
+        if fb_kind then kind = fb_kind end
+        if fb_non_eat then non_eatable = true end
+    end
+    meta = {
+        quest       = (sys_bool(sec, "quest_item", false) == true),
+        req_tool    = req,
+        non_eatable = non_eatable,
+        kind        = kind,
+        boost_time  = btime,
+    }
+    state.boost_cache[sec] = meta
+    return meta
+end
+
+local function get_item_boost(sec, param_name)
+    local meta = get_item_meta(sec)
+    local val = meta[param_name]
+    if val == nil then
+        val = sys_float(sec, param_name, 0) or 0
+        meta[param_name] = val
+    end
+    return val
+end
+
+local function boost_meets_min(val, min_boost)
+    local mb = min_boost or 0
+    if mb > 0 then
+        return val >= mb
+    end
+    return val > 0
+end
+
+local function is_helmet_blocking(actor)
+    if not actor or type(actor.item_in_slot) ~= "function" then return false end
+    local mcm = rawget(_G, "liz_fdda_redone_mcm")
+    if type(mcm) ~= "table" or type(mcm.get_config) ~= "function" then return false end
+    local ok_c, strict = pcall(mcm.get_config, "headgear_anm/strict_helmets")
+    if not ok_c or strict ~= true then return false end
+    local ok_s, helm = pcall(actor.item_in_slot, actor, 12)
+    return ok_s and helm ~= nil
+end
+
+local function is_item_helm_ok(sec)
+    if type(sec) ~= "string" or sec == "" then return true end
+    local meta = get_item_meta(sec)
+    if meta.helm_ok ~= nil then return meta.helm_ok end
+    if not state.anim_ini_tried then
+        state.anim_ini_tried = true
+        if is_ctor(_G.ini_file) then
+            local ok, ini = pcall(_G.ini_file, "items\\items\\animations_settings.ltx")
+            if ok and ini ~= nil then
+                state.anim_ini = ini
+            end
+        end
+    end
+    local aini = state.anim_ini
+    local helm_ok = true
+    if aini ~= nil then
+        if type(aini.r_bool_ex) == "function" then
+            local ok_b, v = pcall(aini.r_bool_ex, aini, sec, "helm")
+            if ok_b and v == false then
+                helm_ok = false
+            end
+        elseif type(aini.section_exist) == "function"
+            and type(aini.line_exist) == "function"
+            and type(aini.r_bool) == "function"
+        then
+            local ok_se, se = pcall(aini.section_exist, aini, sec)
+            if ok_se and se == true then
+                local ok_le, le = pcall(aini.line_exist, aini, sec, "helm")
+                if ok_le and le == true then
+                    local ok_b, v = pcall(aini.r_bool, aini, sec, "helm")
+                    if ok_b and v == false then
+                        helm_ok = false
+                    end
+                end
+            end
+        end
+    end
+    meta.helm_ok = helm_ok
+    return helm_ok
+end
+
+local function can_use_item(actor, sec, allow_ctx_list)
+    if (not allow_ctx_list) and is_forbidden_auto(sec) then return false end
+    if type(sec) ~= "string" or sec == "" then return false end
+    local meta = get_item_meta(sec)
+    if meta.quest or meta.non_eatable then return false end
+    if meta.req_tool then
+        local req = meta.req_tool
+        if not actor or type(actor.object) ~= "function" or type(req) ~= "string" or req == "" then return false end
+        local ok_t, tool = pcall(actor.object, actor, req)
+        if not ok_t or tool == nil then return false end
+    end
+    return true
+end
+
+local function sync_option_once()
+    if state.option_synced then return end
+    state.option_synced = true
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.is_smart_quick_enabled) == "function" then
+        local ok, v = pcall(ub.is_smart_quick_enabled)
+        if ok and type(v) == "boolean" then
+            state.smart_enabled = v
+            return
+        end
+    end
+    if _G.ui_options and type(_G.ui_options.get) == "function" then
+        local ok, v = pcall(_G.ui_options.get, "control/gamepad/gp_smart_quick_slot")
+        if ok and v ~= nil then
+            state.smart_enabled = not (v == false or v == 0 or v == "0" or v == "false")
+            return
+        end
+    end
+end
+
+function is_smart_enabled()
+    sync_option_once()
+    return state.smart_enabled == true
+end
+
+function set_smart_enabled(enabled)
+    state.option_synced = true
+    state.smart_enabled = (enabled ~= false)
+    refresh_hud(true)
+    return state.smart_enabled
+end
+
+local function is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function safe_vec2(x, y)
+    if is_ctor(_G.vector2) and is_finite_num(x) and is_finite_num(y) then
+        local ok, v = pcall(function() return _G.vector2():set(x, y) end)
+        if ok then return v end
+    end
+    return nil
+end
+
+local function safe_frect(x1, y1, x2, y2)
+    if is_ctor(_G.Frect) and is_finite_num(x1) and is_finite_num(y1) and is_finite_num(x2) and is_finite_num(y2) then
+        local ok, r = pcall(function() return _G.Frect():set(x1, y1, x2, y2) end)
+        if ok then return r end
+    end
+    return nil
+end
+
+local function safe_actor_object(actor, sec)
+    if not actor or type(actor.object) ~= "function" or type(sec) ~= "string" or sec == "" then
+        return nil
+    end
+    local ok, obj = pcall(actor.object, actor, sec)
+    if ok then return obj end
+    return nil
+end
+
+local function find_first_usable(actor, list, prefer_helm_ok, boost_param, min_boost, allow_ctx_list)
+    if not actor or type(actor.object) ~= "function" then return nil, nil end
+    local fb_sec, fb_obj = nil, nil
+    for i = 1, #list do
+        local sec = list[i]
+        if type(sec) == "string" and sec ~= "" and (allow_ctx_list or not is_forbidden_auto(sec)) then
+            local obj = safe_actor_object(actor, sec)
+            if obj ~= nil and can_use_item(actor, sec, allow_ctx_list) then
+                local boost_ok = true
+                if boost_param then
+                    boost_ok = boost_meets_min(get_item_boost(sec, boost_param), min_boost)
+                end
+                if boost_ok then
+                    if not prefer_helm_ok or is_item_helm_ok(sec) then
+                        return sec, obj
+                    elseif fb_obj == nil then
+                        fb_sec, fb_obj = sec, obj
+                    end
+                end
+            end
+        end
+    end
+    return fb_sec, fb_obj
+end
+
+local function boost_scan_cb(_, item)
+    if item == nil or type(item.section) ~= "function" then return end
+    local ok_s, sec = pcall(item.section, item)
+    if not ok_s or type(sec) ~= "string" or sec == "" then return end
+    if scan.no_stimpack and (string.sub(sec, 1, 8) == "stimpack" or string.sub(sec, 1, 6) == "medkit") then return end
+    if not can_use_item(scan.actor, sec) then return end
+    local meta = get_item_meta(sec, item)
+    if meta.kind and DISALLOWED_BOOST_KINDS[meta.kind] then return end
+    local rate = get_item_boost(sec, scan.param_name)
+    if not boost_meets_min(rate, scan.min_val) then return end
+    local helm_tier = (not scan.prefer_helm_ok or is_item_helm_ok(sec)) and 1 or 0
+    local total = rate * (meta.boost_time or 0)
+    local better = false
+    if scan.best_obj == nil then
+        better = true
+    elseif helm_tier > scan.best_helm then
+        better = true
+    elseif helm_tier == scan.best_helm then
+        if scan.prefer_strong then
+            better = (rate > scan.best_rate) or (rate == scan.best_rate and total > scan.best_total)
+        else
+            better = (rate < scan.best_rate) or (rate == scan.best_rate and total < scan.best_total)
+        end
+    end
+    if better then
+        scan.best_sec = sec
+        scan.best_obj = item
+        scan.best_helm = helm_tier
+        scan.best_rate = rate
+        scan.best_total = total
+    end
+end
+
+local function find_by_boost(actor, param_name, min_val, prefer_strong, prefer_helm_ok, no_stimpack)
+    if not actor or type(actor.iterate_inventory) ~= "function" then return nil, nil end
+    if type(param_name) ~= "string" or param_name == "" then return nil, nil end
+    ensure_caches()
+    scan.actor          = actor
+    scan.param_name     = param_name
+    scan.min_val        = min_val or 0
+    scan.prefer_strong  = (prefer_strong ~= false)
+    scan.prefer_helm_ok = (prefer_helm_ok == true)
+    scan.no_stimpack    = (no_stimpack == true)
+    scan.best_sec       = nil
+    scan.best_obj       = nil
+    scan.best_helm      = -1
+    scan.best_rate      = 0
+    scan.best_total     = 0
+    pcall(actor.iterate_inventory, actor, boost_scan_cb, actor)
+    local sec, obj = scan.best_sec, scan.best_obj
+    scan.actor      = nil
+    scan.param_name = nil
+    scan.best_sec   = nil
+    scan.best_obj   = nil
+    return sec, obj
+end
+
+local function lowest_uses_cb(_, item)
+    if item == nil or type(item.section) ~= "function" then return end
+    local ok_s, s = pcall(item.section, item)
+    if not ok_s or s ~= scan.target_sec then return end
+    if type(item.get_remaining_uses) ~= "function" then return end
+    local ok_u, u = pcall(item.get_remaining_uses, item)
+    u = ok_u and tonumber(u) or nil
+    if u ~= nil and u >= 1 and (scan.min_uses == nil or u < scan.min_uses) then
+        scan.min_uses = u
+        scan.min_obj = item
+    end
+end
+
+local function pick_lowest_uses_obj(actor, sec, default_obj)
+    if not actor or type(sec) ~= "string" or sec == "" or type(actor.iterate_inventory) ~= "function" then
+        return default_obj
+    end
+    scan.target_sec = sec
+    scan.min_uses   = nil
+    scan.min_obj    = nil
+    pcall(actor.iterate_inventory, actor, lowest_uses_cb, actor)
+    local res = scan.min_obj or default_obj
+    scan.target_sec = nil
+    scan.min_uses   = nil
+    scan.min_obj    = nil
+    return res
+end
+
+local function is_use_anim_busy()
+    local l2 = rawget(_G, "lam2")
+    if type(l2) == "table" and type(l2.is_running) == "function" then
+        local ok, running = pcall(l2.is_running)
+        if ok and running == true then return true end
+    end
+    local fdda_im = rawget(_G, "liz_fdda_input_manager")
+    if type(fdda_im) == "table" and fdda_im.is_input_disabled == true then
+        return true
+    end
+    if _G.game and type(_G.game.only_movekeys_allowed) == "function" then
+        local ok, locked = pcall(_G.game.only_movekeys_allowed)
+        if ok and locked == true then return true end
+    end
+    return false
+end
+
+local function eat_item(actor, obj)
+    if not actor or obj == nil then return false, "invalid" end
+    local hook = rawget(_G, "CInventory__eat")
+    if type(hook) == "function" then
+        local ok_h, allow = pcall(hook, obj)
+        if not ok_h then
+            return false, "error"
+        end
+        if allow == false then
+            return true, "intercepted"
+        end
+    end
+    if type(actor.eat) ~= "function" then return false, "no_eat" end
+    local ok_e = pcall(actor.eat, actor, obj)
+    if ok_e then
+        return true, "used"
+    end
+    return false, "error"
+end
+
+function get_bhs_injury_state()
+    local z = rawget(_G, "zzz_player_injuries")
+    if type(z) ~= "table" or type(z.health) ~= "table" or type(z.maxhp) ~= "table" then
+        return false, false, 0, 1
+    end
+    local min_ratio = 1
+    local severity = 0
+    for part, raw_hp in pairs(z.health) do
+        local hp = tonumber(raw_hp)
+        local maxhp = tonumber(z.maxhp[part])
+        if hp ~= nil and maxhp ~= nil and maxhp > 0 then
+            local ratio = hp / maxhp
+            min_ratio = math.min(min_ratio, ratio)
+            if part == "head" or part == "torso" then
+                if ratio <= CFG.bhs_core_crit then
+                    severity = 3
+                elseif ratio <= CFG.bhs_core_heavy then
+                    if severity < 2 then severity = 2 end
+                elseif ratio < CFG.bhs_core_low then
+                    if severity < 1 then severity = 1 end
+                end
+            else
+                if ratio <= CFG.bhs_limb_heavy then
+                    if severity < 2 then severity = 2 end
+                elseif ratio <= CFG.bhs_limb_low then
+                    if severity < 1 then severity = 1 end
+                end
+            end
+        end
+    end
+    return severity >= 1, severity >= 3, severity, min_ratio
+end
+
+local function is_in_combat()
+    local ctx = rawget(_G, "gp_context")
+    if type(ctx) == "table" and type(ctx.is_enemy_nearby) == "function" then
+        local ok, res = pcall(ctx.is_enemy_nearby, now_ms())
+        if ok and res == true then return true end
+    end
+    return false
+end
+
+local function is_actor_sprinting()
+    local fn = rawget(_G, "IsMoveState")
+    if type(fn) == "function" then
+        local ok, res = pcall(fn, "mcSprint")
+        if ok and res == true then return true end
+    end
+    return false
+end
+
+local function is_actor_overweight(actor)
+    local as = rawget(_G, "actor_status")
+    if type(as) == "table" and type(as.get_overweight) == "function" then
+        local ok, ov = pcall(as.get_overweight, false)
+        if ok and ov == true then return true end
+    end
+    if actor and type(actor.get_total_weight) == "function"
+        and type(actor.get_actor_max_walk_weight) == "function"
+    then
+        local ok_w, tw = pcall(actor.get_total_weight, actor)
+        local ok_m, mw = pcall(actor.get_actor_max_walk_weight, actor)
+        tw = ok_w and tonumber(tw) or nil
+        mw = ok_m and tonumber(mw) or nil
+        if tw ~= nil and mw ~= nil and mw > 0 and tw > mw then
+            return true
+        end
+    end
+    return false
+end
+
+local function is_thirst_critical()
+    local th = rawget(_G, "actor_status_thirst")
+    if type(th) ~= "table" or type(th.get_water_deprivation) ~= "function" then
+        return false
+    end
+    local ok, tier = pcall(th.get_water_deprivation, true)
+    tier = ok and tonumber(tier) or nil
+    return tier ~= nil and tier >= CFG.thirst_crit_tier
+end
+
+local function is_hunger_critical(actor)
+    local as = rawget(_G, "actor_status")
+    if type(as) == "table" and type(as.get_satienty) == "function" then
+        local ok, tier = pcall(as.get_satienty, true)
+        tier = ok and tonumber(tier) or nil
+        if tier ~= nil then
+            return tier >= CFG.satiety_crit_tier
+        end
+    end
+    if actor and type(actor.cast_Actor) == "function" then
+        local ok_ca, ca = pcall(actor.cast_Actor, actor)
+        if ok_ca and ca and type(ca.conditions) == "function" then
+            local ok_co, co = pcall(ca.conditions, ca)
+            if ok_co and co and type(co.GetSatiety) == "function" then
+                local ok_s, sat = pcall(co.GetSatiety, co)
+                sat = ok_s and tonumber(sat) or nil
+                if sat ~= nil then
+                    local crit = nil
+                    if type(co.SatietyCritical) == "function" then
+                        local ok_c, cv = pcall(co.SatietyCritical, co)
+                        crit = ok_c and tonumber(cv) or nil
+                    end
+                    if crit ~= nil and crit > 0 then
+                        return ((sat - crit) / crit) <= -0.5
+                    end
+                    return sat <= CFG.satiety_crit
+                end
+            end
+        end
+    end
+    local raw_sat = actor and tonumber(actor.satiety) or nil
+    if raw_sat ~= nil then
+        return raw_sat <= CFG.satiety_crit
+    end
+    return false
+end
+
+function get_pinned_quick(actor)
+    actor = actor or (_G.db and _G.db.actor)
+    local qaw = rawget(_G, "gp_qaw_patch")
+    if type(qaw) ~= "table" or type(qaw.get_settings) ~= "function" then
+        return nil, nil
+    end
+    local ok, _, _, _, _, quick = pcall(qaw.get_settings)
+    if not ok or type(quick) ~= "table" or type(quick.section) ~= "string" or quick.section == "" then
+        return nil, nil
+    end
+    local sec = quick.section
+    local obj = safe_actor_object(actor, sec)
+    if obj ~= nil then
+        return sec, obj
+    end
+    return nil, nil
+end
+
+local function read_bleeding(actor)
+    local conditions
+    -- Read bleeding from property, method actor:bleeding(), or CActorCondition::BleedingSpeed().
+    local bleed = 0
+    local raw_b = actor.bleeding
+    if type(raw_b) == "number" then
+        bleed = math.max(bleed, raw_b)
+    elseif type(raw_b) == "function" then
+        local ok_b, vb = pcall(raw_b, actor)
+        if ok_b and tonumber(vb) then bleed = math.max(bleed, tonumber(vb)) end
+    end
+    if type(actor.cast_Actor) == "function" then
+        local ok_ca, ca = pcall(actor.cast_Actor, actor)
+        if ok_ca and ca and type(ca.conditions) == "function" then
+            local ok_co, co = pcall(ca.conditions, ca)
+            if ok_co then conditions = co end
+            if ok_co and co and type(co.BleedingSpeed) == "function" then
+                local ok_bs, bs = pcall(co.BleedingSpeed, co)
+                if ok_bs and tonumber(bs) then bleed = math.max(bleed, tonumber(bs)) end
+            end
+        end
+    end
+
+    return bleed, conditions
+end
+
+local pools = {
+    health    = { boost = "boost_health_restore", lists = {LISTS.hp_heavy, LISTS.hp_med}, min_ms = 15000, max_ms = 45000 },
+    bleeding  = { boost = "boost_bleeding_restore", lists = {LISTS.bleed_light}, min_ms = 5000, max_ms = 10000 },
+    radiation = { boost = "boost_radiation_restore", lists = {LISTS.rad_high}, min_ms = 5000, max_ms = 10000 },
+    stamina   = { boost = "boost_power_restore", lists = {LISTS.stamina}, min_ms = 15000, max_ms = 45000 },
+    thirst    = { lists = {LISTS.thirst}, min_ms = 2500, max_ms = 2500 },
+    hunger    = { lists = {LISTS.hunger}, min_ms = 2500, max_ms = 2500 },
+}
+for _, pool in pairs(pools) do
+    pool.sections = {}
+    for _, list in ipairs(pool.lists) do
+        for _, sec in ipairs(list) do pool.sections[sec] = true end
+    end
+end
+
+local function belongs(sec, pool, bhs_med)
+    return pool.sections[sec] or (pool == pools.health and bhs_med)
+        or (pool.boost and get_item_boost(sec, pool.boost) > 0)
+end
+
+local function bhs_medicine(sec)
+    local bhs = rawget(_G, "zzz_player_injuries")
+    local meds = bhs and bhs.medkits
+    return type(meds) == "table" and type(meds[sec]) == "table" and meds[sec]
+end
+
+local function vital_snapshot(actor)
+    local _, _, _, min_ratio = get_bhs_injury_state()
+    return {hp = tonumber(actor.health) or 1, bleed = read_bleeding(actor),
+        rad = tonumber(actor.radiation) or 0, bhs_min_ratio = min_ratio}
+end
+
+local function remember_use(actor, sec, snapshot)
+    if not actor or type(sec) ~= "string" then return end
+    local now = now_ms()
+    local med = bhs_medicine(sec)
+    for name, pool in pairs(pools) do
+        if belongs(sec, pool, med) then
+            snapshot = snapshot or vital_snapshot(actor)
+            local fallback = (sec == "antirad" and name == "radiation") and 10000 or pool.min_ms
+            local duration = math.max(fallback, get_item_meta(sec).boost_time * 1000,
+                (name == "health" and med and tonumber(med.timeregen)) or 0)
+            local until_ms = now + math.min(duration, pool.max_ms)
+            local prior = state.treatments[name]
+            state.treatments[name] = {until_ms = math.max(until_ms, prior and prior.until_ms or 0), before = snapshot}
+        end
+    end
+end
+
+local booster_pools = {[0] = "health", "stamina", "radiation", "bleeding"}
+local _blocked_scratch = {}
+local function _collect_booster(id, remaining, value)
+    local pool = booster_pools[id]
+    if pool and (tonumber(remaining) or 0) > 0 and (tonumber(value) or 0) > 0 then
+        _blocked_scratch[pool] = true
+    end
+end
+local function blocked_pools(conditions, hp, bleed, rad, bhs_sev)
+    local blocked = _blocked_scratch
+    for k in pairs(blocked) do blocked[k] = nil end
+    if conditions and type(conditions.BoosterForEach) == "function" then
+        pcall(conditions.BoosterForEach, conditions, _collect_booster)
+    end
+    local live_antirad = blocked.radiation
+    local now = now_ms()
+    local bhs = rawget(_G, "zzz_player_injuries")
+    local meds = bhs and bhs.medkits
+    if type(meds) == "table" and type(bhs.timedhp) == "table" and tonumber(meds.lastregen)
+        and now >= meds.lastregen and now - meds.lastregen < (tonumber(meds.timedhealth) or 0) then
+        for _, value in pairs(bhs.timedhp) do
+            if (tonumber(value) or 0) > 0 then blocked.health = true; break end
+        end
+    end
+    for pool, treatment in pairs(state.treatments) do
+        if now < treatment.until_ms then
+            blocked[pool] = true
+        elseif not blocked[pool] then
+            state.treatments[pool] = nil
+        end
+    end
+    local h, b, r = state.treatments.health, state.treatments.bleeding, state.treatments.radiation
+    if hp < CFG.hp_crit or bhs_sev == 3 or (h and hp <= h.before.hp - 0.20) then blocked.health = nil end
+    if bleed >= CFG.bleed_heavy or (b and bleed >= b.before.bleed + 0.15) then blocked.bleeding = nil end
+    if (rad >= CFG.rad_high and not live_antirad) or (r and rad >= r.before.rad + 0.20) then blocked.radiation = nil end
+    return blocked
+end
+
+function pick_item(actor)
+    actor = actor or (_G.db and _G.db.actor)
+    if not actor then return nil, nil, "no_actor", false end
+    if type(actor.alive) == "function" then
+        local ok_a, alive = pcall(actor.alive, actor)
+        if ok_a and alive == false then return nil, nil, "dead", false end
+    end
+
+    if not is_smart_enabled() then
+        local psec, pobj = get_pinned_quick(actor)
+        if psec and pobj then return psec, pobj, "manual", false end
+        return nil, nil, "manual_empty", false
+    end
+
+    local bleed, conditions = read_bleeding(actor)
+    local hp = tonumber(actor.health) or 1.0
+    local hp_tier = 0
+    if hp < CFG.hp_crit then
+        hp_tier = 3
+    elseif hp < CFG.hp_heavy then
+        hp_tier = 2
+    elseif hp < CFG.hp_low then
+        hp_tier = 1
+    end
+    local _, _, bhs_sev = get_bhs_injury_state()
+    if bhs_sev > hp_tier then
+        hp_tier = bhs_sev
+    end
+
+    local rad = tonumber(actor.radiation) or 0
+    local rad_tier = 0
+    if rad >= CFG.rad_high then
+        rad_tier = 3
+    elseif rad >= CFG.rad_mod then
+        rad_tier = 2
+    elseif rad >= CFG.rad_mild then
+        rad_tier = 1
+    end
+
+    local blocked = blocked_pools(conditions, hp, bleed, rad, bhs_sev)
+    if blocked.health then hp_tier = 0 end
+    if blocked.bleeding then bleed = 0 end
+    if blocked.radiation then rad_tier = 0 end
+    local helm_block = is_helmet_blocking(actor)
+
+    -- 1. Medium and heavy bleeding (>= 0.15) -> critical
+    if bleed >= CFG.bleed_med then
+        local sec, obj = find_first_usable(actor, LISTS.bleed_heavy, helm_block)
+        if not sec then
+            sec, obj = find_by_boost(actor, "boost_bleeding_restore", CFG.bleed_boost_min, true, helm_block, false)
+        end
+        if sec and obj then return sec, obj, "bleeding", true end
+    end
+
+    -- 2. Heavy (>= 2, critical) and medium (== 1) injury: stimpacks / medkits only (no generic boost fallback)
+    if hp_tier >= 2 then
+        local sec, obj = find_first_usable(actor, LISTS.hp_heavy, helm_block)
+        if sec and obj then return sec, obj, "health", true end
+    elseif hp_tier == 1 then
+        local sec, obj = find_first_usable(actor, LISTS.hp_med, helm_block)
+        if sec and obj then return sec, obj, "health", false end
+    end
+
+    -- 3. High radiation (rad_tier == 3, >= 0.45) -> critical, antirad items only
+    if rad_tier == 3 then
+        local sec, obj = find_first_usable(actor, LISTS.rad_high, helm_block)
+        if not sec then
+            sec, obj = find_by_boost(actor, "boost_radiation_restore", CFG.rad_mod_min, true, helm_block, true)
+        end
+        if sec and obj then return sec, obj, "radiation", true end
+    end
+
+    -- 4. Light bleeding (0.01..0.14) -> non-critical
+    if bleed >= CFG.bleed_min and bleed < CFG.bleed_med then
+        local sec, obj = find_first_usable(actor, LISTS.bleed_light, helm_block)
+        if not sec then
+            sec, obj = find_by_boost(actor, "boost_bleeding_restore", CFG.bleed_boost_min, false, helm_block, false)
+        end
+        if sec and obj then return sec, obj, "bleeding", false end
+    end
+
+    -- 5. Moderate (0.22..0.44) or mild (0.08..0.21) radiation -> non-critical
+    if rad_tier == 2 then
+        local sec, obj = find_first_usable(actor, LISTS.rad_mod, helm_block)
+        if not sec then
+            sec, obj = find_by_boost(actor, "boost_radiation_restore", CFG.rad_mod_min, true, helm_block, true)
+        end
+        if sec and obj then return sec, obj, "radiation", false end
+    elseif rad_tier == 1 then
+        local sec, obj = find_first_usable(actor, LISTS.rad_mild, helm_block)
+        if not sec then
+            sec, obj = find_by_boost(actor, "boost_radiation_restore", CFG.rad_mild_min, false, helm_block, true)
+        end
+        if sec and obj then return sec, obj, "radiation", false end
+    end
+
+    -- 6. Fatigue / overweight (power < 0.20 while overweight, sprinting, or in combat) -> non-critical
+    local power = tonumber(actor.power)
+    if not blocked.stamina and power ~= nil and power < CFG.power_low
+        and (is_actor_overweight(actor) or is_actor_sprinting() or is_in_combat())
+    then
+        local sec, obj = find_first_usable(actor, LISTS.stamina, helm_block, nil, nil, true)
+        if sec and obj then return sec, obj, "stamina", false end
+    end
+
+    -- 7. Critical thirst / hunger outside combat -> critical
+    if not is_in_combat() then
+        if not blocked.thirst and is_thirst_critical() then
+            local sec, obj = find_first_usable(actor, LISTS.thirst, helm_block, nil, nil, true)
+            if sec and obj then return sec, obj, "thirst", true end
+        end
+        if not blocked.hunger and is_hunger_critical(actor) then
+            local sec, obj = find_first_usable(actor, LISTS.hunger, helm_block, nil, nil, true)
+            if sec and obj then return sec, obj, "hunger", true end
+        end
+    end
+
+    -- 8. Healthy fallback -> pinned quick consumable from gp_qaw_patch
+    local psec, pobj = get_pinned_quick(actor)
+    if psec and pobj then
+        for name in pairs(blocked) do
+            if belongs(psec, pools[name], bhs_medicine(psec)) then return nil, nil, "suppressed", false end
+        end
+        return psec, pobj, "pinned", false
+    end
+    return nil, nil, "empty", false
+end
+
+function use_quick(actor)
+    if is_use_anim_busy() then
+        return "busy"
+    end
+    actor = actor or (_G.db and _G.db.actor)
+    local sec, obj, reason = pick_item(actor)
+    local pinned = reason == "manual" or reason == "pinned" or reason == "manual_empty" or reason == "empty"
+    if pinned then
+        local qaw = rawget(_G, "gp_qaw_patch")
+        if type(qaw) == "table" and type(qaw.quick_use) == "function" then
+            -- The wheel acknowledges even a cancelled FDDA request. The
+            -- real actor_on_item_use is the only confirmation on this path.
+            local ok, res = pcall(qaw.quick_use)
+            refresh_hud(true)
+            return ok and tostring(res or "quick_used") or "quick_error"
+        end
+    end
+    if not obj or not actor then return "quick_empty" end
+    local target = pick_lowest_uses_obj(actor, sec, obj)
+    local pending = {sec = sec, before = vital_snapshot(actor)}
+    local previous = state.pending_use
+    state.pending_use = pending
+    local ok, how = eat_item(actor, target)
+    state.pending_use = previous
+    -- In vanilla, actor:eat can raise the callback synchronously. Count it
+    -- once. FDDA may postpone or cancel consumption after intercepting it.
+    if ok and how == "used" and not pending.confirmed then
+        remember_use(actor, sec, pending.before)
+    end
+    refresh_hud(true)
+    if not ok then return pinned and "quick_error" or "smart_error" end
+    local prefix = (how == "intercepted") and "smart_intercepted:" or "smart_used:"
+    return prefix .. reason .. ":" .. tostring(sec)
+end
+
+-- ---------------------------------------------------------------------------
+-- 1-to-1 HUD icon beside Overweight (actor_status.HUD / vanilla fallback)
+-- ---------------------------------------------------------------------------
+
+local function has_alticons_texture()
+    if state.use_alticons ~= nil then return state.use_alticons end
+    if type(_G.getFS) == "function" then
+        local ok, fs = pcall(_G.getFS)
+        if ok and fs and type(fs.exist) == "function" then
+            local ok_e, ex = pcall(fs.exist, fs, "$game_textures$", "ui\\alticons\\bg1.dds")
+            if ok_e and ex ~= nil then
+                state.use_alticons = true
+                return true
+            end
+        end
+    end
+    if rawget(_G, "alticons") ~= nil then
+        state.use_alticons = true
+        return true
+    end
+    state.use_alticons = false
+    return false
+end
+
+function get_lb_button_label()
+    local fam = nil
+    local br = rawget(_G, "gp_bridge")
+    if type(br) == "table" and type(br.get_glyph_override) == "function" then
+        local ok, ov = pcall(br.get_glyph_override)
+        if ok and type(ov) == "string" and ov ~= "" and string.lower(ov) ~= "auto" then
+            fam = string.lower(ov)
+        end
+    end
+    if not fam then
+        local ic = rawget(_G, "gp_icons")
+        if type(ic) == "table" then
+            local fn = type(ic.get_effective_set) == "function" and ic.get_effective_set
+                or (type(ic.set) == "function" and ic.set or nil)
+            if fn then
+                local ok, s = pcall(fn)
+                if ok and type(s) == "string" and s ~= "" then
+                    fam = string.lower(s)
+                end
+            end
+        end
+    end
+    if not fam and type(br) == "table" and type(br.get_active_glyph_family) == "function" then
+        local ok, f = pcall(br.get_active_glyph_family)
+        if ok and type(f) == "string" and f ~= "" then fam = string.lower(f) end
+    end
+    if not fam and _G.game and type(_G.game.get_gamepad_glyph_family) == "function" then
+        local ok, f = pcall(_G.game.get_gamepad_glyph_family)
+        if ok and type(f) == "string" and f ~= "" then fam = string.lower(f) end
+    end
+    fam = fam or "xbox"
+    local fam_key = "xbox"
+    if fam == "playstation" or fam == "ps" or fam == "sony" or fam == "dualsense" or fam == "dualshock" then
+        fam_key = "ps"
+    elseif fam == "nintendo" or fam == "switch" or fam == "nx" then
+        fam_key = "nintendo"
+    end
+    local btn = "LB"
+    local fld = rawget(_G, "gp_field")
+    if type(fld) == "table" and type(fld.get_bound_button) == "function" then
+        local ok_b, b = pcall(fld.get_bound_button, "QuickBoltOrSlot", "LB")
+        if ok_b and type(b) == "string" and b ~= "" then
+            btn = string.upper(b)
+        end
+    end
+    local BTN_LABELS = {
+        LB = { xbox = "LB", ps = "L1", nintendo = "L" },
+        LSHOULDER = { xbox = "LB", ps = "L1", nintendo = "L" },
+        L1 = { xbox = "LB", ps = "L1", nintendo = "L" },
+        L = { xbox = "LB", ps = "L1", nintendo = "L" },
+        RB = { xbox = "RB", ps = "R1", nintendo = "R" },
+        RSHOULDER = { xbox = "RB", ps = "R1", nintendo = "R" },
+        R1 = { xbox = "RB", ps = "R1", nintendo = "R" },
+        R = { xbox = "RB", ps = "R1", nintendo = "R" },
+        LT = { xbox = "LT", ps = "L2", nintendo = "ZL" },
+        LTRIGGER = { xbox = "LT", ps = "L2", nintendo = "ZL" },
+        L2 = { xbox = "LT", ps = "L2", nintendo = "ZL" },
+        ZL = { xbox = "LT", ps = "L2", nintendo = "ZL" },
+        RT = { xbox = "RT", ps = "R2", nintendo = "ZR" },
+        RTRIGGER = { xbox = "RT", ps = "R2", nintendo = "ZR" },
+        R2 = { xbox = "RT", ps = "R2", nintendo = "ZR" },
+        ZR = { xbox = "RT", ps = "R2", nintendo = "ZR" },
+        A = { xbox = "A", ps = "X", nintendo = "B" },
+        CROSS = { xbox = "A", ps = "X", nintendo = "B" },
+        SOUTH = { xbox = "A", ps = "X", nintendo = "B" },
+        B = { xbox = "B", ps = "O", nintendo = "A" },
+        CIRCLE = { xbox = "B", ps = "O", nintendo = "A" },
+        EAST = { xbox = "B", ps = "O", nintendo = "A" },
+        X = { xbox = "X", ps = "[]", nintendo = "Y" },
+        SQUARE = { xbox = "X", ps = "[]", nintendo = "Y" },
+        WEST = { xbox = "X", ps = "[]", nintendo = "Y" },
+        Y = { xbox = "Y", ps = "^", nintendo = "X" },
+        TRIANGLE = { xbox = "Y", ps = "^", nintendo = "X" },
+        NORTH = { xbox = "Y", ps = "^", nintendo = "X" },
+        LS = { xbox = "LS", ps = "L3", nintendo = "L3" },
+        L3 = { xbox = "LS", ps = "L3", nintendo = "L3" },
+        LSTICK = { xbox = "LS", ps = "L3", nintendo = "L3" },
+        RS = { xbox = "RS", ps = "R3", nintendo = "R3" },
+        R3 = { xbox = "RS", ps = "R3", nintendo = "R3" },
+        RSTICK = { xbox = "RS", ps = "R3", nintendo = "R3" },
+    }
+    local mapped = BTN_LABELS[btn]
+    if mapped then return mapped[fam_key] or btn end
+    return btn
+end
+
+function get_item_icon_spec(sec)
+    ensure_caches()
+    local hit = sec and state.icon_cache[sec] or nil
+    if hit then
+        return hit[1], hit[2], hit[3], hit[4], hit[5], hit[6], hit[7]
+    end
+    local tex = sys_string(sec, "icons_texture", "ui\\ui_icon_equipment") or "ui\\ui_icon_equipment"
+    local gx = sys_float(sec, "inv_grid_x", 0) or 0
+    local gy = sys_float(sec, "inv_grid_y", 0) or 0
+    local gw = math.max(1, sys_float(sec, "inv_grid_width", 1) or 1)
+    local gh = math.max(1, sys_float(sec, "inv_grid_height", 1) or 1)
+    local spec = { tex, gx * 50, gy * 50, (gx + gw) * 50, (gy + gh) * 50, gw, gh }
+    if sec then state.icon_cache[sec] = spec end
+    return spec[1], spec[2], spec[3], spec[4], spec[5], spec[6], spec[7]
+end
+
+local FONT_SCALE_TIERS = {
+    { max_scale = 0.85, candidates = { { "GetFontSmall", "small" }, { "GetFontLetterica16Russian", "letterica16" } } },
+    { max_scale = 1.12, candidates = { { "GetFontLetterica16Russian", "letterica16" }, { "GetFontSmall", "small" } } },
+    { max_scale = 1.45, candidates = { { "GetFontLetterica18Russian", "letterica18" }, { "GetFontLetterica16Russian", "letterica16" }, { "GetFontSmall", "small" } } },
+    { max_scale = 999,  candidates = { { "GetFontLetterica25", "letterica25" }, { "GetFontGraffiti22Russian", "graffiti22" }, { "GetFontLetterica18Russian", "letterica18" }, { "GetFontLetterica16Russian", "letterica16" }, { "GetFontSmall", "small" } } },
+}
+
+local function get_dart_status_scale()
+    local dm = rawget(_G, "dart_module")
+    if type(dm) == "table" and type(dm.config) == "function" then
+        local ok, cfg = pcall(dm.config, "statusIcons")
+        if ok and type(cfg) == "table" then
+            local s = tonumber(cfg.scale)
+            if s and s > 0 then
+                return s
+            end
+        end
+    end
+    local mcm = rawget(_G, "ui_mcm")
+    if type(mcm) == "table" and type(mcm.get) == "function" then
+        local ok, val = pcall(mcm.get, "dart/dart_statusIcons/scale")
+        if ok then
+            local s = tonumber(val)
+            if s and s > 0 then
+                return s
+            end
+        end
+    end
+    local dc = rawget(_G, "dart_core")
+    if type(dc) == "table" and type(dc.config) == "table" and type(dc.config.statusIcons) == "table" then
+        local s = tonumber(dc.config.statusIcons.scale)
+        if s and s > 0 then
+            return s
+        end
+    end
+    return 1
+end
+
+local function get_hud_scale(h)
+    local nh = tonumber(h)
+    local has_dart = (rawget(_G, "dart_core") ~= nil) or (rawget(_G, "dart_module") ~= nil)
+    if not has_dart and nh and nh >= 36 and nh <= 46 then
+        return math.max(0.4, get_dart_status_scale())
+    end
+    if nh and nh > 0 then
+        return math.max(0.4, nh / 29)
+    end
+    return math.max(0.4, get_dart_status_scale())
+end
+
+local function pick_label_font(scale)
+    local s = tonumber(scale) or 1
+    local candidates = FONT_SCALE_TIERS[#FONT_SCALE_TIERS].candidates
+    for i = 1, #FONT_SCALE_TIERS do
+        if s < FONT_SCALE_TIERS[i].max_scale then
+            candidates = FONT_SCALE_TIERS[i].candidates
+            break
+        end
+    end
+    for i = 1, #candidates do
+        local fn = rawget(_G, candidates[i][1])
+        if type(fn) == "function" then
+            local ok, f = pcall(fn)
+            if ok and f ~= nil then
+                return f, candidates[i][2]
+            end
+        end
+    end
+    return nil, nil
+end
+
+function compute_hud_rect()
+    local as = rawget(_G, "actor_status")
+    local ah = (type(as) == "table") and as.HUD or nil
+    local ah_shown = true
+    if ah and ah.dialog and type(ah.dialog.IsShown) == "function" then
+        local ok_ds, ds = pcall(ah.dialog.IsShown, ah.dialog)
+        if ok_ds and ds == false then ah_shown = false end
+    end
+    if ah_shown and ah and type(ah.slot) == "table" and ah.dialog and type(ah.dialog.GetWndPos) == "function" then
+        local ok_d, dpos = pcall(ah.dialog.GetWndPos, ah.dialog)
+        if ok_d and dpos then
+            local dx = tonumber(dpos.x) or 0
+            local dy = tonumber(dpos.y) or 0
+            local w = tonumber(ah.W) or 0
+            local h = 0
+            local gap = tonumber(ah.offset) or 3
+            local first_x, first_y = nil, nil
+            local right_x, right_y = nil, nil
+            local live_w, live_h = nil, nil
+            local fallback_w, fallback_h = nil, nil
+            for i = 1, 20 do
+                local sl = ah.slot[i]
+                if not sl then break end
+                local ic = sl.back_s or sl.icon_s or sl.bg or sl.icon
+                if ic and type(ic.GetWidth) == "function" then
+                    local ok_w, iw = pcall(ic.GetWidth, ic)
+                    local ok_h, ih = pcall(ic.GetHeight, ic)
+                    local cw = (ok_w and tonumber(iw) and tonumber(iw) > 4) and tonumber(iw) or nil
+                    local ch = (ok_h and tonumber(ih) and tonumber(ih) > 4) and tonumber(ih) or nil
+                    if cw and not fallback_w then fallback_w = cw end
+                    if ch and not fallback_h then fallback_h = ch end
+                    local ok_p, ip = pcall(ic.GetWndPos, ic)
+                    if ok_p and ip then
+                        local ax = dx + (tonumber(ip.x) or 0)
+                        local ay = dy + (tonumber(ip.y) or 0)
+                        if first_x == nil then first_x, first_y = ax, ay end
+                        local shown = false
+                        if type(ic.IsShown) == "function" then
+                            local ok_s, sh = pcall(ic.IsShown, ic)
+                            shown = (ok_s and sh == true)
+                        end
+                        if not shown and sl.icon_s and not rawequal(sl.icon_s, ic) and type(sl.icon_s.IsShown) == "function" then
+                            local ok_s, sh = pcall(sl.icon_s.IsShown, sl.icon_s)
+                            shown = (ok_s and sh == true)
+                        end
+                        if not shown and sl.bg and not rawequal(sl.bg, ic) and type(sl.bg.IsShown) == "function" then
+                            local ok_s, sh = pcall(sl.bg.IsShown, sl.bg)
+                            shown = (ok_s and sh == true)
+                        end
+                        if shown then
+                            if cw and not live_w then live_w = cw end
+                            if ch and not live_h then live_h = ch end
+                            local rx = ax + (cw or live_w or fallback_w or w)
+                            if right_x == nil or rx > right_x then
+                                right_x = rx
+                                right_y = ay
+                            end
+                        end
+                    end
+                end
+            end
+            live_w = live_w or fallback_w
+            live_h = live_h or fallback_h
+            if live_w then w = live_w end
+            if live_h then h = live_h end
+            if w <= 0 then w = 24 end
+            if h <= 0 then h = 29 end
+            if right_x ~= nil then
+                return right_x + gap, right_y, w, h
+            elseif first_x ~= nil then
+                return first_x, first_y, w, h
+            end
+        end
+    end
+    local ratio = 0.75
+    if type(_G.device) == "function" then
+        local ok_d, dev = pcall(_G.device)
+        if ok_d and dev and tonumber(dev.width) and tonumber(dev.height) and dev.height > 0 then
+            ratio = (1024 / 768) / (dev.width / dev.height)
+        end
+    end
+    local bhs_layout = nil
+    local fp = rawget(_G, "gp_ui_fingerprint")
+    if type(fp) == "table" and type(fp.resolve_screen_profile) == "function" then
+        local ok_p, prof = pcall(fp.resolve_screen_profile, "hud")
+        if ok_p and type(prof) == "table" and type(prof.spec) == "table" then
+            bhs_layout = prof.spec.bhs_layout
+        end
+    end
+    local dart_scale = get_dart_status_scale()
+    local h = 29 * dart_scale
+    local w = math.max(12, math.floor(h * ratio + 0.5))
+    -- In vanilla Anomaly, health/stamina bars occupy x=12..150, y=728..755.
+    -- Place widget cleanly to the right (x=174, y=726), or x=228 for horizontal BHS layouts (EFP 4.x).
+    local fx = (bhs_layout == "horizontal") and 228 or 174
+    return fx, 726, w, h
+end
+
+function should_show_hud()
+    local actor = _G.db and _G.db.actor
+    if not actor then return false end
+    if type(actor.alive) == "function" then
+        local ok_a, alive = pcall(actor.alive, actor)
+        if ok_a and alive == false then return false end
+    end
+    if _G.game and type(_G.game.is_gamepad_active_source) == "function" then
+        local ok_g, gp = pcall(_G.game.is_gamepad_active_source)
+        if ok_g and gp ~= true then return false end
+    end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.detect_active_ui_context) == "function" then
+        local ok_c, ctx = pcall(ub.detect_active_ui_context)
+        if ok_c and ctx ~= nil and ctx ~= "world" then return false end
+    end
+    if _G.gp_wheel and type(_G.gp_wheel.is_open) == "function" then
+        local ok_w, wo = pcall(_G.gp_wheel.is_open)
+        if ok_w and wo == true then return false end
+    end
+    if _G.level and type(_G.level.main_input_receiver) == "function" then
+        local ok_r, rcv = pcall(_G.level.main_input_receiver)
+        if ok_r and rcv ~= nil then return false end
+    end
+    return true
+end
+
+if type(_G.class) == "function" and _G.CUIScriptWnd then
+    class "UIGpSmartQuickHud" (CUIScriptWnd)
+    function UIGpSmartQuickHud:__init() super()
+        if self.SetWndRect then
+            local r = safe_frect(0, 0, 1024, 768)
+            if r then pcall(self.SetWndRect, self, r) end
+        end
+        if self.SetAutoDelete then pcall(self.SetAutoDelete, self, false) end
+    end
+end
+
+local function in_coroutine()
+    return coroutine and type(coroutine.running) == "function" and coroutine.running() ~= nil
+end
+
+local function ensure_hud()
+    if state.hud ~= nil then return state.hud end
+    if in_coroutine() then
+        state.pending_hud_refresh = true
+        return nil
+    end
+    if not is_ctor(_G.CUIStatic) and not is_ctor(_G.CScriptXmlInit) then return nil end
+    local root_ctor = UIGpSmartQuickHud or _G.UIGpSmartQuickHud
+        or (is_ctor(_G.CUIScriptWnd) and _G.CUIScriptWnd or _G.CUIWindow)
+    if not is_ctor(root_ctor) then return nil end
+    local ok, root = pcall(root_ctor)
+    if not ok or not root then return nil end
+    if type(root.SetAutoDelete) == "function" then pcall(root.SetAutoDelete, root, false) end
+    if type(root.SetWndPos) == "function" then
+        local vp = safe_vec2(0, 0)
+        if vp then pcall(root.SetWndPos, root, vp) end
+    end
+    if type(root.SetWndSize) == "function" then
+        local vs = safe_vec2(1024, 768)
+        if vs then pcall(root.SetWndSize, root, vs) end
+    end
+    if type(root.SetWndRect) == "function" then
+        local vr = safe_frect(0, 0, 1024, 768)
+        if vr then pcall(root.SetWndRect, root, vr) end
+    end
+
+    local frame, item, label = nil, nil, nil
+    if is_ctor(_G.CScriptXmlInit) then
+        local ok_x, xml = pcall(_G.CScriptXmlInit)
+        if ok_x and xml and type(xml.ParseFile) == "function" then
+            local ok_p = pcall(xml.ParseFile, xml, "ui_gp_smart_lb.xml")
+            if ok_p then
+                if type(xml.InitStatic) == "function" then
+                    local ok_f, rf = pcall(xml.InitStatic, xml, "frame", root)
+                    if ok_f and rf then frame = rf end
+                    local ok_i, ri = pcall(xml.InitStatic, xml, "item", root)
+                    if ok_i and ri then item = ri end
+                end
+                if type(xml.InitTextWnd) == "function" then
+                    local ok_l, rl = pcall(xml.InitTextWnd, xml, "label", root)
+                    if ok_l and rl then label = rl end
+                elseif type(xml.InitStatic) == "function" then
+                    local ok_l, rl = pcall(xml.InitStatic, xml, "label", root)
+                    if ok_l and rl then label = rl end
+                end
+            end
+        end
+    end
+    if not (frame and item and label) then
+        if not is_ctor(_G.CUIStatic) then return nil end
+        if not frame then
+            frame = _G.CUIStatic()
+            if type(frame.SetAutoDelete) == "function" then pcall(frame.SetAutoDelete, frame, true) end
+            pcall(root.AttachChild, root, frame)
+        end
+        if not item then
+            item = _G.CUIStatic()
+            if type(item.SetAutoDelete) == "function" then pcall(item.SetAutoDelete, item, true) end
+            pcall(root.AttachChild, root, item)
+        end
+        if not label then
+            label = _G.CUIStatic()
+            if type(label.SetAutoDelete) == "function" then pcall(label.SetAutoDelete, label, true) end
+            pcall(root.AttachChild, root, label)
+        end
+    end
+
+    local frame_tex = has_alticons_texture() and "ui\\alticons\\bg1" or "ui\\ui_gp_smart_lb_frame"
+    pcall(frame.InitTexture, frame, frame_tex)
+    pcall(frame.SetStretchTexture, frame, true)
+    if type(_G.GetARGB) == "function" and type(frame.SetTextureColor) == "function" then
+        pcall(frame.SetTextureColor, frame, _G.GetARGB(255, 245, 245, 240))
+    end
+    pcall(item.SetStretchTexture, item, true)
+    local white_col = (type(_G.GetARGB) == "function") and _G.GetARGB(255, 245, 245, 240) or nil
+    local label_font = (type(_G.GetFontLetterica16Russian) == "function") and _G.GetFontLetterica16Russian()
+        or ((type(_G.GetFontSmall) == "function") and _G.GetFontSmall() or nil)
+    if label_font and type(label.SetFont) == "function" then pcall(label.SetFont, label, label_font) end
+    if white_col and type(label.SetTextColor) == "function" then pcall(label.SetTextColor, label, white_col) end
+    if type(label.SetTextAlignment) == "function" then pcall(label.SetTextAlignment, label, 2) end
+    if type(label.SetVTextAlignment) == "function" then pcall(label.SetVTextAlignment, label, 1) end
+    if type(label.TextControl) == "function" then
+        local ok_tc, tc = pcall(label.TextControl, label)
+        if ok_tc and tc then
+            if label_font and type(tc.SetFont) == "function" then
+                pcall(tc.SetFont, tc, label_font)
+            end
+            if white_col and type(tc.SetTextColor) == "function" then
+                pcall(tc.SetTextColor, tc, white_col)
+            end
+            if type(tc.SetTextAlignment) == "function" then
+                pcall(tc.SetTextAlignment, tc, 2)
+            end
+            if type(tc.SetVTextAlignment) == "function" then
+                pcall(tc.SetVTextAlignment, tc, 1)
+            end
+        end
+    end
+
+    state.hud = { root = root, frame = frame, item = item, label = label, frame_tex = frame_tex }
+    return state.hud
+end
+
+local function set_hud_visible(vis)
+    state.visible = (vis == true)
+    local h = state.hud
+    if not h or not h.root then return end
+    if state.visible then
+        if not state.hud_attached then
+            if _G.level and type(_G.level.add_dialog_to_render) == "function" then
+                pcall(_G.level.add_dialog_to_render, h.root)
+                state.hud_attached = true
+                state.hud_via_level = true
+            elseif type(_G.get_hud) == "function" then
+                local ok_h, gh = pcall(_G.get_hud)
+                if ok_h and gh and type(gh.AddDialogToRender) == "function" then
+                    pcall(gh.AddDialogToRender, gh, h.root)
+                    state.hud_attached = true
+                    state.hud_via_level = false
+                end
+            end
+        end
+        if type(h.frame.Show) == "function" then pcall(h.frame.Show, h.frame, true) end
+        if type(h.item.Show) == "function" then pcall(h.item.Show, h.item, true) end
+        if type(h.label.Show) == "function" then pcall(h.label.Show, h.label, true) end
+        if type(h.root.Show) == "function" then pcall(h.root.Show, h.root, true) end
+    else
+        if type(h.frame.Show) == "function" then pcall(h.frame.Show, h.frame, false) end
+        if type(h.item.Show) == "function" then pcall(h.item.Show, h.item, false) end
+        if type(h.label.Show) == "function" then pcall(h.label.Show, h.label, false) end
+        if type(h.root.Show) == "function" then pcall(h.root.Show, h.root, false) end
+        if state.hud_attached then
+            if state.hud_via_level and _G.level and type(_G.level.remove_dialog_to_render) == "function" then
+                pcall(_G.level.remove_dialog_to_render, h.root)
+            elseif type(_G.get_hud) == "function" then
+                local ok_h, gh = pcall(_G.get_hud)
+                if ok_h and gh and type(gh.RemoveDialogToRender) == "function" then
+                    pcall(gh.RemoveDialogToRender, gh, h.root)
+                end
+            end
+            state.hud_attached = false
+            state.hud_via_level = false
+        end
+    end
+end
+
+function refresh_hud(force)
+    local t = now_ms()
+    if not force and state.last_refresh_ms > 0 and t >= state.last_refresh_ms and (t - state.last_refresh_ms) < CFG.hud_period_ms then
+        return state.visible
+    end
+    state.last_refresh_ms = t
+
+    if not should_show_hud() then
+        state.last_sec = nil
+        state.last_reason = nil
+        state.last_critical = false
+        set_hud_visible(false)
+        return false
+    end
+
+    local sec, obj, reason, is_critical = pick_item()
+    if not sec or not obj or reason == "pinned" then
+        state.last_sec = nil
+        state.last_reason = reason
+        state.last_critical = false
+        set_hud_visible(false)
+        return false
+    end
+
+    local x, y, w, h = compute_hud_rect()
+    if not x or not y or not w or not h then
+        set_hud_visible(false)
+        return false
+    end
+    local lbl = get_lb_button_label()
+    state.last_sec = sec
+    state.last_reason = reason
+    state.last_critical = (is_critical == true)
+    state.last_label = lbl
+    local lr = state.last_rect
+    if lr then
+        lr.x, lr.y, lr.w, lr.h = x, y, w, h
+    else
+        state.last_rect = { x = x, y = y, w = w, h = h }
+    end
+
+    local ui = ensure_hud()
+    if ui then
+        local crit = (is_critical == true)
+        if ui.last_critical ~= crit and type(_G.GetARGB) == "function" and type(ui.frame.SetTextureColor) == "function" then
+            local col = crit and _G.GetARGB(255, 255, 50, 50) or _G.GetARGB(255, 255, 255, 255)
+            pcall(ui.frame.SetTextureColor, ui.frame, col)
+            ui.last_critical = crit
+        end
+        local geom_changed = (ui.last_x ~= x or ui.last_y ~= y or ui.last_w ~= w or ui.last_h ~= h)
+        if geom_changed and type(ui.frame.SetWndPos) == "function" then
+            local vp = safe_vec2(x, y)
+            if vp then pcall(ui.frame.SetWndPos, ui.frame, vp) end
+            local vs = safe_vec2(w, h)
+            if vs then pcall(ui.frame.SetWndSize, ui.frame, vs) end
+        end
+
+        local tex, x1, y1, x2, y2, gw, gh = get_item_icon_spec(sec)
+        if ui.last_tex ~= tex then
+            pcall(ui.item.InitTexture, ui.item, tex)
+            pcall(ui.item.SetStretchTexture, ui.item, true)
+            ui.last_tex = tex
+        end
+        if ui.last_x1 ~= x1 or ui.last_y1 ~= y1 or ui.last_x2 ~= x2 or ui.last_y2 ~= y2 then
+            if type(ui.item.SetTextureRect) == "function" then
+                local vr = safe_frect(x1, y1, x2, y2)
+                if vr then pcall(ui.item.SetTextureRect, ui.item, vr) end
+            end
+            ui.last_x1, ui.last_y1, ui.last_x2, ui.last_y2 = x1, y1, x2, y2
+        end
+
+        -- Fit item inside 2..3 unit frame margin preserving gw/gh aspect with widescreen kx correction
+        local kx = 0.75
+        if type(_G.device) == "function" then
+            local ok_d, dev = pcall(_G.device)
+            if ok_d and dev and tonumber(dev.width) and tonumber(dev.height) and dev.height > 0 then
+                kx = (1024 / 768) / (dev.width / dev.height)
+            end
+        end
+        if geom_changed or ui.last_gw ~= gw or ui.last_gh ~= gh or ui.last_kx ~= kx then
+            local pad_x = math.max(3, math.floor(w * 0.16 + 0.5))
+            local pad_y = math.max(3, math.floor(h * 0.16 + 0.5))
+            local inner_w = math.max(4, w - pad_x * 2)
+            local inner_h = math.max(4, h - pad_y * 2)
+            local ui_aspect = ((gw > 0 and gh > 0) and (gw / gh) or 1) * kx
+            local iw, ih
+            if inner_w / inner_h > ui_aspect then
+                ih = inner_h
+                iw = ih * ui_aspect
+            else
+                iw = inner_w
+                ih = iw / ui_aspect
+            end
+            local ix = x + (w - iw) * 0.5
+            local iy = y + (h - ih) * 0.5
+            if type(ui.item.SetWndPos) == "function" then
+                local vp = safe_vec2(ix, iy)
+                if vp then pcall(ui.item.SetWndPos, ui.item, vp) end
+                local vs = safe_vec2(iw, ih)
+                if vs then pcall(ui.item.SetWndSize, ui.item, vs) end
+            end
+            ui.last_gw, ui.last_gh, ui.last_kx = gw, gh, kx
+        end
+
+        -- White LB / L1 text strictly above the frame, scaled proportionally with DART status icons
+        local hud_scale = get_hud_scale(h)
+        local extra_w = math.floor(12 * hud_scale + 0.5)
+        local lw = w + extra_w
+        local lh = math.max(10, math.floor(16 * hud_scale + 0.5))
+        local lx = x - extra_w * 0.5
+        local ly = y - lh - math.max(1, math.floor(1 * hud_scale + 0.5))
+        local lbl_changed = (ui.last_lbl ~= lbl)
+        local font_obj, font_key = pick_label_font(hud_scale)
+        local font_changed = (font_obj ~= nil and ui.last_font_key ~= font_key)
+        local label_geom_changed = geom_changed or (ui.last_scale ~= hud_scale)
+        if label_geom_changed and type(ui.label.SetWndPos) == "function" then
+            local vp = safe_vec2(lx, ly)
+            if vp then pcall(ui.label.SetWndPos, ui.label, vp) end
+            local vs = safe_vec2(lw, lh)
+            if vs then pcall(ui.label.SetWndSize, ui.label, vs) end
+        end
+        if font_changed and type(ui.label.SetFont) == "function" then
+            pcall(ui.label.SetFont, ui.label, font_obj)
+        end
+        if lbl_changed and type(ui.label.SetText) == "function" then
+            pcall(ui.label.SetText, ui.label, lbl)
+        end
+        if (label_geom_changed or lbl_changed or font_changed) and type(ui.label.TextControl) == "function" then
+            local ok_tc, tc = pcall(ui.label.TextControl, ui.label)
+            if ok_tc and tc then
+                if label_geom_changed and type(tc.SetWndSize) == "function" then
+                    local vs = safe_vec2(lw, lh)
+                    if vs then pcall(tc.SetWndSize, tc, vs) end
+                end
+                if font_changed and type(tc.SetFont) == "function" then
+                    pcall(tc.SetFont, tc, font_obj)
+                end
+                if type(tc.SetTextAlignment) == "function" then
+                    pcall(tc.SetTextAlignment, tc, 2)
+                end
+                if type(tc.SetVTextAlignment) == "function" then
+                    pcall(tc.SetVTextAlignment, tc, 1)
+                end
+                if lbl_changed and type(tc.SetText) == "function" then
+                    pcall(tc.SetText, tc, lbl)
+                end
+            end
+        end
+        state.last_scale = hud_scale
+        local llr = state.last_label_rect
+        if llr then
+            llr.x, llr.y, llr.w, llr.h, llr.font = lx, ly, lw, lh, font_key
+        else
+            state.last_label_rect = { x = lx, y = ly, w = lw, h = lh, font = font_key }
+        end
+        ui.last_x, ui.last_y, ui.last_w, ui.last_h = x, y, w, h
+        ui.last_scale = hud_scale
+        ui.last_lbl = lbl
+        if font_changed then ui.last_font_key = font_key end
+    end
+
+    set_hud_visible(true)
+    return true
+end
+
+function destroy_hud()
+    if state.hud and state.hud.root and state.hud_attached then
+        if state.hud_via_level and _G.level and type(_G.level.remove_dialog_to_render) == "function" then
+            pcall(_G.level.remove_dialog_to_render, state.hud.root)
+        elseif type(_G.get_hud) == "function" then
+            local ok_h, h = pcall(_G.get_hud)
+            if ok_h and h and type(h.RemoveDialogToRender) == "function" then
+                pcall(h.RemoveDialogToRender, h, state.hud.root)
+            end
+        end
+    end
+    state.hud = nil
+    state.hud_attached = false
+    state.hud_via_level = false
+    state.visible = false
+end
+
+function tick()
+    if state.pending_hud_refresh and not in_coroutine() then
+        state.pending_hud_refresh = false
+        return refresh_hud(true)
+    end
+    return refresh_hud(false)
+end
+
+local function on_item_use(obj, sec)
+    if type(sec) ~= "string" and obj and type(obj.section) == "function" then
+        local ok, section = pcall(obj.section, obj)
+        if ok then sec = section end
+    end
+    if sec == "items_anm_dummy" then return end
+    local pending = state.pending_use
+    if pending and sec == pending.sec then pending.confirmed = true end
+    remember_use(_G.db and _G.db.actor, sec, pending and sec == pending.sec and pending.before)
+    if in_coroutine() and state.hud == nil then
+        state.pending_hud_refresh = true
+        return false
+    end
+    return refresh_hud(true)
+end
+
+local function on_actor_exit()
+    state.pending_use = nil
+    state.pending_hud_refresh = false
+    state.treatments = {}
+    return destroy_hud()
+end
+
+function on_inventory_changed()
+    if in_coroutine() and state.hud == nil then
+        state.pending_hud_refresh = true
+        return false
+    end
+    return refresh_hud(true)
+end
+
+function on_source_changed()
+    return refresh_hud(true)
+end
+
+function on_dart_post_refresh()
+    state.last_refresh_ms = 0
+    local res = refresh_hud(true)
+    state.last_refresh_ms = 0
+    return res
+end
+
+function on_screen_resolution_changed()
+    return on_dart_post_refresh()
+end
+
+function on_mcm_option_change()
+    state.option_synced = false
+    state.last_refresh_ms = 0
+    local res = refresh_hud(true)
+    state.last_refresh_ms = 0
+    return res
+end
+
+function get_state()
+    return {
+        smart_enabled   = is_smart_enabled(),
+        visible         = state.visible,
+        section         = state.last_sec,
+        reason          = state.last_reason,
+        is_critical     = (state.last_critical == true),
+        label           = state.last_label,
+        rect            = state.last_rect,
+        label_rect      = state.last_label_rect,
+        hud_scale       = state.last_scale,
+        last_refresh_ms = state.last_refresh_ms,
+        frame_tex       = state.hud and state.hud.frame_tex or (has_alticons_texture() and "ui\\alticons\\bg1" or "ui\\ui_gp_smart_lb_frame"),
+    }
+end
+
+function reset_for_test()
+    on_actor_exit()
+    state.smart_enabled = true
+    state.option_synced = false
+    state.pending_hud_refresh = false
+    state.last_refresh_ms = 0
+    state.last_sec = nil
+    state.last_reason = nil
+    state.last_critical = false
+    state.last_label = nil
+    state.last_rect = nil
+    state.last_label_rect = nil
+    state.last_scale = nil
+    state.use_alticons = nil
+    state.callbacks_ready = false
+    state.boost_cache = {}
+    state.icon_cache = {}
+    state._cache_ini = nil
+    state._cache_sys = nil
+    state._cache_anim = nil
+    state.anim_ini = nil
+    state.anim_ini_tried = false
+    scan.actor = nil
+    scan.param_name = nil
+    scan.best_sec = nil
+    scan.best_obj = nil
+    scan.target_sec = nil
+    scan.min_uses = nil
+    scan.min_obj = nil
+end
+
+function on_game_start()
+    if state.callbacks_ready or type(_G.RegisterScriptCallback) ~= "function" then
+        return false
+    end
+    pcall(_G.RegisterScriptCallback, "actor_on_update", tick)
+    pcall(_G.RegisterScriptCallback, "actor_on_item_use", on_item_use)
+    pcall(_G.RegisterScriptCallback, "actor_on_item_take", on_inventory_changed)
+    pcall(_G.RegisterScriptCallback, "actor_on_item_drop", on_inventory_changed)
+    pcall(_G.RegisterScriptCallback, "actor_on_before_death", on_actor_exit)
+    pcall(_G.RegisterScriptCallback, "actor_on_net_destroy", on_actor_exit)
+    pcall(_G.RegisterScriptCallback, "on_before_level_changing", on_actor_exit)
+    pcall(_G.RegisterScriptCallback, "on_option_change", on_mcm_option_change)
+    pcall(_G.RegisterScriptCallback, "on_screen_resolution_changed", on_screen_resolution_changed)
+    if rawget(_G, "dart_core") ~= nil then
+        pcall(_G.RegisterScriptCallback, "on_dart_post_refresh", on_dart_post_refresh)
+    end
+    local br = rawget(_G, "gp_bridge")
+    if type(br) == "table" and type(br.register_source_listener) == "function" then
+        pcall(br.register_source_listener, "gp_smart_quick", on_source_changed)
+    end
+    state.callbacks_ready = true
+    return true
+end

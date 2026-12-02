@@ -197,6 +197,10 @@ end
 -- -----------------------------------------------------------------------------
 -- 2. Shared Modal & Cell Container Utilities
 -- -----------------------------------------------------------------------------
+local function is_modal_message_box_shown(dlg)
+    return is_wnd_shown(safe_get(dlg, "message_box")) or is_wnd_shown(safe_get(dlg, "msg_box"))
+end
+
 function handle_modal_message_box(dlg, is_confirm)
     local mb = safe_get(dlg, "message_box")
     if not is_wnd_shown(mb) then
@@ -411,7 +415,7 @@ function exec_btn_confirm()
     if kind == "none" then
         return false
     end
-    if handle_modal_message_box(gui, true) then
+    if is_modal_message_box_shown(gui) then
         return true
     end
     if kind == "trade" then
@@ -423,10 +427,6 @@ function exec_btn_confirm()
         activate_cc_cell(gui, cc, state.trade_panel, state.trade_cell_idx)
         state.last_action = "trade_select:" .. tostring(state.trade_panel) .. ":" .. tostring(state.trade_cell_idx)
         return true
-    elseif _G.gp_screens_ext and type(_G.gp_screens_ext.dispatch_ext_btn_a) == "function" then
-        local ok_a = _G.gp_screens_ext.dispatch_ext_btn_a(kind, gui)
-        state.last_action = _G.gp_screens_ext.get_last_action()
-        return ok_a
     end
     return false
 end
@@ -454,15 +454,14 @@ function exec_btn_context_menu()
     if kind == "none" then
         return false
     end
+    if handle_modal_message_box(gui, true) then
+        return true
+    end
     if kind == "trade" then
         if trade_is_lb_held(gui) then
             return trade_confirm_deal(gui)
         end
         return false
-    elseif _G.gp_screens_ext and type(_G.gp_screens_ext.dispatch_ext_btn_x) == "function" then
-        local ok_x = _G.gp_screens_ext.dispatch_ext_btn_x(kind, gui)
-        state.last_action = _G.gp_screens_ext.get_last_action()
-        return ok_x
     end
     return false
 end
@@ -474,50 +473,30 @@ function exec_btn_quick_action()
     end
     if kind == "trade" then
         return trade_confirm_deal(gui)
-    elseif _G.gp_screens_ext and type(_G.gp_screens_ext.dispatch_ext_btn_y) == "function" then
-        local ok_y = _G.gp_screens_ext.dispatch_ext_btn_y(kind, gui)
-        state.last_action = _G.gp_screens_ext.get_last_action()
-        return ok_y
     end
     return false
 end
 
 function exec_btn_tab_step(delta)
-    local kind, gui = get_active_screen()
+    local kind = get_active_screen()
     if kind == "none" then
         return false
-    end
-    local step = (tonumber(delta) and tonumber(delta) < 0) and -1 or 1
-    if _G.gp_screens_ext and type(_G.gp_screens_ext.dispatch_ext_btn_lb_rb) == "function" then
-        local ok_lr = _G.gp_screens_ext.dispatch_ext_btn_lb_rb(kind, gui, step)
-        state.last_action = _G.gp_screens_ext.get_last_action()
-        return ok_lr
     end
     return false
 end
 
 function exec_btn_switch_panel()
-    local kind, gui = get_active_screen()
+    local kind = get_active_screen()
     if kind == "none" then
         return false
-    end
-    if _G.gp_screens_ext and type(_G.gp_screens_ext.dispatch_ext_btn_view) == "function" then
-        local ok_v = _G.gp_screens_ext.dispatch_ext_btn_view(kind, gui)
-        state.last_action = _G.gp_screens_ext.get_last_action()
-        return ok_v
     end
     return false
 end
 
 function exec_btn_menu()
-    local kind, gui = get_active_screen()
+    local kind = get_active_screen()
     if kind == "none" then
         return false
-    end
-    if _G.gp_screens_ext and type(_G.gp_screens_ext.dispatch_ext_btn_start) == "function" then
-        local ok_st = _G.gp_screens_ext.dispatch_ext_btn_start(kind, gui)
-        state.last_action = _G.gp_screens_ext.get_last_action()
-        return ok_st
     end
     return false
 end
@@ -544,30 +523,10 @@ function dispatch_screen_menu_action(action_name, arg)
 end
 
 function on_dpad(dir_code)
-    local kind, gui = get_active_screen()
-    if kind == "none" then
-        return false
-    end
-    if _G.gp_screens_ext and type(_G.gp_screens_ext.dispatch_ext_dpad) == "function" then
-        local ok_d = _G.gp_screens_ext.dispatch_ext_dpad(kind, gui, dir_code)
-        state.last_action = _G.gp_screens_ext.get_last_action()
-        return ok_d
-    end
     return false
 end
 
 function on_stick_scroll(wheel_dir)
-    local kind, gui = get_active_screen()
-    if kind == "none" then
-        return false
-    end
-    if _G.gp_screens_ext and type(_G.gp_screens_ext.dispatch_ext_stick_scroll) == "function" then
-        local ok_s = _G.gp_screens_ext.dispatch_ext_stick_scroll(kind, gui, wheel_dir)
-        if ok_s then
-            state.last_action = _G.gp_screens_ext.get_last_action()
-            return true
-        end
-    end
     return false
 end
 
@@ -614,23 +573,7 @@ function collect_screen_targets()
     if kind == "none" or kind == "trade" or kind == "numpad" then
         return targets
     end
-    local mb = safe_get(gui, "message_box") or safe_get(gui, "msg_box")
-    if is_wnd_shown(mb) then
-        local mb_r = get_wnd_rect(mb, 0, 0, "dialog", 0)
-        local mox = (mb_r and (mb_r.x1 ~= 0 or mb_r.y1 ~= 0)) and mb_r.x1 or 312
-        local moy = (mb_r and (mb_r.x1 ~= 0 or mb_r.y1 ~= 0)) and mb_r.y1 or 260
-        local added_mb = false
-        for _, bname in ipairs({ "btn_ok", "btn_yes", "btn_no", "btn_cancel", "button_ok", "button_yes", "button_no", "button_cancel" }) do
-            local br = get_wnd_rect(safe_get(mb, bname), mox, moy, "btn", (bname == "btn_ok" or bname == "btn_yes") and 1 or 0)
-            if br then
-                table.insert(targets, br)
-                added_mb = true
-            end
-        end
-        if not added_mb then
-            table.insert(targets, (make_target_rect(412, 410, 96, 28, "btn", mb, 1)))
-            table.insert(targets, (make_target_rect(516, 410, 96, 28, "btn", mb, 0)))
-        end
+    if is_modal_message_box_shown(gui) then
         return targets
     end
     local dlg = safe_get(gui, "dialog") or safe_get(gui, "form") or gui
@@ -663,10 +606,6 @@ function cursor_query_target(x, y)
         end
     end
     return "0;0;0;0;0", nil
-end
-
-function main_menu_wrap_target(targets, hovered, dir_y)
-    return nil
 end
 
 function cursor_dpad_snap(a, b, c)
@@ -794,10 +733,6 @@ function selftest()
     return "PASS"
 end
 
-function on_before_key_press(key, bind, dis, flags)
-    return false
-end
-
 -- REWORK-5: clear liz_fdda_redone_backpack.is_ui_inventory_open if inventory closed past GUI_on_hide.
 function fix_stuck_backpack()
     local fdda = rawget(_G, "liz_fdda_redone_backpack")
@@ -923,7 +858,6 @@ function on_game_start()
     if RegisterScriptCallback then
         RegisterScriptCallback("GUI_on_show", on_gui_show)
         RegisterScriptCallback("GUI_on_hide", on_gui_hide)
-        RegisterScriptCallback("on_before_key_press", on_before_key_press)
         RegisterScriptCallback("actor_on_update", on_actor_update)
     end
 end

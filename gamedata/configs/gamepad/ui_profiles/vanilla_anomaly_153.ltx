@@ -1,0 +1,100 @@
+; GAYS Universal - Tier 1 Crafted Profile: Vanilla Anomaly 1.5.2 / 1.5.3
+
+[profile_meta]
+id              = vanilla_anomaly_153
+priority        = 100
+title           = S.T.A.L.K.E.R. Anomaly 1.5.2 / 1.5.3 (Standard UI)
+
+[screen_inventory]
+match_class          = UIInventory
+veto_sort_count      = 8
+veto_required_node   = equipment:sorter:btn_8
+veto_forbidden_node  = equipment:sorter:btn_9,equipment:cont_pockets,equipment:cont_rig
+veto_rect_node       = equipment
+veto_rect_x          = 375
+veto_rect_tol        = 18
+veto_rect_min_aspect = 1.50
+feature_nodes        = equipment:sorter:btn_8
+feature_absent_nodes = equipment:sorter:btn_9,equipment:actor_state_info:br_class_sensor
+slot_rect_mode       = live_or_plates
+equ_bg_override      = none
+sort_icons_map       = all,weapon,outfit,ammo,arty,utility,meds_consumable,misc
+quick_med_tab        = 7
+panel_cycle_1        = actor_equ,actor_bag
+panel_cycle_2        = npc_bag,actor_equ,actor_bag
+footer_layout        = vanilla_8
+allow_wide_rail      = false
+
+[screen_inventory@4x3]
+slot_rect_mode       = live_cell_bounds
+equ_bg_override      = none
+footer_layout        = compact_3col
+veto_rect_x          = 341
+veto_rect_tol        = 16
+
+[screen_inventory@16x9]
+slot_rect_mode       = live_or_plates
+
+[screen_inventory@16x10]
+slot_rect_mode       = live_or_plates
+
+[screen_inventory@21x9]
+slot_rect_mode       = live_or_plates
+
+[screen_inventory@32x9]
+slot_rect_mode       = live_or_plates
+
+[screen_pda]
+match_rtti           = CUIPdaWnd
+veto_forbidden_node  = tab:eptTaskboard,owa_pda_classic
+feature_absent_nodes = tab:eptTaskboard
+tabs_order           = eptTasks,eptRanking,eptRelations,eptContacts,eptEncyclopedia,eptRadio,eptLogs
+dynamic_tabs         = eptNPC
+allow_paw            = false
+
+[screen_talk]
+match_rtti           = CUITalkWnd
+veto_ans_x_range     = 210,340
+feature_ans_x_range  = 230,320
+footer_anchor        = dialog_frame_inner
+
+[screen_talk@4x3]
+footer_anchor        = dialog_frame_inner
+
+[screen_options]
+match_class          = UIOptions
+veto_required_node   = main:tree_3,elements:btn_list
+feature_nodes        = main:tree_3
+feature_absent_nodes = hint_wnd
+checkbox_y_shift     = 0
+allow_footer_arrange = true
+use_embedded_subtabs = true
+
+[screen_workshop]
+match_class          = UIWorkshop
+veto_required_node   = dlg_state:pic_toolkit_5_b
+veto_forbidden_node  = dlg_state:pic_toolkit_6_b
+feature_nodes        = dlg_state:pic_toolkit_5_b
+feature_absent_nodes = dlg_state:pic_toolkit_6_b
+toolkit_count        = 5
+frame_tex_override   = none
+tabs_scale_mode      = fixed_775
+
+[screen_workshop@4x3]
+tabs_scale_mode      = proportional_frame
+
+[screen_main_menu]
+match_rtti             = CMainMenu
+feature_absent_globals = ui_mcm, actor_status, zzz_player_injuries
+strip_y                = 742
+avoid_disclaimer       = true
+
+[screen_hud]
+feature_absent_globals = ui_hud_dotmarks,zzz_player_injuries
+world_interact_badge   = native_inline_icon
+hide_quick_help        = false
+
+[screen_wheel]
+feature_absent_globals = haru_quick_action_wheel_mcm
+wheel_provider         = gp_qaw_fallback
+clean_vanilla_defaults = true

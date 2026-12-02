@@ -1,0 +1,34 @@
+; GAYS Universal - Tier 1 Crafted Profile: Escape From Pripyat 4.x (U7-UI.11)
+
+[profile_meta]
+id              = efp_4_ui
+priority        = 150
+title           = Escape From Pripyat 4.x UI
+
+[screen_inventory]
+match_class            = UIInventory
+veto_required_global   = mag_hud,efp_ui
+feature_globals        = mag_hud,efp_ui
+slot_rect_mode         = live_cell_bounds
+equ_bg_override        = none
+merge_small_containers = true
+allow_wide_rail        = false
+footer_layout          = adaptive
+
+[screen_inventory@4x3]
+slot_rect_mode         = live_cell_bounds
+equ_bg_override        = none
+footer_layout          = compact_3col
+
+[screen_talk]
+match_rtti             = CUITalkWnd
+veto_required_global   = efp_ui
+feature_globals        = efp_ui
+footer_anchor          = dialog_frame_inner
+
+[screen_hud]
+veto_required_global   = mag_hud,efp_ui
+feature_globals        = mag_hud,efp_ui
+bhs_layout             = horizontal
+world_interact_badge   = dotmarks_mod
+hide_quick_help        = false

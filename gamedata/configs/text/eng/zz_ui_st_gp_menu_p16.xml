@@ -7,6 +7,12 @@
 	<string id="st_gp_autosave">
 		<text>Autosave</text>
 	</string>
+	<string id="st_gp_daddy_save">
+		<text>Daddy save</text>
+	</string>
+	<string id="st_gp_mommy_save">
+		<text>Mommy save</text>
+	</string>
 	<string id="st_gp_save_denied">
 		<text>You can only save at a campfire or base</text>
 	</string>

@@ -1,5 +1,5 @@
 <w>
-    <hint_strip x="378" y="615" width="268" height="26" stretch="1">
+    <hint_strip x="282" y="667" width="460" height="26" stretch="1">
         <texture>ui\ui_gp_p16_strip</texture>
     </hint_strip>
     <hint_icon x="0" y="0" width="20" height="20" stretch="1"/>
@@ -8,9 +8,32 @@
     </tab_frame>
     <tab_symbol x="0" y="0" width="16" height="16" stretch="1"/>
     <preview x="477" y="306" width="70" height="54" stretch="1"/>
-    <hint x="0" y="0" width="107" height="18">
+    <preview_flat x="482" y="316" width="60" height="60" stretch="1"/>
+    <center_sub x="382" y="424" width="260" height="18">
+        <text font="arial_14" r="168" g="166" b="158" align="c" vert_align="c"/>
+    </center_sub>
+    <hint x="0" y="0" width="140" height="18">
         <text font="arial_14" r="205" g="205" b="205" align="l" vert_align="c"/>
     </hint>
+    <squad_bg x="42" y="198" width="234" height="364" stretch="1">
+        <texture>ui_gp_qaw_panel</texture>
+    </squad_bg>
+    <squad_title x="56" y="210" width="206" height="20">
+        <text font="letterica18" r="220" g="218" b="210" align="l" vert_align="c"/>
+    </squad_title>
+    <squad_row_bg x="52" y="236" width="214" height="48" stretch="1">
+        <texture>ui_gp_white</texture>
+    </squad_row_bg>
+    <squad_row_name x="60" y="238" width="144" height="18">
+        <text font="arial_14" r="224" g="222" b="214" align="l" vert_align="c"/>
+    </squad_row_name>
+    <squad_hp_bg x="206" y="245" width="52" height="4" stretch="1">
+        <texture>ui_gp_white</texture>
+    </squad_hp_bg>
+    <squad_hp_fill x="206" y="245" width="52" height="4" stretch="1">
+        <texture>ui_gp_white</texture>
+    </squad_hp_fill>
+    <squad_mini_icon x="0" y="0" width="18" height="18" stretch="1"/>
     <settings_bg x="282" y="145" width="460" height="470" stretch="1">
         <texture>ui_gp_panel_flat</texture>
     </settings_bg>

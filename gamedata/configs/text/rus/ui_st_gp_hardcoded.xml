@@ -72,9 +72,6 @@
     <string id="ui_gp_inv_side_menu">
         <text>Меню</text>
     </string>
-    <string id="ui_gp_pda_lbl_tabs">
-        <text>Вкладки</text>
-    </string>
     <string id="ui_gp_pda_lbl_tasks_legend">
         <text>Задания / Легенда</text>
     </string>
@@ -358,7 +355,7 @@
         <text>Откройте экран игры (например, «Настройки» из меню паузы).</text>
     </string>
     <string id="ui_gp_uidbg_tip_enable">
-        <text>Включите галочку «Редактор интерфейса» в настройках геймпада.</text>
+        <text>Запустите игру с параметром -dbg или включите «Подробная запись» в настройках геймпада («Прочее»).</text>
     </string>
     <string id="ui_gp_uidbg_scr_options">
         <text>Настройки</text>

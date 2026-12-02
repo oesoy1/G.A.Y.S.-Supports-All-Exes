@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<w>
+	<key16 x="0" y="0" width="60" height="28">
+		<text font="letterica16" r="240" g="240" b="240" a="255" align="c" vert_align="c"/>
+	</key16>
+	<key18 x="0" y="0" width="60" height="36">
+		<text font="letterica18" r="240" g="240" b="240" a="255" align="c" vert_align="c"/>
+	</key18>
+</w>

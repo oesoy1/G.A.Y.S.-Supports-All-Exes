@@ -1,0 +1,25 @@
+<w>
+    <picker_bg x="725" y="164" width="272" height="436" stretch="1">
+        <texture>ui_gp_qaw_panel</texture>
+    </picker_bg>
+    <picker_row_bg x="737" y="176" width="244" height="28" stretch="1">
+        <texture>ui_gp_white</texture>
+    </picker_row_bg>
+    <picker_row_hdr x="740" y="176" width="240" height="18">
+        <text font="arial_14" r="138" g="140" b="134" align="l" vert_align="c"/>
+    </picker_row_hdr>
+    <picker_row_icon x="742" y="179" width="22" height="22" stretch="1"/>
+    <picker_row_icon_flat x="742" y="179" width="22" height="22" stretch="1"/>
+    <picker_row_name x="770" y="177" width="152" height="26">
+        <text font="arial_14" r="224" g="222" b="214" align="l" vert_align="c"/>
+    </picker_row_name>
+    <picker_row_meta x="920" y="177" width="58" height="26">
+        <text font="arial_14" r="160" g="162" b="156" align="r" vert_align="c"/>
+    </picker_row_meta>
+    <picker_scroll_track x="987" y="176" width="3" height="412" stretch="1">
+        <texture>ui_gp_white</texture>
+    </picker_scroll_track>
+    <picker_scroll_thumb x="987" y="176" width="3" height="60" stretch="1">
+        <texture>ui_gp_white</texture>
+    </picker_scroll_thumb>
+</w>

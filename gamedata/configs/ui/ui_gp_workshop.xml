@@ -21,8 +21,11 @@
 	<tab_label x="0" y="0" width="128" height="24">
 		<text font="graffiti19" r="240" g="240" b="240" a="255" align="l" vert_align="c"/>
 	</tab_label>
-	<edit x="188" y="64" width="183" height="22">
-		<text x="5" font="letterica16" vert_align="c" align="l"/>
-		<texture>ui_inGame2_edit_box_2</texture>
+	<combo_scroll x="0" y="0" width="200" height="160" right_ident="0" left_ident="0" top_indent="0" bottom_indent="0" vert_interval="0" always_show_scroll="0"/>
+	<combo_row x="0" y="0" width="200" height="22">
+		<text x="6" font="letterica16" r="225" g="225" b="225" a="255" align="l" vert_align="c"/>
+	</combo_row>
+	<edit x="0" y="0" width="220" height="24">
+		<text font="letterica18" vert_align="c"/>
 	</edit>
 </w>

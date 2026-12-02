@@ -16,8 +16,10 @@ _GP_FILE_MARKER = "GAYS_REL1_20261114"
 --]]
 
 local LOG_FILE_NAME = "gamepad_last_error.log"
+local HISTORY_LOG_FILE_NAME = "gamepad_errors.log"
 local ANTI_SPAM_WRITE_WINDOW_MS = 5000
 local ANTI_SPAM_WRITE_STEP = 50
+local MAX_ERROR_BUCKETS = 128
 
 local function tr(id, fb)
     if game and type(game.translate_string) == "function" then
@@ -27,6 +29,107 @@ local function tr(id, fb)
         end
     end
     return fb
+end
+
+local CP1251_SPECIAL_UTF8 = {
+    [0x85] = "\226\128\166",
+    [0x91] = "\226\128\152",
+    [0x92] = "\226\128\153",
+    [0x93] = "\226\128\156",
+    [0x94] = "\226\128\157",
+    [0x95] = "\226\128\162",
+    [0x96] = "\226\128\147",
+    [0x97] = "\226\128\148",
+    [0xA0] = "\194\160",
+    [0xA5] = "\210\144",
+    [0xA8] = "\208\129",
+    [0xAA] = "\208\132",
+    [0xAB] = "\194\171",
+    [0xAF] = "\208\135",
+    [0xB0] = "\194\176",
+    [0xB2] = "\208\134",
+    [0xB3] = "\209\150",
+    [0xB4] = "\210\145",
+    [0xB8] = "\209\145",
+    [0xB9] = "\226\132\150",
+    [0xBA] = "\209\148",
+    [0xBB] = "\194\187",
+    [0xBF] = "\209\151",
+}
+
+local function is_valid_utf8(s)
+    if type(s) ~= "string" or s == "" then return true end
+    local i, len = 1, #s
+    while i <= len do
+        local b = string.byte(s, i)
+        if b < 0x80 then
+            i = i + 1
+        elseif b >= 0xC2 and b <= 0xDF then
+            if i + 1 > len then return false end
+            local b2 = string.byte(s, i + 1)
+            if b2 < 0x80 or b2 > 0xBF then return false end
+            i = i + 2
+        elseif b >= 0xE0 and b <= 0xEF then
+            if i + 2 > len then return false end
+            local b2, b3 = string.byte(s, i + 1, i + 2)
+            if b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF then return false end
+            if b == 0xE0 and b2 < 0xA0 then return false end
+            if b == 0xED and b2 > 0x9F then return false end
+            i = i + 3
+        elseif b >= 0xF0 and b <= 0xF4 then
+            if i + 3 > len then return false end
+            local b2, b3, b4 = string.byte(s, i + 1, i + 3)
+            if b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF or b4 < 0x80 or b4 > 0xBF then return false end
+            if b == 0xF0 and b2 < 0x90 then return false end
+            if b == 0xF4 and b2 > 0x8F then return false end
+            i = i + 4
+        else
+            return false
+        end
+    end
+    return true
+end
+
+local function cp1251_line_to_utf8(line)
+    if is_valid_utf8(line) then
+        return line
+    end
+    local out = {}
+    local i, len = 1, #line
+    while i <= len do
+        local b = string.byte(line, i)
+        if b < 0x80 then
+            out[#out + 1] = string.char(b)
+        elseif b >= 0xC0 and b <= 0xEF then
+            out[#out + 1] = string.char(0xD0, b - 0x30)
+        elseif b >= 0xF0 and b <= 0xFF then
+            out[#out + 1] = string.char(0xD1, b - 0x70)
+        else
+            out[#out + 1] = CP1251_SPECIAL_UTF8[b] or "?"
+        end
+        i = i + 1
+    end
+    return table.concat(out)
+end
+
+function cp1251_to_utf8(s)
+    if type(s) ~= "string" or s == "" then return tostring(s or "") end
+    if is_valid_utf8(s) then return s end
+    local parts = {}
+    local pos = 1
+    local len = #s
+    while pos <= len do
+        local nl = string.find(s, "\n", pos, true)
+        if nl then
+            parts[#parts + 1] = cp1251_line_to_utf8(string.sub(s, pos, nl - 1))
+            parts[#parts + 1] = "\n"
+            pos = nl + 1
+        else
+            parts[#parts + 1] = cp1251_line_to_utf8(string.sub(s, pos))
+            break
+        end
+    end
+    return table.concat(parts)
 end
 
 local CONTEXT_DESC_MAP = {
@@ -52,7 +155,6 @@ local MODULE_DESC_MAP = {
     gp_inv_pause = { "ui_gp_err_mod_inv_pause", "Error in inventory pause controls" },
     gp_lifecycle = { "ui_gp_err_mod_lifecycle", "Error checking pause state or hand animation" },
     gp_toasts    = { "ui_gp_err_mod_toasts",    "Error displaying on-screen toast notification" },
-    gp_testkit   = { "ui_gp_err_mod_testkit",   "Error in built-in test scenario" },
     gp_failover  = { "ui_gp_err_mod_failover",  "Gamepad emergency failover triggered" },
 }
 
@@ -69,11 +171,14 @@ local state = {
     last_error_detail      = "",
     last_gamepad_context   = "",
     last_recovery_action   = "",
+    last_traceback         = "",
     last_report_text       = "",
     last_record_ms         = -1,
     last_record_frame      = -1,
     custom_output_paths    = nil,
+    custom_history_paths   = nil,
     error_buckets          = {},
+    bucket_keys            = {},
 }
 
 function get_now_ms()
@@ -194,21 +299,32 @@ function format_error_report(rec)
         string.format("time_ms         : %d (first_ms=%d)", tonumber(rec.time_ms) or 0, tonumber(rec.first_ms) or 0),
         string.format("frame           : %d", tonumber(rec.frame) or 0),
         string.format("repeat_count    : %d (suppressed=%d)", tonumber(rec.repeat_count) or 1, tonumber(rec.suppressed_count) or 0),
-        "================================================================================",
-        "",
     }
-    return table.concat(lines, "\n")
+    if type(rec.traceback) == "string" and rec.traceback ~= "" then
+        lines[#lines + 1] = "[LUA STACK TRACE]"
+        lines[#lines + 1] = "traceback       :"
+        lines[#lines + 1] = rec.traceback
+    end
+    lines[#lines + 1] = "================================================================================"
+    lines[#lines + 1] = ""
+    return cp1251_to_utf8(table.concat(lines, "\n"))
 end
 
-function resolve_output_paths()
-    if type(state.custom_output_paths) == "table" and #state.custom_output_paths > 0 then
-        return state.custom_output_paths
+local function is_unsafe_bin_log_path(p)
+    if type(p) ~= "string" or p == "" then return true end
+    local norm = string.lower(string.gsub(p, "/", "\\"))
+    if not string.find(norm, "\\", 1, true) then return true end
+    if string.find(norm, "\\bin\\[^\\]+$") or string.find(norm, "^bin\\[^\\]+$") then
+        return true
     end
+    return false
+end
 
+local function resolve_safe_log_paths(file_name)
     local paths = {}
     local seen = {}
     local function add_path(p)
-        if type(p) == "string" and p ~= "" then
+        if type(p) == "string" and p ~= "" and not is_unsafe_bin_log_path(p) then
             local norm = string.lower(string.gsub(p, "/", "\\"))
             if not seen[norm] then
                 seen[norm] = true
@@ -220,33 +336,62 @@ function resolve_output_paths()
     if type(_G.getFS) == "function" then
         local ok_fs, fs = pcall(_G.getFS)
         if ok_fs and fs and type(fs.update_path) == "function" then
-            local ok_u1, p_app = pcall(fs.update_path, fs, "$app_data_root$", LOG_FILE_NAME)
-            if ok_u1 and type(p_app) == "string" and p_app ~= "" then
-                add_path(p_app)
-            end
-            local ok_u2, p_root = pcall(fs.update_path, fs, "$fs_root$", LOG_FILE_NAME)
-            if ok_u2 and type(p_root) == "string" and p_root ~= "" then
-                add_path(p_root)
+            local ok_l, p_logs = pcall(fs.update_path, fs, "$logs$", file_name)
+            if ok_l and type(p_logs) == "string" and p_logs ~= "" then
+                add_path(p_logs)
             end
         end
     end
 
-    add_path("appdata\\" .. LOG_FILE_NAME)
-    add_path(LOG_FILE_NAME)
+    if #paths == 0 then
+        add_path("..\\appdata\\logs\\" .. file_name)
+        add_path("appdata\\logs\\" .. file_name)
+    end
     return paths
 end
 
-function write_report_files(report_text)
+function resolve_output_paths()
+    if type(state.custom_output_paths) == "table" and #state.custom_output_paths > 0 then
+        return state.custom_output_paths
+    end
+    return resolve_safe_log_paths(LOG_FILE_NAME)
+end
+
+function resolve_history_output_paths()
+    if type(state.custom_history_paths) == "table" and #state.custom_history_paths > 0 then
+        return state.custom_history_paths
+    end
+    if type(state.custom_output_paths) == "table" and #state.custom_output_paths > 0 then
+        return {}
+    end
+    return resolve_safe_log_paths(HISTORY_LOG_FILE_NAME)
+end
+
+function write_report_files(report_text, cpp_wrote)
     if type(io) ~= "table" or type(io.open) ~= "function" then
         return 0
     end
+    local utf8_text = cp1251_to_utf8(report_text)
     local paths = resolve_output_paths()
     local written = 0
     for _, path in ipairs(paths) do
-        local ok_open, f = pcall(io.open, path, "w")
+        local append_after_cpp = false
+        if cpp_wrote then
+            local ok_r, rf = pcall(io.open, path, "r")
+            if ok_r and rf then
+                local ok_rd, existing = pcall(rf.read, rf, "*a")
+                pcall(rf.close, rf)
+                if ok_rd and type(existing) == "string" and existing ~= "" and not string.find(existing, "GAMEPAD GUARD REPORT", 1, true) then
+                    append_after_cpp = true
+                end
+            end
+        end
+        local mode = append_after_cpp and "a" or "w"
+        local payload = append_after_cpp and ("\n" .. utf8_text) or utf8_text
+        local ok_open, f = pcall(io.open, path, mode)
         if ok_open and f then
             local ok_w = pcall(function()
-                f:write(report_text)
+                f:write(payload)
                 f:flush()
                 f:close()
             end)
@@ -255,7 +400,65 @@ function write_report_files(report_text)
             end
         end
     end
+    local hist_paths = resolve_history_output_paths()
+    for _, hpath in ipairs(hist_paths) do
+        local ok_open, hf = pcall(io.open, hpath, "a")
+        if ok_open and hf then
+            pcall(function()
+                hf:write(utf8_text)
+                hf:flush()
+                hf:close()
+            end)
+        end
+    end
     state.files_written_count = state.files_written_count + written
+    return written
+end
+
+local function append_failover_block(reason, detail, rec_opt)
+    if type(io) ~= "table" or type(io.open) ~= "function" then
+        return 0
+    end
+    local now_ms = (type(rec_opt) == "table" and rec_opt.time_ms) or get_now_ms()
+    local gp_ctx = (type(rec_opt) == "table" and rec_opt.gamepad_context) or state.last_gamepad_context or resolve_gamepad_context()
+    local prev_src = (type(rec_opt) == "table" and rec_opt.prev_source) or "gamepad"
+    local block = cp1251_to_utf8(table.concat({
+        "[FAILOVER]",
+        string.format("failover_reason : %s", tostring(reason or "unexpected_gamepad_error")),
+        string.format("failover_detail : %s", tostring(detail or "")),
+        string.format("prev_source     : %s", tostring(prev_src)),
+        string.format("gamepad_context : %s", tostring(gp_ctx)),
+        string.format("time_ms         : %d", tonumber(now_ms) or 0),
+        "================================================================================",
+        "",
+    }, "\n"))
+    if type(state.last_report_text) == 'string' and state.last_report_text ~= '' then
+        state.last_report_text = state.last_report_text .. block
+    end
+    local written = 0
+    for _, path in ipairs(resolve_output_paths()) do
+        local ok_open, f = pcall(io.open, path, "a")
+        if ok_open and f then
+            local ok_w = pcall(function()
+                f:write(block)
+                f:flush()
+                f:close()
+            end)
+            if ok_w then
+                written = written + 1
+            end
+        end
+    end
+    for _, hpath in ipairs(resolve_history_output_paths()) do
+        local ok_open, hf = pcall(io.open, hpath, "a")
+        if ok_open and hf then
+            pcall(function()
+                hf:write(block)
+                hf:flush()
+                hf:close()
+            end)
+        end
+    end
     return written
 end
 
@@ -282,22 +485,63 @@ function sanitize_single_line(s)
     return str
 end
 
-function record_error(tag, err_str, info)
-    if not state.enabled then
-        return false, nil
+function sanitize_paths(s)
+    local str = tostring(s or "")
+    if str == "" then return "" end
+    local bb = rawget(_G, "gp_blackbox")
+    if type(bb) == "table" and type(bb.sanitize_paths) == "function" then
+        local ok_s, res_s = pcall(bb.sanitize_paths, str)
+        if ok_s and type(res_s) == "string" then
+            return res_s
+        end
     end
-    if state.in_record then
-        state.total_recorded = state.total_recorded + 1
-        state.reentrant_skips = state.reentrant_skips + 1
-        return false, "reentrant_skip"
+    local getfs = rawget(_G, "getFS")
+    if type(getfs) == "function" then
+        local ok_fs, fs = pcall(getfs)
+        if ok_fs and fs and type(fs.update_path) == "function" then
+            for _, tok in ipairs({ "$fs_root$", "$app_data_root$" }) do
+                local ok_r, root = pcall(fs.update_path, fs, tok, "")
+                if ok_r and type(root) == "string" and #root >= 4 then
+                    local clean_r = string.gsub(root, "[/\\]+$", "")
+                    if #clean_r >= 4 then
+                        local low_s = string.lower(str)
+                        local low_r = string.lower(clean_r)
+                        local idx = string.find(low_s, low_r, 1, true)
+                        if idx then
+                            str = string.sub(str, 1, idx - 1) .. "<GAME>" .. string.sub(str, idx + #clean_r)
+                        end
+                    end
+                end
+            end
+        end
     end
-    state.in_record = true
+    str = string.gsub(str, "[%a]:[/\\][Uu][Ss][Ee][Rr][Ss][/\\][^/\\\r\n\"']+", "<USER>")
+    str = string.gsub(str, "[/\\][Uu][Ss][Ee][Rr][Ss][/\\][^/\\\r\n\"']+", "<USER>")
+    str = string.gsub(str, "[xX][rR][aA][yY]_([%w_%-]+)%.log", "xray_<USER>.log")
+    return str
+end
 
-    local stage_tag = sanitize_single_line(tag ~= nil and tag or "unknown_stage")
+local function normalize_multiline(s)
+    local str = sanitize_paths(tostring(s or ""))
+    str = string.gsub(str, "\r\n", "\n")
+    str = string.gsub(str, "\r", "\n")
+    return str
+end
+
+local function record_error_inner(tag, err_str, info)
+    local stage_tag = sanitize_paths(sanitize_single_line(tag ~= nil and tag or "unknown_stage"))
     if stage_tag == "" then stage_tag = "unknown_stage" end
 
-    local error_detail = sanitize_single_line(err_str ~= nil and err_str or (type(info) == "table" and info.err) or "unknown_error")
+    local raw_err = err_str ~= nil and err_str or (type(info) == "table" and info.err) or "unknown_error"
+    local raw_err_str = tostring(raw_err or "unknown_error")
+    local first_line = string.match(raw_err_str, "^([^\r\n]+)") or raw_err_str
+    local error_detail = sanitize_paths(sanitize_single_line(first_line))
     if error_detail == "" then error_detail = "unknown_error" end
+
+    local tb_src = (type(info) == "table" and type(info.traceback) == "string" and info.traceback ~= "" and info.traceback)
+        or (string.find(raw_err_str, "\n", 1, true) and raw_err_str)
+        or ""
+    local traceback_str = (tb_src ~= "") and normalize_multiline(tb_src) or ""
 
     local now_ms = (type(info) == "table" and type(info.time_ms) == "number" and info.time_ms) or get_now_ms()
     local now_frame = (type(info) == "table" and type(info.frame) == "number" and info.frame) or get_now_frame()
@@ -309,6 +553,13 @@ function record_error(tag, err_str, info)
     local key = stage_tag .. "|" .. error_detail
     local b = state.error_buckets[key]
     if not b then
+        if #state.bucket_keys >= MAX_ERROR_BUCKETS then
+            local oldest_key = table.remove(state.bucket_keys, 1)
+            if oldest_key ~= nil then
+                state.error_buckets[oldest_key] = nil
+            end
+        end
+        state.bucket_keys[#state.bucket_keys + 1] = key
         b = {
             stage_tag = stage_tag,
             error_detail = error_detail,
@@ -334,6 +585,7 @@ function record_error(tag, err_str, info)
     state.last_error_detail = error_detail
     state.last_gamepad_context = gamepad_context
     state.last_recovery_action = recovery_action
+    state.last_traceback = traceback_str
     state.last_record_ms = now_ms
     state.last_record_frame = now_frame
 
@@ -352,6 +604,7 @@ function record_error(tag, err_str, info)
         stage_tag        = stage_tag,
         origin_layer     = origin_layer,
         error_detail     = error_detail,
+        traceback        = traceback_str,
         gamepad_context  = gamepad_context,
         recovery_action  = recovery_action,
         human_what       = resolve_human_what_happened(stage_tag, error_detail),
@@ -370,16 +623,33 @@ function record_error(tag, err_str, info)
     if should_write then
         b.last_write_ms = now_ms
         b.suppressed = 0
-        notify_engine_error_log(stage_tag, error_detail, gamepad_context, recovery_action)
-        local written_cnt = write_report_files(report_text)
+        local cpp_wrote = notify_engine_error_log(stage_tag, error_detail, gamepad_context, recovery_action)
+        local written_cnt = write_report_files(report_text, cpp_wrote)
         rec.written_to_disk = (written_cnt > 0 or state.cpp_calls_count > 0)
     else
         b.suppressed = b.suppressed + 1
         state.suppressed_writes = state.suppressed_writes + 1
     end
 
-    state.in_record = false
     return true, rec
+end
+
+function record_error(tag, err_str, info)
+    if not state.enabled then
+        return false, nil
+    end
+    if state.in_record then
+        state.total_recorded = state.total_recorded + 1
+        state.reentrant_skips = state.reentrant_skips + 1
+        return false, "reentrant_skip"
+    end
+    state.in_record = true
+    local ok, r1, r2 = pcall(record_error_inner, tag, err_str, info)
+    state.in_record = false
+    if not ok then
+        return false, r1
+    end
+    return r1, r2
 end
 
 function on_error(tag, err_str, info)
@@ -405,15 +675,24 @@ function on_failover(reason, context_info, rec_opt)
         detail = tostring(reason or "failover")
     end
 
-    -- Avoid duplicate disk overwrite within the exact same millisecond if gp_safe_guard already logged the underlying handler error
-    if type(context_info) == "table" and type(context_info.info) == "table" and state.last_record_ms == get_now_ms() and state.total_recorded > 0 then
-        return true, { skipped_duplicate_from_safe_guard = true }
+    -- Preserve primary gp_safe_guard report & [LUA STACK TRACE] across ms delays (e.g. diag scan)
+    local from_safe_guard = (state.total_recorded > 0) and (
+        (type(context_info) == "table" and context_info.info ~= nil)
+        or (state.last_origin_layer ~= "lua:gp_failover" and (
+            state.last_record_frame == get_now_frame()
+            or (state.last_record_ms >= 0 and math.abs(get_now_ms() - state.last_record_ms) <= 1000)
+        ))
+    )
+    if from_safe_guard then
+        append_failover_block(reason, detail, rec_opt)
+        return true, { skipped_duplicate_from_safe_guard = true, appended_failover_block = true }
     end
 
     local info = {
         origin_layer    = "lua:gp_failover",
         from_failover   = true,
         force_write     = true,
+        traceback       = (type(context_info) == "table" and type(context_info.info) == "table" and context_info.info.traceback) or nil,
         gamepad_context = (type(rec_opt) == "table" and rec_opt.gamepad_context) or nil,
         time_ms         = (type(rec_opt) == "table" and rec_opt.time_ms) or get_now_ms(),
     }
@@ -425,6 +704,14 @@ function set_output_paths(paths_tbl)
         state.custom_output_paths = paths_tbl
     else
         state.custom_output_paths = nil
+    end
+end
+
+function set_history_output_paths(paths_tbl)
+    if type(paths_tbl) == "table" then
+        state.custom_history_paths = paths_tbl
+    else
+        state.custom_history_paths = nil
     end
 end
 
@@ -471,10 +758,12 @@ function reset_state()
     state.last_error_detail    = ""
     state.last_gamepad_context = ""
     state.last_recovery_action = ""
+    state.last_traceback       = ""
     state.last_report_text     = ""
     state.last_record_ms       = -1
     state.last_record_frame    = -1
     state.error_buckets        = {}
+    state.bucket_keys          = {}
     return true
 end
 
@@ -504,9 +793,9 @@ function selftest()
     })
     check(ok1 == true and type(rec1) == "table", "record_error_ok")
     local rep = get_last_report()
-    check(string.find(rep, tr("ui_gp_err_rep_s1", "1. WHAT HAPPENED:"), 1, true) ~= nil, "section_1_present")
-    check(string.find(rep, tr("ui_gp_err_rep_s2", "2. GAME CONTEXT:"), 1, true) ~= nil, "section_2_present")
-    check(string.find(rep, tr("ui_gp_err_rep_s3", "3. RECOVERY ACTION:"), 1, true) ~= nil, "section_3_present")
+    check(string.find(rep, cp1251_to_utf8(tr("ui_gp_err_rep_s1", "1. WHAT HAPPENED:")), 1, true) ~= nil, "section_1_present")
+    check(string.find(rep, cp1251_to_utf8(tr("ui_gp_err_rep_s2", "2. GAME CONTEXT:")), 1, true) ~= nil, "section_2_present")
+    check(string.find(rep, cp1251_to_utf8(tr("ui_gp_err_rep_s3", "3. RECOVERY ACTION:")), 1, true) ~= nil, "section_3_present")
     check(string.find(rep, "stage_tag%s*:%s*gp_wheel%.Update") ~= nil, "stage_tag_present")
     check(string.find(rep, "origin_layer%s*:%s*lua:gp_wheel") ~= nil, "origin_layer_present")
     check(string.find(rep, "error_detail%s*:%s*simulated_wheel_nil_index") ~= nil, "error_detail_present")

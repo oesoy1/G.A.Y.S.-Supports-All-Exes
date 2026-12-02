@@ -1,3 +1,4 @@
+<?xml version="1.0" encoding="windows-1251"?>
 <w>
 	<!-- K6a / K6b / FIX-UI-Settings (D61): Вкладка «Прицеливание» меню «Управление» (ui_gp_aim.script) -->
 	<background x="32" y="20" width="960" height="728" stretch="1">
@@ -27,13 +28,13 @@
 	</btn_close>
 
 	<!-- Левая колонка: чистые панели групп параметров (ui_gp_panel_flat вместо грубых рамок InitFrame) -->
-	<grp_look x="16" y="50" width="540" height="260" stretch="1">
+	<grp_look x="16" y="50" width="540" height="232" stretch="1">
 		<texture>ui_gp_panel_flat</texture>
 	</grp_look>
-	<grp_dz x="16" y="316" width="540" height="114" stretch="1">
+	<grp_dz x="16" y="288" width="540" height="104" stretch="1">
 		<texture>ui_gp_panel_flat</texture>
 	</grp_dz>
-	<grp_aa x="16" y="436" width="540" height="236" stretch="1">
+	<grp_aa x="16" y="398" width="540" height="274" stretch="1">
 		<texture>ui_gp_panel_flat</texture>
 	</grp_aa>
 

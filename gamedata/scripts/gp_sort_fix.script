@@ -1,0 +1,823 @@
+-- gp_sort_fix.script - тихий встроенный фикс сортировки патронов, магазинов и избранного.
+-- Активируется ТОЛЬКО если загружен zzz_rax_sortingplus_mcm или seax_sortingplus_opt_sort_by_kind.
+-- В чистой Anomaly не вмешивается.
+
+local TIER_FAV     = 1
+local TIER_LOADOUT = 2
+local TIER_MAGS    = 3
+local TIER_NORMAL  = 4
+local TIER_JUNK    = 5
+
+local TIER_MULT      = 100000000
+local MIN_KIND_ORDER = -999999
+local MAX_KIND_ORDER = 999999
+
+local state = {
+    installed          = false,
+    orig_seax_factory  = nil,
+    orig_sort_by_kind  = nil,
+    orig_find_free     = nil,
+    orig_reinit        = nil,
+    orig_add_item      = nil,
+    orig_imode_reset   = nil,
+    orig_imode_refresh = nil,
+    ray_reinit_target  = nil,
+    ray_orig_factory   = nil,
+}
+
+local function clamp_order(v)
+    if v < MIN_KIND_ORDER then return MIN_KIND_ORDER end
+    if v > MAX_KIND_ORDER then return MAX_KIND_ORDER end
+    return v
+end
+
+local function find_upvalue(fn, target_name)
+    if type(fn) ~= "function" or type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then
+        return nil
+    end
+    for i = 1, 40 do
+        local name, val = debug.getupvalue(fn, i)
+        if not name then break end
+        if name == target_name then
+            return val
+        end
+    end
+    return nil
+end
+
+local function patch_upvalue(fn, target_name, new_val)
+    if type(fn) ~= "function" or type(debug) ~= "table"
+        or type(debug.getupvalue) ~= "function"
+        or type(debug.setupvalue) ~= "function"
+    then
+        return false, nil
+    end
+    for i = 1, 40 do
+        local name, val = debug.getupvalue(fn, i)
+        if not name then break end
+        if name == target_name then
+            debug.setupvalue(fn, i, new_val)
+            return true, val
+        end
+    end
+    return false, nil
+end
+
+local function compute_na_order(item_order)
+    if type(item_order) ~= "table" then return 1 end
+    if type(item_order["na"]) == "number" then
+        return item_order["na"]
+    end
+    local max_v = 0
+    local cnt = 0
+    for _, v in pairs(item_order) do
+        cnt = cnt + 1
+        if type(v) == "number" and v > max_v then
+            max_v = v
+        end
+    end
+    return math.max(max_v + 1, cnt + 1)
+end
+
+local function read_sorting_state()
+    local rax  = rawget(_G, "zzz_rax_sortingplus_mcm")
+    local seax = rawget(_G, "seax_sortingplus_opt_sort_by_kind")
+    local mag  = rawget(_G, "magazine_binder")
+    if type(rax) ~= "table" then rax = nil end
+    if type(seax) ~= "table" then seax = nil end
+    if type(mag) ~= "table" then mag = nil end
+
+    local fav_tbl = rax and (rax.favorite_itms or find_upvalue(rax.is_favorite, "favorite_itms")) or nil
+    local junk_tbl = rax and (rax.junk_itms or find_upvalue(rax.is_junk, "junk_itms")) or nil
+    local item_order = rax and (
+        rax.item_order
+        or find_upvalue(rax.sort_info, "item_order")
+        or find_upvalue(rax.sort_by_kind, "item_order")
+        or find_upvalue(rax.set_item_order, "item_order")
+    ) or {}
+    if type(item_order) ~= "table" then item_order = {} end
+
+    local sort_favs = true
+    if rax and rax.SORTFAVS ~= nil then
+        sort_favs = (rax.SORTFAVS == true)
+    end
+    local sort_junk = true
+    if rax and rax.SORTJUNK ~= nil then
+        sort_junk = (rax.SORTJUNK == true)
+    end
+
+    local get_sort_kind_fn = nil
+    if rax and type(rax.get_sort_kind) == "function" then
+        get_sort_kind_fn = rax.get_sort_kind
+    elseif seax and type(seax.get_sort_kind) == "function" then
+        get_sort_kind_fn = seax.get_sort_kind
+    end
+
+    return {
+        rax              = rax,
+        seax             = seax,
+        mag              = mag,
+        sort_favs        = sort_favs,
+        sort_junk        = sort_junk,
+        fav_tbl          = type(fav_tbl) == "table" and fav_tbl or nil,
+        junk_tbl         = type(junk_tbl) == "table" and junk_tbl or nil,
+        is_fav_fn        = rax and type(rax.is_favorite) == "function" and rax.is_favorite or nil,
+        is_junk_fn       = rax and type(rax.is_junk) == "function" and rax.is_junk or nil,
+        item_order       = item_order,
+        na_order         = compute_na_order(item_order),
+        get_sort_kind_fn = get_sort_kind_fn,
+        is_mag_fn        = mag and type(mag.is_magazine) == "function" and mag.is_magazine or nil,
+        is_carried_fn    = mag and type(mag.is_carried_mag) == "function" and mag.is_carried_mag or nil,
+        get_mag_data_fn  = mag and type(mag.get_data) == "function" and mag.get_data or nil,
+    }
+end
+
+local function is_fav_section(sec, st)
+    if not st.sort_favs then return false end
+    if st.fav_tbl then
+        return st.fav_tbl[sec] ~= nil and st.fav_tbl[sec] ~= false
+    end
+    if st.is_fav_fn then
+        local ok, res = pcall(st.is_fav_fn, sec)
+        return ok and res == true
+    end
+    return false
+end
+
+local function is_junk_section(sec, st)
+    if not st.sort_junk then return false end
+    if st.junk_tbl then
+        return st.junk_tbl[sec] ~= nil and st.junk_tbl[sec] ~= false
+    end
+    if st.is_junk_fn then
+        local ok, res = pcall(st.is_junk_fn, sec)
+        return ok and res == true
+    end
+    return false
+end
+
+local function get_base_kind(sec, st)
+    if st.is_mag_fn then
+        local ok_m, is_m = pcall(st.is_mag_fn, sec)
+        if ok_m and is_m then return "mags" end
+    end
+    if st.get_sort_kind_fn then
+        local ok_k, k = pcall(st.get_sort_kind_fn, sec)
+        if ok_k and type(k) == "string" and k ~= "" then
+            return k
+        end
+    end
+    local k = SYS_GetParam(0, sec, "kind", "na")
+    if type(k) ~= "string" or k == "" then
+        return "na"
+    end
+    return k
+end
+
+local function get_grid_dims(sec, w_cache, h_cache)
+    local w = w_cache and w_cache[sec]
+    local h = h_cache and h_cache[sec]
+    if not w then
+        w = tonumber(SYS_GetParam(2, sec, "inv_grid_width", 1)) or 1
+        if w < 1 then w = 1 end
+        if w_cache then w_cache[sec] = w end
+    end
+    if not h then
+        h = tonumber(SYS_GetParam(2, sec, "inv_grid_height", 1)) or 1
+        if h < 1 then h = 1 end
+        if h_cache then h_cache[sec] = h end
+    end
+    return w, h
+end
+
+local function get_safe_id(obj)
+    if obj == nil or type(obj) == "string" then return 0 end
+    if type(obj.id) == "function" then
+        local ok, id = pcall(obj.id, obj)
+        if ok and type(id) == "number" then return id end
+    elseif type(obj.id) == "number" then
+        return obj.id
+    end
+    return 0
+end
+
+local function get_safe_section(obj, sec)
+    if type(sec) == "string" and sec ~= "" then return sec end
+    if type(obj) == "string" then return obj end
+    if obj ~= nil and type(obj.section) == "function" then
+        local ok, s = pcall(obj.section, obj)
+        if ok and type(s) == "string" then return s end
+    end
+    return ""
+end
+
+local function get_mag_info(id, is_mag, st)
+    if (not is_mag) or id <= 0 or (not st.get_mag_data_fn) then
+        return 0, ""
+    end
+    local ok, md = pcall(st.get_mag_data_fn, id)
+    if ok and type(md) == "table" and type(md.loaded) == "table" then
+        local cnt = #md.loaded
+        local top = cnt > 0 and tostring(md.loaded[cnt] or "") or ""
+        return cnt, top
+    end
+    return 0, ""
+end
+
+local function get_ammo_info(obj, sec)
+    if obj == nil or type(obj) == "string" then return 0 end
+    local is_ammo = (type(IsAmmo) == "function" and IsAmmo(obj, sec))
+        or (type(IsItem) == "function" and IsItem("ammo", sec))
+    if not is_ammo then return 0 end
+    if type(obj.ammo_get_count) ~= "function" then return 0 end
+    local ok, cnt = pcall(obj.ammo_get_count, obj)
+    return (ok and type(cnt) == "number") and cnt or 0
+end
+
+local function classify_item(obj, sec, st, kind_cache, order_cache)
+    local is_obj = (obj ~= nil and type(obj) ~= "string")
+    sec = get_safe_section(obj, sec)
+    local id = is_obj and get_safe_id(obj) or 0
+
+    local base_kind = kind_cache and kind_cache[sec]
+    if not base_kind then
+        base_kind = get_base_kind(sec, st)
+        if kind_cache then kind_cache[sec] = base_kind end
+    end
+
+    local real_order = order_cache and order_cache[sec]
+    if real_order == nil then
+        local raw_ord = st.item_order[base_kind]
+        real_order = (type(raw_ord) == "number") and raw_ord or st.na_order
+        if order_cache then order_cache[sec] = real_order end
+    end
+
+    local is_fav = is_fav_section(sec, st)
+    local is_carried = false
+    if is_obj and id > 0 and st.is_carried_fn then
+        local ok_c, carried = pcall(st.is_carried_fn, id)
+        is_carried = (ok_c and carried == true)
+    end
+    local is_mag = (base_kind == "mags")
+    local is_junk = (not is_fav) and (not is_carried) and is_junk_section(sec, st)
+
+    local tier
+    if is_fav then
+        tier = TIER_FAV
+    elseif is_carried then
+        tier = TIER_LOADOUT
+    elseif is_junk then
+        tier = TIER_JUNK
+    elseif is_mag then
+        tier = TIER_MAGS
+    else
+        tier = TIER_NORMAL
+    end
+
+    local group_key
+    if tier == TIER_NORMAL then
+        group_key = tier * TIER_MULT + clamp_order(real_order)
+    else
+        group_key = tier * TIER_MULT
+    end
+
+    return {
+        sec             = sec,
+        is_obj          = is_obj,
+        id              = id,
+        tier            = tier,
+        group_key       = group_key,
+        secondary_order = real_order,
+        is_carried      = is_carried,
+        is_mag          = is_mag,
+    }
+end
+
+local function build_sort_entry(val, st, caches)
+    local is_obj = (type(val) ~= "string")
+    local sec = is_obj and get_safe_section(val, nil) or val
+    local info = classify_item(is_obj and val or nil, sec, st, caches.kind, caches.order)
+    local w, h = get_grid_dims(sec, caches.w, caches.h)
+    local mag_cnt, mag_top = 0, ""
+    local ammo_cnt = 0
+    if info.is_obj then
+        if info.is_mag then
+            mag_cnt, mag_top = get_mag_info(info.id, true, st)
+        else
+            ammo_cnt = get_ammo_info(val, sec)
+        end
+    end
+    return {
+        group_key       = info.group_key,
+        secondary_order = info.secondary_order,
+        w               = w,
+        h               = h,
+        sec             = sec,
+        is_obj          = info.is_obj,
+        is_carried      = info.is_carried,
+        mag_cnt         = mag_cnt,
+        mag_top         = mag_top,
+        ammo_cnt        = ammo_cnt,
+        id              = info.id,
+    }
+end
+
+local function compare_entries(ka, kb)
+    if ka.group_key ~= kb.group_key then
+        return ka.group_key < kb.group_key
+    end
+    if ka.secondary_order ~= kb.secondary_order then
+        return ka.secondary_order < kb.secondary_order
+    end
+    if ka.w ~= kb.w then
+        return ka.w > kb.w
+    end
+    if ka.h ~= kb.h then
+        return ka.h > kb.h
+    end
+    if ka.sec ~= kb.sec then
+        return ka.sec < kb.sec
+    end
+    if ka.is_obj ~= kb.is_obj then
+        return ka.is_obj
+    end
+    if not ka.is_obj then
+        return false
+    end
+    if ka.is_carried ~= kb.is_carried then
+        return ka.is_carried
+    end
+    if ka.mag_cnt ~= kb.mag_cnt then
+        return ka.mag_cnt > kb.mag_cnt
+    end
+    if ka.mag_top ~= kb.mag_top then
+        return ka.mag_top < kb.mag_top
+    end
+    if ka.ammo_cnt ~= kb.ammo_cnt then
+        return ka.ammo_cnt > kb.ammo_cnt
+    end
+    return ka.id > kb.id
+end
+
+local function run_find_free_cell(self, obj, sec, st, caches)
+    sec = get_safe_section(obj, sec)
+    if sec == "" then return false end
+
+    local w, h = get_grid_dims(sec, caches and caches.w, caches and caches.h)
+    if w > self.cols then return false end
+
+    if self.sort_method == "kind" then
+        local info = classify_item(obj, sec, st, caches and caches.kind, caches and caches.order)
+        self.rKind.current = info.group_key
+        if self.rKind.last ~= self.rKind.current then
+            self.rKind.last = self.rKind.current
+            self.rKind.row = self.row_end + 1
+        end
+    end
+
+    local row_s = self.rKind.row or 1
+    local rows = #self.grid
+    local cols = self.cols + 1 - w
+    if type(self.Print) == "function" then
+        self:Print(nil, "FindFreeCell for [%s] (rows: %s, cols: %s, W: %s, H: %s)", sec, rows, cols, w, h)
+    end
+
+    for r = row_s, rows do
+        for c = 1, cols do
+            if self:IsFreeRoom(r, c, w, h) then
+                return self:TakeRoom(r, c, w, h)
+            end
+        end
+    end
+
+    self:Grow()
+    return self:FindFreeCell(obj, sec)
+end
+
+local function patched_sort_by_kind_factory(t)
+    local st = read_sorting_state()
+    local caches = { kind = {}, order = {}, w = {}, h = {} }
+    local precomputed = {}
+
+    if type(t) == "table" then
+        for k, val in pairs(t) do
+            precomputed[k] = build_sort_entry(val, st, caches)
+        end
+    end
+
+    local function sort_by_kind_custom(tbl, a, b)
+        local ka = precomputed[a]
+        if not ka then
+            ka = build_sort_entry(tbl[a], st, caches)
+            precomputed[a] = ka
+        end
+        local kb = precomputed[b]
+        if not kb then
+            kb = build_sort_entry(tbl[b], st, caches)
+            precomputed[b] = kb
+        end
+        return compare_entries(ka, kb)
+    end
+
+    local function patched_custom_FindFreeCell(self, obj, sec)
+        return run_find_free_cell(self, obj, sec, st, caches)
+    end
+
+    return sort_by_kind_custom, patched_custom_FindFreeCell
+end
+
+local function patched_sort_by_kind(t, a, b)
+    local st = read_sorting_state()
+    local caches = { kind = {}, order = {}, w = {}, h = {} }
+    local ka = build_sort_entry(t[a], st, caches)
+    local kb = build_sort_entry(t[b], st, caches)
+    return compare_entries(ka, kb)
+end
+
+local function patched_FindFreeCell(self, obj, sec)
+    local st = read_sorting_state()
+    return run_find_free_cell(self, obj, sec, st, nil)
+end
+
+local function build_state_sig(st)
+    local parts = { st.sort_favs and "1" or "0", st.sort_junk and "1" or "0", tostring(st.na_order) }
+    local keys = {}
+    for k in pairs(st.item_order) do
+        keys[#keys + 1] = tostring(k)
+    end
+    table.sort(keys)
+    for _, k in ipairs(keys) do
+        parts[#parts + 1] = k .. "=" .. tostring(st.item_order[k])
+    end
+    return table.concat(parts, ";")
+end
+
+local function record_bag_snapshot(cc, inv_a, st)
+    if type(cc) ~= "table" or type(inv_a) ~= "table" then return end
+    local sig = {}
+    local kc, oc = {}, {}
+    for id, obj in pairs(inv_a) do
+        local sec = get_safe_section(obj, nil)
+        local info = classify_item(obj, sec, st, kc, oc)
+        local mc, mt = 0, ""
+        local ac = 0
+        if info.is_mag then
+            mc, mt = get_mag_info(id, true, st)
+        else
+            ac = get_ammo_info(obj, sec)
+        end
+        sig[id] = {
+            sec = sec,
+            gk  = info.group_key,
+            mc  = mc,
+            mt  = mt,
+            ac  = ac,
+        }
+    end
+    cc._gp_sort_sig = sig
+    cc._gp_state_sig = build_state_sig(st)
+end
+
+local function is_warm_open_safe(cc, inv_a, st)
+    if type(cc._gp_sort_sig) ~= "table" then return false end
+    if cc._gp_state_sig ~= build_state_sig(st) then return false end
+    local list_a = cc.indx_id or {}
+    local last_gk = cc.rKind and cc.rKind.last
+    local kc, oc = {}, {}
+    for id, obj in pairs(inv_a) do
+        local sec = get_safe_section(obj, nil)
+        local info = classify_item(obj, sec, st, kc, oc)
+        local mc, mt = 0, ""
+        local ac = 0
+        if info.is_mag then
+            mc, mt = get_mag_info(id, true, st)
+        else
+            ac = get_ammo_info(obj, sec)
+        end
+        if not list_a[id] then
+            local can_stack = (type(cc.FindSimilar) == "function")
+                and (cc:FindSimilar(obj, sec) ~= nil and cc:FindSimilar(obj, sec) ~= false)
+            if not can_stack then
+                if type(last_gk) ~= "number" or info.group_key < last_gk or info.is_mag or ac > 0 then
+                    return false
+                end
+            end
+        else
+            local prev = cc._gp_sort_sig[id]
+            if (not prev) or prev.sec ~= sec or prev.gk ~= info.group_key
+                or prev.mc ~= mc or prev.mt ~= mt or prev.ac ~= ac
+            then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+local function is_actor_bag_cc(cc)
+    return type(cc) == "table" and cc.ID == "actor_bag"
+end
+
+local function collect_fallback_reinit_items(cc, new_obj, new_sec)
+    local t = {}
+    local seen = {}
+    if type(cc.cell) == "table" then
+        for idx, ci in pairs(cc.cell) do
+            if type(ci) == "table" and (not ci.IsShown or ci:IsShown()) then
+                local obj = (type(cc.GetObj) == "function") and cc:GetObj(idx) or nil
+                if (not obj) and ci.ID and level and type(level.object_by_id) == "function" then
+                    obj = level.object_by_id(ci.ID)
+                end
+                local id = ci.ID or (obj and get_safe_id(obj))
+                if obj then
+                    local key = (id and id > 0) and id or (#t + 1)
+                    if not (id and id > 0 and seen[id]) then
+                        if id and id > 0 then seen[id] = true end
+                        t[key] = obj
+                    end
+                elseif type(ci.section) == "string" and ci.section ~= "" then
+                    t[#t + 1] = ci.section
+                end
+            end
+        end
+    end
+    if new_obj then
+        local nid = get_safe_id(new_obj)
+        if nid > 0 then
+            if not seen[nid] then t[nid] = new_obj end
+        else
+            t[#t + 1] = new_obj
+        end
+    elseif type(new_sec) == "string" and new_sec ~= "" then
+        t[#t + 1] = new_sec
+    end
+    return t
+end
+
+local function wrapped_IMode_ResetInventories(self, ...)
+    local cc = self.CC and self.CC["actor_bag"]
+    if cc and cc._imode_warm_ready and cc.sort_method == "kind"
+        and (not cc.deferred) and (not cc.sorter)
+        and type(self.ParseInventory) == "function" and db and db.actor
+    then
+        pcall(function()
+            local inv_a = self:ParseInventory(db.actor, nil, true)
+            if type(inv_a) == "table" then
+                local st = read_sorting_state()
+                if not is_warm_open_safe(cc, inv_a, st) then
+                    cc._imode_warm_ready = false
+                end
+            end
+        end)
+    end
+
+    local res = state.orig_imode_reset(self, ...)
+
+    if cc and cc.sort_method == "kind" and type(self.ParseInventory) == "function" and db and db.actor then
+        pcall(function()
+            local inv_a = self:ParseInventory(db.actor, nil, true)
+            if type(inv_a) == "table" then
+                record_bag_snapshot(cc, inv_a, read_sorting_state())
+            end
+        end)
+    end
+    return res
+end
+
+local function wrapped_IMode_RefreshInventories(self, ...)
+    local cc = self.CC and self.CC["actor_bag"]
+    if cc and cc.sort_method == "kind" and (not cc.deferred) and (not cc.sorter)
+        and type(self.ParseInventory) == "function" and db and db.actor
+    then
+        local ok_chk, rebuilt = pcall(function()
+            local inv_a = self:ParseInventory(db.actor, nil, true)
+            if type(inv_a) ~= "table" then return false end
+            local list_a = cc.indx_id or {}
+            local st = read_sorting_state()
+            local last_gk = cc.rKind and cc.rKind.last
+            local kc, oc = {}, {}
+            local need_reinit = false
+
+            for id, obj in pairs(inv_a) do
+                local sec = get_safe_section(obj, nil)
+                local info = classify_item(obj, sec, st, kc, oc)
+                if not list_a[id] then
+                    local can_stack = (type(cc.FindSimilar) == "function")
+                        and (cc:FindSimilar(obj, sec) ~= nil and cc:FindSimilar(obj, sec) ~= false)
+                    if (not can_stack) and (type(last_gk) ~= "number" or info.group_key < last_gk) then
+                        need_reinit = true
+                        break
+                    end
+                elseif type(cc._gp_sort_sig) == "table" and cc._gp_sort_sig[id]
+                    and cc._gp_sort_sig[id].gk ~= info.group_key
+                then
+                    need_reinit = true
+                    break
+                end
+            end
+
+            if need_reinit then
+                local was_warm = cc._imode_warm_ready
+                cc._imode_warm_ready = false
+                cc:Reinit(self:ParseInventory(db.actor))
+                if was_warm and (not cc.deferred) then
+                    cc._imode_warm_ready = true
+                    cc._imode_last_sort = cc.sort_method
+                    cc._imode_last_tab = self._active_sort_tab
+                end
+                record_bag_snapshot(cc, inv_a, st)
+                return true
+            end
+            return false
+        end)
+        if ok_chk and rebuilt then
+            return
+        end
+    end
+    return state.orig_imode_refresh(self, ...)
+end
+
+local function wrapped_Reinit(self, t, tf, ...)
+    self._gp_in_reinit = true
+    local ok, r1, r2 = pcall(state.orig_reinit, self, t, tf, ...)
+    self._gp_in_reinit = nil
+    if not ok then
+        error(r1, 0)
+    end
+    return r1, r2
+end
+
+local function wrapped_AddItem(self, obj, sec, info, ...)
+    if is_actor_bag_cc(self) and self.sort_method == "kind"
+        and (not self.ignore_scroll) and (not self.deferred) and (not self.sorter)
+        and (not self._gp_in_reinit) and type(self.Reinit) == "function"
+    then
+        local ok_guard, handled, new_idx = pcall(function()
+            local s = get_safe_section(obj, sec)
+            if s == "" then return false, nil end
+            local id = get_safe_id(obj)
+            if id > 0 and self.indx_id and self.indx_id[id] then
+                return false, nil
+            end
+            local can_stack = (type(self.FindSimilar) == "function")
+                and (self:FindSimilar(obj, s) ~= nil and self:FindSimilar(obj, s) ~= false)
+            if can_stack then
+                return false, nil
+            end
+            local st = read_sorting_state()
+            local item_info = classify_item(obj, s, st, nil, nil)
+            local last_gk = self.rKind and self.rKind.last
+            if type(last_gk) == "number" and item_info.group_key < last_gk then
+                self._imode_warm_ready = false
+                local t_full = nil
+                if self.owner and type(self.owner.ParseInventory) == "function" and db and db.actor then
+                    t_full = self.owner:ParseInventory(db.actor)
+                    if type(t_full) == "table" and obj and id > 0 and (not t_full[id]) then
+                        t_full[id] = obj
+                    end
+                end
+                if type(t_full) ~= "table" then
+                    t_full = collect_fallback_reinit_items(self, obj, s)
+                end
+                self:Reinit(t_full)
+                if type(t_full) == "table" then
+                    record_bag_snapshot(self, t_full, st)
+                end
+                local res_idx = (id > 0 and self.indx_id) and self.indx_id[id] or nil
+                return true, res_idx
+            end
+            return false, nil
+        end)
+        if ok_guard and handled then
+            return new_idx
+        end
+    end
+    return state.orig_add_item(self, obj, sec, info, ...)
+end
+
+function has_sorting_mods()
+    return type(rawget(_G, "zzz_rax_sortingplus_mcm")) == "table"
+        or type(rawget(_G, "seax_sortingplus_opt_sort_by_kind")) == "table"
+end
+
+function is_active()
+    return state.installed == true
+end
+
+function build_item_key(obj_or_sec, sec_opt)
+    local obj = type(obj_or_sec) ~= "string" and obj_or_sec or nil
+    local sec = type(obj_or_sec) == "string" and obj_or_sec or sec_opt
+    local st = read_sorting_state()
+    local caches = { kind = {}, order = {}, w = {}, h = {} }
+    return build_sort_entry(obj or sec, st, caches)
+end
+
+function install()
+    if state.installed or (not has_sorting_mods()) then
+        return false
+    end
+
+    local seax = rawget(_G, "seax_sortingplus_opt_sort_by_kind")
+    if type(seax) == "table" and type(seax.sort_by_kind_factory) == "function" then
+        state.orig_seax_factory = seax.sort_by_kind_factory
+        seax.sort_by_kind_factory = patched_sort_by_kind_factory
+    end
+
+    local uui = rawget(_G, "utils_ui")
+    if type(uui) == "table" then
+        if type(uui.sort_by_kind) == "function" then
+            state.orig_sort_by_kind = uui.sort_by_kind
+            uui.sort_by_kind = patched_sort_by_kind
+        end
+        if type(uui.UICellContainer) == "table" then
+            local cc_cls = uui.UICellContainer
+            if type(cc_cls.FindFreeCell) == "function" then
+                state.orig_find_free = cc_cls.FindFreeCell
+                cc_cls.FindFreeCell = patched_FindFreeCell
+            end
+            if type(cc_cls.Reinit) == "function" then
+                local ray_fn = cc_cls.Reinit
+                local replaced, prev_f = patch_upvalue(ray_fn, "sort_by_kind_factory", patched_sort_by_kind_factory)
+                if not replaced then
+                    local inner = find_upvalue(ray_fn, "utils_ui_UICellContainer_Reinit")
+                    if type(inner) == "function" then
+                        replaced, prev_f = patch_upvalue(inner, "sort_by_kind_factory", patched_sort_by_kind_factory)
+                        if replaced then ray_fn = inner end
+                    end
+                end
+                if replaced then
+                    state.ray_reinit_target = ray_fn
+                    state.ray_orig_factory = prev_f
+                end
+                state.orig_reinit = cc_cls.Reinit
+                cc_cls.Reinit = wrapped_Reinit
+            end
+            if type(cc_cls.AddItem) == "function" then
+                state.orig_add_item = cc_cls.AddItem
+                cc_cls.AddItem = wrapped_AddItem
+            end
+        end
+    end
+
+    local ui_inv = rawget(_G, "ui_inventory")
+    local inv_cls = (type(ui_inv) == "table") and ui_inv.UIInventory or nil
+    if type(inv_cls) == "table" then
+        if type(inv_cls.IMode_ResetInventories) == "function" then
+            state.orig_imode_reset = inv_cls.IMode_ResetInventories
+            inv_cls.IMode_ResetInventories = wrapped_IMode_ResetInventories
+        end
+        if type(inv_cls.IMode_RefreshInventories) == "function" then
+            state.orig_imode_refresh = inv_cls.IMode_RefreshInventories
+            inv_cls.IMode_RefreshInventories = wrapped_IMode_RefreshInventories
+        end
+    end
+
+    state.installed = true
+    return true
+end
+
+function uninstall()
+    if not state.installed then return false end
+
+    local seax = rawget(_G, "seax_sortingplus_opt_sort_by_kind")
+    if type(seax) == "table" and state.orig_seax_factory then
+        seax.sort_by_kind_factory = state.orig_seax_factory
+    end
+    if state.ray_reinit_target and state.ray_orig_factory then
+        patch_upvalue(state.ray_reinit_target, "sort_by_kind_factory", state.ray_orig_factory)
+    end
+
+    local uui = rawget(_G, "utils_ui")
+    if type(uui) == "table" then
+        if state.orig_sort_by_kind then uui.sort_by_kind = state.orig_sort_by_kind end
+        if type(uui.UICellContainer) == "table" then
+            local cc_cls = uui.UICellContainer
+            if state.orig_find_free then cc_cls.FindFreeCell = state.orig_find_free end
+            if state.orig_reinit then cc_cls.Reinit = state.orig_reinit end
+            if state.orig_add_item then cc_cls.AddItem = state.orig_add_item end
+        end
+    end
+
+    local ui_inv = rawget(_G, "ui_inventory")
+    local inv_cls = (type(ui_inv) == "table") and ui_inv.UIInventory or nil
+    if type(inv_cls) == "table" then
+        if state.orig_imode_reset then inv_cls.IMode_ResetInventories = state.orig_imode_reset end
+        if state.orig_imode_refresh then inv_cls.IMode_RefreshInventories = state.orig_imode_refresh end
+    end
+
+    state.installed          = false
+    state.orig_seax_factory  = nil
+    state.orig_sort_by_kind  = nil
+    state.orig_find_free     = nil
+    state.orig_reinit        = nil
+    state.orig_add_item      = nil
+    state.orig_imode_reset   = nil
+    state.orig_imode_refresh = nil
+    state.ray_reinit_target  = nil
+    state.ray_orig_factory   = nil
+    return true
+end
+
+function on_game_start()
+    install()
+end

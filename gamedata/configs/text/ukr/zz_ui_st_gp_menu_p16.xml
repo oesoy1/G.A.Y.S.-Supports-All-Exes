@@ -7,6 +7,12 @@
 	<string id="st_gp_autosave">
 		<text>Автозбереження</text>
 	</string>
+	<string id="st_gp_daddy_save">
+		<text>Таточко сейв</text>
+	</string>
+	<string id="st_gp_mommy_save">
+		<text>Мамочка сейв</text>
+	</string>
 	<string id="st_gp_save_denied">
 		<text>Зберігатися можна лише біля багаття або бази</text>
 	</string>

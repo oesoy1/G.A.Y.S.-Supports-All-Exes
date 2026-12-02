@@ -1,0 +1,20 @@
+-- Neutralization stub for external 446- Quick Action Wheel (haru_arm.script).
+-- Preserves haru_arm.States / State2Colour for third-party patches while
+-- omitting UIAdvancedRadialMenu and on_game_start so gp_qaw_fallback drives the wheel.
+
+_GP_FILE_MARKER = "GAYS_REL1_20261114"
+_GP_STUB = true
+
+States = {
+    ENABLED = 1,
+    DISABLED = 2,
+    HIGHLIGHTED = 3,
+    TOUCHED = 4,
+}
+
+State2Colour = {
+    [1] = { 255, 255, 255, 255 },
+    [2] = { 128, 128, 128, 128 },
+    [3] = { 255, 255, 255, 255 },
+    [4] = { 255, 255, 255, 255 },
+}

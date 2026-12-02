@@ -3,28 +3,25 @@
 	     Every element below is a copy of a stock element from ui_options_16.xml
 	     (tab_controls:* for the table, elements:* for sliders, lists and radio buttons). -->
 
-	<!-- Table caption and column headers (stock: tab_controls:cap_keyboardsetup / key_binding:header_N) -->
-	<cap x="0" y="0" width="573" height="15">
-		<texture a="150">ui_inGame2_servers_list_button</texture>
-	</cap>
-	<hdr_1 x="0" y="20" width="92" height="15">
+	<!-- Table column headers (stock: tab_controls / key_binding:header_N) -->
+	<hdr_1 x="0" y="2" width="92" height="15">
 		<texture a="150">ui_inGame2_servers_list_button</texture>
 	</hdr_1>
-	<hdr_2 x="92" y="20" width="128" height="15">
+	<hdr_2 x="92" y="2" width="128" height="15">
 		<texture a="150">ui_inGame2_servers_list_button</texture>
 	</hdr_2>
-	<hdr_3 x="220" y="20" width="120" height="15">
+	<hdr_3 x="220" y="2" width="154" height="15">
 		<texture a="150">ui_inGame2_servers_list_button</texture>
 	</hdr_3>
-	<hdr_a1 x="0" y="20" width="164" height="15">
+	<hdr_a1 x="0" y="2" width="182" height="15">
 		<texture a="150">ui_inGame2_servers_list_button</texture>
 	</hdr_a1>
-	<hdr_a2 x="164" y="20" width="176" height="15">
+	<hdr_a2 x="182" y="2" width="192" height="15">
 		<texture a="150">ui_inGame2_servers_list_button</texture>
 	</hdr_a2>
 
 	<!-- Stock list frame (key_binding:frame) -->
-	<frame x="0" y="36" width="340" height="514">
+	<frame x="0" y="18" width="374" height="532">
 		<texture>ui_inGame2_servers_list_frame</texture>
 	</frame>
 
@@ -32,6 +29,12 @@
 	<t_hdr x="0" y="0" width="100" height="15">
 		<text r="170" g="170" b="170" font="arial_14" align="l" vert_align="c" complex_mode="0"/>
 	</t_hdr>
+	<t_hdr_c x="0" y="0" width="100" height="15">
+		<text r="170" g="170" b="170" font="arial_14" align="c" vert_align="c" complex_mode="0"/>
+	</t_hdr_c>
+	<t_hdr_r x="0" y="0" width="100" height="15">
+		<text r="230" g="230" b="235" font="arial_14" align="r" vert_align="c" complex_mode="0"/>
+	</t_hdr_r>
 	<t16 x="0" y="0" width="100" height="18">
 		<text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c" complex_mode="0"/>
 	</t16>
@@ -54,13 +57,13 @@
 	</t_status>
 
 	<!-- Invisible click area over a table row -->
-	<row_btn x="0" y="0" width="340" height="18" check_mode="0" stretch="1">
+	<row_btn x="0" y="0" width="374" height="18" check_mode="0" stretch="1">
 		<text font="letterica16" align="l"/>
 	</row_btn>
 
 	<!-- Stock controls (elements:track / track_value / list / radio_horz:btn) -->
-	<track x="166" y="0" width="132" height="16" stretch="1" step="1.0"/>
-	<list x="166" y="0" width="170" height="9020" stretch="1" list_length="6">
+	<track x="184" y="0" width="136" height="16" stretch="1" step="1.0"/>
+	<list x="184" y="0" width="170" height="22" stretch="1" list_length="6">
 		<list_font r="170" g="170" b="170" font="letterica16"/>
 		<text_color>
 			<e r="170" g="170" b="170"/>
@@ -70,4 +73,33 @@
 	<radio_btn x="0" y="0" width="26" height="22" stretch="1">
 		<texture>ui_radio</texture>
 	</radio_btn>
+
+	<!-- 4-tab settings redesign (scroll, row container, divider, action & context buttons) -->
+	<list_scroll x="0" y="0" width="374" height="528" right_ident="0" left_ident="0" top_indent="0" bottom_indent="0" vert_interval="0" always_show_scroll="0"/>
+	<row_container x="0" y="0" width="374" height="22"/>
+	<divider x="0" y="0" width="354" height="4" stretch="1">
+		<texture>ui_gp_white</texture>
+	</divider>
+	<action_btn x="0" y="0" width="110" height="19" stretch="1">
+		<texture>ui_button_ordinary</texture>
+		<text font="letterica16" align="c" vert_align="c">
+			<text_color>
+				<e r="200" g="200" b="200"/>
+				<h r="250" g="250" b="250"/>
+				<t r="250" g="250" b="250"/>
+				<d r="90" g="90" b="90"/>
+			</text_color>
+		</text>
+	</action_btn>
+	<ctx_btn x="0" y="0" width="64" height="20" stretch="1">
+		<texture>ui_button_ordinary</texture>
+		<text font="letterica16" align="c" vert_align="c">
+			<text_color>
+				<e r="190" g="190" b="190"/>
+				<h r="250" g="250" b="250"/>
+				<t r="250" g="250" b="250"/>
+				<d r="90" g="90" b="90"/>
+			</text_color>
+		</text>
+	</ctx_btn>
 </w>

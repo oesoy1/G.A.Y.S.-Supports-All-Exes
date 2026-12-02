@@ -20,7 +20,8 @@ local ANIM_PER_ITEM     = "per_item"
 
 local MAX_QUEUE_SIZE        = 32
 local MAX_TELEMETRY_LOG     = 64
-local STEP_TIMEOUT_MS       = 12000
+local STEP_TIMEOUT_MS         = 45000
+local MAX_MAG_STEP_TIMEOUT_MS = 180000
 local MAX_PAUSE_POP_ITER    = 16
 local MAX_LAM2_PAUSE_STREAK = 16
 
@@ -44,6 +45,7 @@ local state = {
     last_cleanup_record  = nil,
     queue_badge_wnd      = nil,
     queue_badge_parent   = nil,
+    queue_badge_by_parent = setmetatable({}, { __mode = "k" }),
     queue_badge_visible  = false,
     queue_badge_text     = "",
     stats = {
@@ -170,18 +172,25 @@ function is_game_paused()
     return false
 end
 
+local function unwrap_gui_entry(entry)
+    if type(entry) == "table" and entry.instance ~= nil then
+        return entry.instance
+    end
+    return entry
+end
+
 local function resolve_ui_stack_window(entry)
     if type(entry) == "string" then
         if type(_G._GUIs) == "table" and _G._GUIs[entry] ~= nil then
-            return _G._GUIs[entry]
+            return unwrap_gui_entry(_G._GUIs[entry])
         end
         local mod = _G[entry]
         if type(mod) == "table" and mod.GUI ~= nil then
-            return mod.GUI
+            return unwrap_gui_entry(mod.GUI)
         end
         return nil
     end
-    return entry
+    return unwrap_gui_entry(entry)
 end
 
 function count_open_modals()
@@ -199,9 +208,10 @@ function count_open_modals()
     end
 
     if type(_G._GUIs) == "table" then
-        for _, w in pairs(_G._GUIs) do
+        for _, entry in pairs(_G._GUIs) do
+            local w = unwrap_gui_entry(entry)
             if w and not seen[w] then
-                local shown = true
+                local shown = false
                 if type(w.IsShown) == "function" then
                     local ok, s = pcall(w.IsShown, w)
                     if ok then
@@ -227,7 +237,7 @@ function count_open_modals()
         end
     end
 
-    if ActorMenu and type(ActorMenu.get_pda_menu) == "function" then
+    if level and type(level.present) == "function" and level.present() == true and db and db.actor ~= nil and ActorMenu and type(ActorMenu.get_pda_menu) == "function" then
         local ok, pda = pcall(ActorMenu.get_pda_menu)
         if ok and pda and not seen[pda] and type(pda.IsShown) == "function" then
             local ok_s, s = pcall(pda.IsShown, pda)
@@ -275,15 +285,41 @@ function recover_stuck_hands(reason)
     local why = tostring(reason or "unspecified")
     local recovered_any = false
 
-    -- 1. Abort active LAM2 action queue & animations (stop_all_actions only skips can_skip; abort forces full stop)
+    -- 1. Abort active LAM2 action queue & animations only if LAM2 is actually running/blocked, preserving cur_slot
     if lam2 then
-        if type(lam2.stop_all_actions) == "function" then
-            pcall(lam2.stop_all_actions)
-            recovered_any = true
+        local lam2_running = (lam2.b_is_running == true) or (lam2.action_Controls_Blocked == true)
+        if not lam2_running and type(lam2.is_running) == "function" then
+            local ok_r, running = pcall(lam2.is_running)
+            if ok_r and running == true then
+                lam2_running = true
+            end
         end
-        if type(lam2.abort) == "function" then
-            pcall(lam2.abort)
-            recovered_any = true
+        if lam2_running then
+            local saved_slot = lam2.cur_slot
+            local saved_det  = lam2.det_active
+            if type(lam2.stop_all_actions) == "function" then
+                pcall(lam2.stop_all_actions)
+                recovered_any = true
+            end
+            if type(lam2.abort) == "function" then
+                pcall(lam2.abort)
+                recovered_any = true
+            end
+            if saved_slot ~= nil and lam2.cur_slot == nil then
+                lam2.cur_slot = saved_slot
+            end
+            if saved_det ~= nil and lam2.det_active == nil then
+                lam2.det_active = saved_det
+            end
+            if why == "step_timeout" and type(saved_slot) == "number" and saved_slot > 0 and db and db.actor and type(db.actor.activate_slot) == "function" then
+                local alive_ok, is_alive = true, true
+                if type(db.actor.alive) == "function" then
+                    alive_ok, is_alive = pcall(db.actor.alive, db.actor)
+                end
+                if alive_ok and is_alive then
+                    pcall(db.actor.activate_slot, db.actor, saved_slot)
+                end
+            end
         end
         if lam2.b_is_running then
             lam2.b_is_running = false
@@ -325,19 +361,25 @@ function recover_stuck_hands(reason)
             recovered_any = true
         end
     end
-    if liz_fdda_redone_backpack and liz_fdda_redone_backpack.is_ui_inventory_open then
+    if type(liz_fdda_redone_backpack) == "table" and liz_fdda_redone_backpack.is_ui_inventory_open then
         liz_fdda_redone_backpack.is_ui_inventory_open = false
         recovered_any = true
     end
 
     -- 4. Unlock FDDA input manager & engine movekeys/ladder locks
-    if liz_fdda_input_manager and liz_fdda_input_manager.is_input_disabled then
+    if type(liz_fdda_input_manager) == "table" and liz_fdda_input_manager.is_input_disabled then
         liz_fdda_input_manager.is_input_disabled = false
         recovered_any = true
     end
     if game then
         if type(game.stop_hud_motion) == "function" then
-            pcall(game.stop_hud_motion)
+            local allow_ok, allowed = true, false
+            if type(game.hud_motion_allowed) == "function" then
+                allow_ok, allowed = pcall(game.hud_motion_allowed)
+            end
+            if (not allow_ok) or (not allowed) then
+                pcall(game.stop_hud_motion)
+            end
         end
         if type(game.only_allow_movekeys) == "function" then
             pcall(game.only_allow_movekeys, false)
@@ -921,22 +963,27 @@ end
 -- Queue Badge Overlay & L3 Cancel Handler (FG.6d, D11 / D24)
 -- =============================================================================
 
+local function is_wnd_shown(w)
+    if not w or type(w.IsShown) ~= "function" then
+        return false
+    end
+    local ok, s = pcall(w.IsShown, w)
+    return ok and s == true
+end
+
 local function find_active_modal_for_badge()
     if ui_inventory and ui_inventory.GUI and type(ui_inventory.GUI.AttachChild) == "function" then
-        local ok_s, shown = pcall(ui_inventory.GUI.IsShown, ui_inventory.GUI)
-        if not ok_s or shown ~= false then
+        if is_wnd_shown(ui_inventory.GUI) then
             return ui_inventory.GUI
         end
     end
     if type(_G._UI_stack) == "table" and type(_G._GUIs) == "table" then
         for i = #_G._UI_stack, 1, -1 do
             local name = _G._UI_stack[i]
-            local wnd = name and _G._GUIs[name]
-            if wnd and type(wnd.AttachChild) == "function" then
-                local ok_s, shown = pcall(wnd.IsShown, wnd)
-                if not ok_s or shown ~= false then
-                    return wnd
-                end
+            local entry = name and _G._GUIs[name]
+            local wnd = unwrap_gui_entry(entry)
+            if wnd and type(wnd.AttachChild) == "function" and is_wnd_shown(wnd) then
+                return wnd
             end
         end
     end
@@ -988,13 +1035,29 @@ function ensure_queue_badge_wnd(target_parent)
         return nil
     end
     local parent = target_parent or find_active_modal_for_badge()
+    if parent == nil then
+        if state.queue_badge_wnd and state.queue_badge_parent and is_wnd_shown(state.queue_badge_parent)
+            and type(state.queue_badge_wnd.Show) == "function" then
+            pcall(state.queue_badge_wnd.Show, state.queue_badge_wnd, false)
+        end
+        state.queue_badge_parent = nil
+        state.queue_badge_wnd = nil
+        return nil
+    end
     if state.queue_badge_wnd and rawequal(state.queue_badge_parent, parent) then
         return state.queue_badge_wnd
     end
+    if state.queue_badge_wnd and state.queue_badge_parent and is_wnd_shown(state.queue_badge_parent)
+        and type(state.queue_badge_wnd.Show) == "function" then
+        pcall(state.queue_badge_wnd.Show, state.queue_badge_wnd, false)
+    end
+    local cached = state.queue_badge_by_parent[parent]
+    if cached ~= nil then
+        state.queue_badge_wnd = cached
+        state.queue_badge_parent = parent
+        return cached
+    end
     local ok, wnd = pcall(function()
-        if state.queue_badge_wnd and state.queue_badge_parent and type(state.queue_badge_parent.DetachChild) == "function" then
-            pcall(state.queue_badge_parent.DetachChild, state.queue_badge_parent, state.queue_badge_wnd)
-        end
         local w = CUITextWnd()
         w:SetAutoDelete(true)
         w:SetWndPos(vector2():set(660, 8))
@@ -1011,11 +1074,12 @@ function ensure_queue_badge_wnd(target_parent)
             w:SetTextAlignment(2)
         end
         w:Show(false)
-        if parent and type(parent.AttachChild) == "function" then
+        if type(parent.AttachChild) == "function" then
             parent:AttachChild(w)
+            state.queue_badge_by_parent[parent] = w
+            state.queue_badge_wnd = w
+            state.queue_badge_parent = parent
         end
-        state.queue_badge_wnd = w
-        state.queue_badge_parent = parent
         return w
     end)
     if ok then
@@ -1031,6 +1095,16 @@ function sync_queue_badge()
     local text = visible and format_queue_badge_text() or ""
     state.queue_badge_visible = visible
     state.queue_badge_text = text
+
+    if not visible and (parent == nil or state.queue_badge_by_parent[parent] == nil) then
+        if state.queue_badge_wnd and state.queue_badge_parent and is_wnd_shown(state.queue_badge_parent)
+            and type(state.queue_badge_wnd.Show) == "function" then
+            pcall(state.queue_badge_wnd.Show, state.queue_badge_wnd, false)
+        end
+        state.queue_badge_wnd = nil
+        state.queue_badge_parent = nil
+        return visible, text
+    end
 
     local wnd = ensure_queue_badge_wnd(parent)
     if wnd then
@@ -1060,8 +1134,33 @@ function on_l3_cancel_queue()
     return popped
 end
 
+local function is_gamepad_input_active()
+    if gp_bridge and type(gp_bridge.is_gamepad_active) == "function" then
+        local ok, active = pcall(gp_bridge.is_gamepad_active)
+        if ok then
+            return active == true
+        end
+    end
+    if gp_universal_bridge and type(gp_universal_bridge.get_active_source) == "function" then
+        local ok, src = pcall(gp_universal_bridge.get_active_source)
+        if ok then
+            return src == "gamepad"
+        end
+    end
+    if game and type(game.is_gamepad_active_source) == "function" then
+        local ok, active = pcall(game.is_gamepad_active_source)
+        if ok then
+            return active == true
+        end
+    end
+    return false
+end
+
 function on_key_press(dik)
     if #state.smart_queue == 0 then
+        return false
+    end
+    if not is_gamepad_input_active() then
         return false
     end
     if not (is_game_paused() or count_open_modals() > 0) then
@@ -1090,20 +1189,53 @@ function on_key_press(dik)
     return false
 end
 
+local function is_live_mag_action()
+    if magazines and type(magazines.action_in_progress) == "function" then
+        local ok, in_prog = pcall(magazines.action_in_progress)
+        if ok and in_prog == true then
+            return true
+        end
+    end
+    return false
+end
+
 function tick_smart_queue()
-    -- Never run queue while paused or while modal windows are open
-    if is_game_paused() or count_open_modals() > 0 then
+    if #state.smart_queue == 0 and not state.queue_badge_visible and state.active_step == nil then
+        return "queue_empty"
+    end
+
+    local hands_free = are_hands_free()
+    if state.active_step and hands_free then
+        state.active_step = nil
+    end
+
+    local cur_ms = now_ms()
+    local paused_or_modal = is_game_paused() or count_open_modals() > 0
+    if paused_or_modal then
+        if state.active_step then
+            state.active_step.last_tick_ms = cur_ms
+        end
         sync_queue_badge()
         return "paused_or_modal"
     end
 
-    -- Check active step timeout watchdog
+    -- Check active step timeout watchdog (only accumulate dry idle time, never under modals or live mag loading)
     if state.active_step then
-        if are_hands_free() then
-            state.active_step = nil
+        local prev_ms = state.active_step.last_tick_ms or state.active_step.started_ms or cur_ms
+        local dt = cur_ms - prev_ms
+        if dt < 0 then dt = 0 end
+        state.active_step.last_tick_ms = cur_ms
+        state.active_step.active_elapsed_ms = (state.active_step.active_elapsed_ms or 0) + dt
+
+        if is_live_mag_action() then
+            if state.active_step.active_elapsed_ms >= MAX_MAG_STEP_TIMEOUT_MS then
+                recover_stuck_hands("step_timeout")
+            else
+                return "busy_active_step"
+            end
         else
-            local elapsed = now_ms() - (state.active_step.started_ms or 0)
-            if elapsed >= STEP_TIMEOUT_MS then
+            state.active_step.dry_elapsed_ms = (state.active_step.dry_elapsed_ms or 0) + dt
+            if state.active_step.dry_elapsed_ms >= STEP_TIMEOUT_MS then
                 recover_stuck_hands("step_timeout")
             else
                 return "busy_active_step"
@@ -1157,10 +1289,14 @@ function tick_smart_queue()
                 end
             end
 
+            local step_now = now_ms()
             state.active_step = {
-                seq_id      = head.seq_id,
-                action_type = head.action_type,
-                started_ms  = now_ms(),
+                seq_id            = head.seq_id,
+                action_type       = head.action_type,
+                started_ms        = step_now,
+                last_tick_ms      = step_now,
+                dry_elapsed_ms    = 0,
+                active_elapsed_ms = 0,
             }
             sync_queue_badge()
             return "step_started"
@@ -1365,42 +1501,46 @@ local function hook_inv_update(self_inv, ...)
 end
 
 function install_fdda_and_mags_hooks()
-    if lam2 ~= orig_hooks_target.lam2_tbl then
-        orig_hooks_target.lam2_tbl = lam2
+    local lam2_mod = rawget(_G, "lam2")
+    if not rawequal(lam2_mod, orig_hooks_target.lam2_tbl) then
+        orig_hooks_target.lam2_tbl = lam2_mod
         orig_hooks.lam2_add_action = nil
     end
-    if lam2 and type(lam2.add_action) == "function" and orig_hooks.lam2_add_action == nil and lam2.add_action ~= hook_lam2_add_action then
-        orig_hooks.lam2_add_action = lam2.add_action
-        lam2.add_action = hook_lam2_add_action
+    if lam2_mod and type(lam2_mod.add_action) == "function" and orig_hooks.lam2_add_action == nil and lam2_mod.add_action ~= hook_lam2_add_action then
+        orig_hooks.lam2_add_action = lam2_mod.add_action
+        lam2_mod.add_action = hook_lam2_add_action
     end
 
-    if actor_effects ~= orig_hooks_target.ae_tbl then
-        orig_hooks_target.ae_tbl = actor_effects
+    local ae_mod = rawget(_G, "actor_effects")
+    if not rawequal(ae_mod, orig_hooks_target.ae_tbl) then
+        orig_hooks_target.ae_tbl = ae_mod
         orig_hooks.ae_play_item_fx = nil
     end
-    if actor_effects and type(actor_effects.play_item_fx) == "function" and orig_hooks.ae_play_item_fx == nil and actor_effects.play_item_fx ~= hook_ae_play_item_fx then
-        orig_hooks.ae_play_item_fx = actor_effects.play_item_fx
-        actor_effects.play_item_fx = hook_ae_play_item_fx
+    if ae_mod and type(ae_mod.play_item_fx) == "function" and orig_hooks.ae_play_item_fx == nil and ae_mod.play_item_fx ~= hook_ae_play_item_fx then
+        orig_hooks.ae_play_item_fx = ae_mod.play_item_fx
+        ae_mod.play_item_fx = hook_ae_play_item_fx
     end
 
-    if magazines ~= orig_hooks_target.mag_tbl then
-        orig_hooks_target.mag_tbl = magazines
+    local mag_mod = rawget(_G, "magazines")
+    if not rawequal(mag_mod, orig_hooks_target.mag_tbl) then
+        orig_hooks_target.mag_tbl = mag_mod
         orig_hooks.mag_load_magazine = nil
         orig_hooks.mag_unload_magazine = nil
     end
-    if magazines and type(magazines.load_magazine) == "function" and orig_hooks.mag_load_magazine == nil and magazines.load_magazine ~= hook_mag_load_magazine then
-        orig_hooks.mag_load_magazine = magazines.load_magazine
-        magazines.load_magazine = hook_mag_load_magazine
+    if mag_mod and type(mag_mod.load_magazine) == "function" and orig_hooks.mag_load_magazine == nil and mag_mod.load_magazine ~= hook_mag_load_magazine then
+        orig_hooks.mag_load_magazine = mag_mod.load_magazine
+        mag_mod.load_magazine = hook_mag_load_magazine
     end
 
-    if magazines and type(magazines.unload_magazine) == "function" and orig_hooks.mag_unload_magazine == nil and magazines.unload_magazine ~= hook_mag_unload_magazine then
-        orig_hooks.mag_unload_magazine = magazines.unload_magazine
-        magazines.unload_magazine = hook_mag_unload_magazine
+    if mag_mod and type(mag_mod.unload_magazine) == "function" and orig_hooks.mag_unload_magazine == nil and mag_mod.unload_magazine ~= hook_mag_unload_magazine then
+        orig_hooks.mag_unload_magazine = mag_mod.unload_magazine
+        mag_mod.unload_magazine = hook_mag_unload_magazine
     end
 
-    if ui_sleep_dialog and ui_sleep_dialog.UISleep then
-        local cls = ui_sleep_dialog.UISleep
-        if cls ~= orig_hooks_target.sleep_cls then
+    local sleep_mod = rawget(_G, "ui_sleep_dialog")
+    if sleep_mod and sleep_mod.UISleep then
+        local cls = sleep_mod.UISleep
+        if not rawequal(cls, orig_hooks_target.sleep_cls) then
             orig_hooks_target.sleep_cls = cls
             orig_hooks.sleep_on_btn = nil
         end
@@ -1410,8 +1550,9 @@ function install_fdda_and_mags_hooks()
         end
     end
 
-    if ui_inventory and ui_inventory.UIInventory then
-        local inv_cls = ui_inventory.UIInventory
+    local inv_mod = rawget(_G, "ui_inventory")
+    if inv_mod and inv_mod.UIInventory then
+        local inv_cls = inv_mod.UIInventory
         if not rawequal(inv_cls, orig_hooks_target.inv_cls) then
             orig_hooks_target.inv_cls = inv_cls
             orig_hooks.inv_on_keyboard = nil
@@ -1479,28 +1620,43 @@ function close_all_modals(reason)
         end
     end
 
-    -- 2. Close active _G._GUIs instances
+    -- 2. Close active _G._GUIs instances (only clear entries that actually closed or are invalid)
     if type(_G._GUIs) == "table" then
-        for k, w in pairs(_G._GUIs) do
-            if w then
-                local is_open = true
+        local to_clear = {}
+        for k, entry in pairs(_G._GUIs) do
+            local w = unwrap_gui_entry(entry)
+            local invalid = (w == nil) or (type(w) ~= "table" and type(w) ~= "userdata")
+            local still_open = false
+            if not invalid then
+                local is_open = false
                 if type(w.IsShown) == "function" then
                     local ok_s, s = pcall(w.IsShown, w)
                     if ok_s then
                         is_open = (s == true)
+                    else
+                        invalid = true
                     end
+                else
+                    is_open = (type(w.Close) == "function" or type(w.HideDialog) == "function")
                 end
-                if is_open then
+                if not invalid and is_open then
                     if type(w.Close) == "function" then
-                        pcall(w.Close, w)
-                        closed = closed + 1
+                        local ok_c = pcall(w.Close, w)
+                        if ok_c then closed = closed + 1 else still_open = true end
                     elseif type(w.HideDialog) == "function" then
-                        pcall(w.HideDialog, w)
-                        closed = closed + 1
+                        local ok_c = pcall(w.HideDialog, w)
+                        if ok_c then closed = closed + 1 else still_open = true end
+                    else
+                        still_open = true
                     end
                 end
             end
-            _G._GUIs[k] = nil
+            if invalid or not still_open then
+                to_clear[#to_clear + 1] = k
+            end
+        end
+        for i = 1, #to_clear do
+            _G._GUIs[to_clear[i]] = nil
         end
     end
 
@@ -1523,8 +1679,39 @@ function close_all_modals(reason)
         end
     end
 
+    -- 3b. Close ui_itm_details.GUI (UIItemSheet) if open
+    if ui_itm_details and ui_itm_details.GUI then
+        local det = unwrap_gui_entry(ui_itm_details.GUI)
+        if det and (type(det) == "table" or type(det) == "userdata") then
+            local shown = false
+            if type(det.IsShown) == "function" then
+                local ok_s, s = pcall(det.IsShown, det)
+                shown = (ok_s and s == true)
+            else
+                shown = (type(det.HideDialog) == "function" or type(det.Close) == "function")
+            end
+            if shown then
+                if type(det.HideDialog) == "function" then
+                    local ok_c = pcall(det.HideDialog, det)
+                    if ok_c then closed = closed + 1 end
+                elseif type(det.Close) == "function" then
+                    local ok_c = pcall(det.Close, det)
+                    if ok_c then closed = closed + 1 end
+                end
+            end
+        end
+    end
+
+    -- 3c. Cancel gp_inv_rework quantity dialog if active
+    if gp_inv_rework and type(gp_inv_rework.qty_dlg_cancel) == "function" then
+        local ok_q, q_res = pcall(gp_inv_rework.qty_dlg_cancel)
+        if ok_q and q_res == true then
+            closed = closed + 1
+        end
+    end
+
     -- 4. Close PDA menu if open
-    if ActorMenu and type(ActorMenu.get_pda_menu) == "function" then
+    if level and type(level.present) == "function" and level.present() == true and db and db.actor ~= nil and ActorMenu and type(ActorMenu.get_pda_menu) == "function" then
         local ok, pda = pcall(ActorMenu.get_pda_menu)
         if ok and pda and type(pda.IsShown) == "function" then
             local ok_s, s = pcall(pda.IsShown, pda)
@@ -1652,9 +1839,23 @@ function force_cleanup_all(reason)
     -- 2. Clear pending FDDA/Magazines queue and recover hands
     clear_smart_queue(why)
     recover_stuck_hands(why)
+    if state.queue_badge_wnd and state.queue_badge_parent and is_wnd_shown(state.queue_badge_parent)
+        and type(state.queue_badge_wnd.Show) == "function" then
+        pcall(state.queue_badge_wnd.Show, state.queue_badge_wnd, false)
+    end
+    state.queue_badge_wnd = nil
+    state.queue_badge_parent = nil
 
     -- 3. Close modal UI stack
     local modals_closed = close_all_modals(why)
+    state.queue_badge_wnd = nil
+    state.queue_badge_parent = nil
+    state.queue_badge_visible = false
+    state.queue_badge_text = ""
+    if why == "actor_on_net_destroy" or why == "on_before_level_changing" or why == "on_level_changing"
+        or why == "on_before_load_input" or why == "on_game_load" or why == "level_change" then
+        state.queue_badge_by_parent = setmetatable({}, { __mode = "k" })
+    end
 
     -- 4. Force-release all pause tokens & reset time factors
     local tokens_released = release_all_pause_tokens(why)

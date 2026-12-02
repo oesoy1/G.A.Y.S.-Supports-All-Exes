@@ -1,0 +1,657 @@
+_GP_FILE_MARKER = "GAYS_REL1_20261114"
+-- Smart contextual logic for World_Gameplay (X button, combat priority, instant F scan, automatic reload of empty weapons).
+-- ASCII-clean (identical in Windows-1251 without BOM and UTF-8), safe under LUABIND_NO_ERROR_CHECKING (S10a/S10b).
+
+local CFG = {
+    smart_x = true,
+    partial_reload = true,
+    auto_reload_empty = true,
+    ctx_action_queue = false,
+    look_down_sin = -0.50,        -- ~30 deg downward camera pitch
+    look_up_sin = 0.35,           -- > +0.35 upward camera pitch
+    enemy_radius = 28.0,
+    enemy_cache_ms = 150,
+    auto_reserve_poll_ms = 150,
+}
+
+local STATE = {
+    synced_profile = false,
+    enemy_cache_ms = -1,
+    enemy_cache_val = false,
+    auto_weapon_id = nil,
+    auto_grenade_mode = nil,
+    auto_requested = false,
+    auto_reserve_checked_ms = nil,
+    auto_reserve = nil,
+    last_decision = "none",
+    last_reason = "none",
+}
+
+local function is_finite(v)
+    return type(v) == "number" and v == v and v > -math.huge and v < math.huge
+end
+
+local function parse_bool_val(v, def)
+    if v == nil then return def end
+    if type(v) == "boolean" then return v end
+    local s = string.lower(tostring(v))
+    if s == "0" or s == "false" or s == "off" then return false end
+    if s == "1" or s == "true" or s == "on" then return true end
+    return def
+end
+
+function is_smart_x_enabled()
+    return CFG.smart_x == true
+end
+
+function set_smart_x_enabled(v)
+    CFG.smart_x = (v ~= false and v ~= 0 and v ~= "0" and v ~= "false" and v ~= "off")
+    STATE.synced_profile = true
+    return CFG.smart_x
+end
+
+function is_partial_reload_enabled()
+    return CFG.partial_reload == true
+end
+
+function set_partial_reload_enabled(v)
+    CFG.partial_reload = (v ~= false and v ~= 0 and v ~= "0" and v ~= "false" and v ~= "off")
+    STATE.synced_profile = true
+    return CFG.partial_reload
+end
+
+function is_auto_reload_empty_enabled()
+    return CFG.auto_reload_empty == true
+end
+
+function set_auto_reload_empty_enabled(v)
+    CFG.auto_reload_empty = (v ~= false and v ~= 0 and v ~= "0" and v ~= "false" and v ~= "off")
+    STATE.synced_profile = true
+    return CFG.auto_reload_empty
+end
+
+function is_action_queue_enabled()
+    return CFG.ctx_action_queue == true
+end
+
+function set_action_queue_enabled(v)
+    CFG.ctx_action_queue = parse_bool_val(v, false)
+    STATE.synced_profile = true
+    if not CFG.ctx_action_queue then
+        local ws = rawget(_G, "gp_weapon_select")
+        if type(ws) == "table" and type(ws.clear_queue) == "function" then
+            pcall(ws.clear_queue)
+        end
+    end
+    return CFG.ctx_action_queue
+end
+
+function sync_from_profile(reader_fn, force)
+    if STATE.synced_profile and not force then
+        return false
+    end
+    if type(reader_fn) ~= "function" then
+        return false
+    end
+    STATE.synced_profile = true
+    local ok1, v1 = pcall(reader_fn, "ctx_smart_x")
+    if ok1 and v1 ~= nil then CFG.smart_x = parse_bool_val(v1, true) end
+    local ok2, v2 = pcall(reader_fn, "ctx_partial_reload")
+    if ok2 and v2 ~= nil then CFG.partial_reload = parse_bool_val(v2, true) end
+    local ok3, v3 = pcall(reader_fn, "ctx_auto_reload_empty")
+    if ok3 and v3 ~= nil then CFG.auto_reload_empty = parse_bool_val(v3, true) end
+    local ok4, v4 = pcall(reader_fn, "ctx_action_queue")
+    if ok4 and v4 ~= nil then
+        CFG.ctx_action_queue = parse_bool_val(v4, false)
+        if not CFG.ctx_action_queue then
+            local ws = rawget(_G, "gp_weapon_select")
+            if type(ws) == "table" and type(ws.clear_queue) == "function" then
+                pcall(ws.clear_queue)
+            end
+        end
+    end
+    return true
+end
+
+function get_last_decision()
+    return STATE.last_decision, STATE.last_reason
+end
+
+local function remember_decision(act, reason)
+    STATE.last_decision = act
+    STATE.last_reason = reason
+    return act, reason
+end
+
+local function is_weapon_jammed_any(w)
+    if not w then return false end
+    local gw = rawget(_G, "gp_weapon")
+    if type(gw) == "table" and type(gw.is_weapon_misfired) == "function" then
+        local ok_m, m = pcall(gw.is_weapon_misfired, w)
+        if ok_m and m == true then return true end
+    end
+    local gc = rawget(_G, "gp_compat")
+    if type(gc) == "table" and type(gc.is_weapon_jammed) == "function" then
+        local ok_c, jm = pcall(gc.is_weapon_jammed, w)
+        if ok_c and jm == true then return true end
+    end
+    local aj = rawget(_G, "arti_jamming")
+    if type(aj) == "table" and type(aj.get_jammed) == "function" and type(w.id) == "function" then
+        local ok_id, wid = pcall(w.id, w)
+        if ok_id and type(wid) == "number" then
+            local ok_j, jv = pcall(aj.get_jammed, wid)
+            if ok_j and jv then return true end
+        end
+    end
+    if type(w.cast_Weapon) == "function" then
+        local ok_cw, cw = pcall(w.cast_Weapon, w)
+        if ok_cw and cw ~= nil and type(cw.IsMisfire) == "function" then
+            local ok_mf, mf = pcall(cw.IsMisfire, cw)
+            if ok_mf and mf == true then return true end
+        end
+    end
+    return false
+end
+
+local function check_has_reserve_ammo(w, ammo_in_mag)
+    if not w then return false end
+    local mags = rawget(_G, "magazines")
+    if type(mags) == "table" and type(mags.actor_on_weapon_reload) == "function" then
+        -- Conservative with Mags Redux so belt magazines are never blocked.
+        return true
+    end
+    if type(w.get_ammo_total) == "function" then
+        local ok_t, tot = pcall(w.get_ammo_total, w)
+        local tn = ok_t and tonumber(tot) or nil
+        if tn ~= nil then
+            return (tn - (ammo_in_mag or 0)) > 0
+        end
+    end
+    return true
+end
+
+function inspect_weapon(active_only)
+    local info = {
+        api_available = false,
+        has_firearm = false,
+        jammed = false,
+        ammo_in_mag = nil,
+        mag_size = nil,
+        is_empty = false,
+        is_low_ammo = false,
+        is_full = false,
+        has_reserve_ammo = true,
+        nothing_to_reload = false,
+        state = -1,
+    }
+    local actor = _G.db and _G.db.actor or nil
+    if actor == nil or type(actor.active_item) ~= "function" then
+        return info
+    end
+    info.api_available = true
+
+    local ok_i, w = pcall(actor.active_item, actor)
+    if not ok_i then w = nil end
+    if not active_only and w == nil and type(actor.active_slot) == "function" and type(actor.item_in_slot) == "function" then
+        local ok_s, sl = pcall(actor.active_slot, actor)
+        if ok_s and type(sl) == "number" and sl > 0 then
+            local ok_si, si = pcall(actor.item_in_slot, actor, sl)
+            if ok_si then w = si end
+        end
+    end
+
+    if w == nil then
+        info.nothing_to_reload = true
+        return info
+    end
+
+    local is_wpn = false
+    if type(_G.IsWeapon) == "function" then
+        local ok_w, rw = pcall(_G.IsWeapon, w)
+        is_wpn = (ok_w and rw == true)
+    end
+    if is_wpn and type(_G.IsItem) == "function" then
+        local ok_f, fk = pcall(_G.IsItem, "fake_ammo_wpn", nil, w)
+        if ok_f and fk == true then is_wpn = false end
+    end
+    if (not is_wpn) or type(w.get_ammo_in_magazine) ~= "function" then
+        info.nothing_to_reload = true
+        return info
+    end
+
+    local ok_am, am = pcall(w.get_ammo_in_magazine, w)
+    local ammo = ok_am and tonumber(am) or nil
+    if ammo == nil then
+        info.nothing_to_reload = true
+        return info
+    end
+    if active_only and ammo ~= 0 then return info end
+
+    local mag_size = nil
+    if type(w.get_ammo_magsize) == "function" then
+        local ok_ms, ms = pcall(w.get_ammo_magsize, w)
+        if ok_ms and tonumber(ms) ~= nil then mag_size = tonumber(ms) end
+    end
+    if (mag_size == nil or mag_size <= 0) and type(w.section) == "function"
+        and _G.ini_sys ~= nil and type(_G.ini_sys.r_float_ex) == "function" then
+        local ok_sec, sec = pcall(w.section, w)
+        if ok_sec and type(sec) == "string" and sec ~= "" then
+            local ok_cfg, cfg_ms = pcall(_G.ini_sys.r_float_ex, _G.ini_sys, sec, "ammo_mag_size")
+            if ok_cfg and tonumber(cfg_ms) ~= nil then mag_size = tonumber(cfg_ms) end
+        end
+    end
+    if mag_size ~= nil and mag_size <= 0 then
+        info.nothing_to_reload = true
+        return info
+    end
+
+    local st = nil
+    if type(w.get_state) == "function" then
+        local ok_st, sv = pcall(w.get_state, w)
+        if ok_st and is_finite(sv) then st = sv end
+    end
+
+    info.has_firearm = true
+    info.item = w
+    info.state = st or (not active_only and 0 or nil)
+    info.ammo_in_mag = ammo
+    info.mag_size = mag_size
+    info.jammed = is_weapon_jammed_any(w)
+    info.is_empty = (ammo <= 0)
+    info.is_low_ammo = (mag_size ~= nil and mag_size > 2 and ammo <= math.floor(mag_size * 0.25)) or (ammo <= 0)
+    info.is_full = (mag_size ~= nil and mag_size > 0 and ammo >= mag_size)
+    if not active_only then
+        info.has_reserve_ammo = check_has_reserve_ammo(w, ammo)
+    end
+    info.nothing_to_reload = (not info.jammed) and (info.is_full or (info.has_reserve_ammo == false))
+    return info
+end
+
+function is_looking_down(sin_limit)
+    if type(_G.device) ~= "function" then return false end
+    local ok_d, dev = pcall(_G.device)
+    if (not ok_d) or dev == nil or dev.cam_dir == nil then return false end
+    local cy = dev.cam_dir.y
+    if not is_finite(cy) then return false end
+    local lim = tonumber(sin_limit) or CFG.look_down_sin
+    return cy <= lim
+end
+
+function is_looking_up(sin_limit)
+    if type(_G.device) ~= "function" then return false end
+    local ok_d, dev = pcall(_G.device)
+    if (not ok_d) or dev == nil or dev.cam_dir == nil then return false end
+    local cy = dev.cam_dir.y
+    if not is_finite(cy) then return false end
+    local lim = tonumber(sin_limit) or CFG.look_up_sin
+    return cy > lim
+end
+
+local function is_companion_obj(obj)
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) ~= "table" or type(ub.is_player_companion) ~= "function" then
+        return false
+    end
+    local oid = (type(obj.id) == "function") and select(2, pcall(obj.id, obj)) or nil
+    if type(oid) ~= "number" then return false end
+    local ok_c, res = pcall(ub.is_player_companion, obj, oid)
+    return ok_c and res == true
+end
+
+function is_enemy_nearby(now_ms)
+    local t = tonumber(now_ms)
+    if t ~= nil and STATE.enemy_cache_ms >= 0 and t >= STATE.enemy_cache_ms
+        and (t - STATE.enemy_cache_ms) < CFG.enemy_cache_ms then
+        return STATE.enemy_cache_val
+    end
+
+    local actor = _G.db and _G.db.actor or nil
+    if actor == nil or type(actor.position) ~= "function"
+        or _G.level == nil or type(_G.level.iterate_nearest) ~= "function" then
+        if t ~= nil then
+            STATE.enemy_cache_ms = t
+            STATE.enemy_cache_val = false
+        end
+        return false
+    end
+
+    local ok_p, apos = pcall(actor.position, actor)
+    if (not ok_p) or apos == nil then
+        return false
+    end
+
+    local actor_id = (type(actor.id) == "function") and select(2, pcall(actor.id, actor)) or nil
+    local enemy_rel = (_G.game_object and _G.game_object.enemy) or 2
+    local found = false
+    pcall(_G.level.iterate_nearest, apos, CFG.enemy_radius, function(obj)
+        if found then return true end
+        if obj == nil or rawequal(obj, actor) then return false end
+        local ot = type(obj)
+        if ot ~= "userdata" and ot ~= "table" then return false end
+        if type(actor_id) == "number" and type(obj.id) == "function" then
+            local ok_id, oid = pcall(obj.id, obj)
+            if ok_id and oid == actor_id then return false end
+        end
+        local is_mon = (type(_G.IsMonster) == "function") and (select(2, pcall(_G.IsMonster, obj)) == true)
+        local is_stk = (not is_mon) and (type(_G.IsStalker) == "function") and (select(2, pcall(_G.IsStalker, obj)) == true)
+        if not (is_mon or is_stk) then return false end
+        if type(obj.alive) ~= "function" then return false end
+        local ok_a, al = pcall(obj.alive, obj)
+        if not (ok_a and al == true) then return false end
+        if is_mon then
+            local cls_tbl = _G.clsid
+            if cls_tbl and cls_tbl.crow ~= nil and type(obj.clsid) == "function" then
+                local ok_cl, oc = pcall(obj.clsid, obj)
+                if ok_cl and oc == cls_tbl.crow then return false end
+            end
+            if type(obj.section) == "function" then
+                local ok_sc, sec = pcall(obj.section, obj)
+                if ok_sc and type(sec) == "string" then
+                    local lsec = string.lower(sec)
+                    if lsec == "m_crow" or string.find(lsec, "crow", 1, true) or string.find(lsec, "hideout_cat", 1, true) then
+                        return false
+                    end
+                end
+            end
+            if is_companion_obj(obj) then return false end
+            if type(obj.relation) == "function" then
+                local ok_r, rel = pcall(obj.relation, obj, actor)
+                local friend_rel = (_G.game_object and _G.game_object.friend) or 0
+                if ok_r and rel == friend_rel then return false end
+            end
+            found = true
+            return true
+        end
+        if type(obj.relation) == "function" then
+            local ok_r, rel = pcall(obj.relation, obj, actor)
+            if ok_r and rel == enemy_rel and not is_companion_obj(obj) then
+                found = true
+                return true
+            end
+        end
+        return false
+    end)
+
+    if t ~= nil then
+        STATE.enemy_cache_ms = t
+        STATE.enemy_cache_val = found
+    end
+    return found
+end
+
+local function is_unlooted_mutant_carcass(obj)
+    if obj == nil then return false end
+    local is_mon = (type(_G.IsMonster) == "function") and (select(2, pcall(_G.IsMonster, obj)) == true)
+    if (not is_mon) and type(obj.clsid) == "function" and _G.clsid and _G.clsid.crow then
+        local ok_c, cid = pcall(obj.clsid, obj)
+        if ok_c and cid == _G.clsid.crow then is_mon = true end
+    end
+    if not is_mon or type(obj.alive) ~= "function" then return false end
+    local ok_a, al = pcall(obj.alive, obj)
+    if not ok_a or al ~= false then return false end
+
+    local dm = rawget(_G, "ui_hud_dotmarks")
+    if type(dm) == "table" and type(dm.is_empty_mutant_corpse) == "function" then
+        local ok_e, emp = pcall(dm.is_empty_mutant_corpse, obj)
+        if ok_e and emp == true then return false end
+    end
+
+    local oid = (type(obj.id) == "function") and select(2, pcall(obj.id, obj)) or nil
+    if type(oid) == "number" and type(_G.se_load_var) == "function" then
+        local oname = (type(obj.name) == "function") and select(2, pcall(obj.name, obj)) or nil
+        local ok_l, looted = pcall(_G.se_load_var, oid, oname, "looted")
+        if ok_l and (looted == true or looted == 1) then return false end
+    end
+    if type(oid) == "number" and _G.db and type(_G.db.storage) == "table" then
+        local st_m = _G.db.storage[oid]
+        local dt = type(st_m) == "table" and st_m.death_time or nil
+        if dt and _G.game and type(_G.game.get_game_time) == "function" then
+            local ok_gt, gt = pcall(_G.game.get_game_time)
+            if ok_gt and gt and type(gt.diffSec) == "function" then
+                local ok_ds, dsec = pcall(gt.diffSec, gt, dt)
+                if ok_ds and tonumber(dsec) and tonumber(dsec) > 7200 then return false end
+            end
+        end
+    end
+    return true
+end
+
+function classify_crosshair_target(opts)
+    local o = type(opts) == "table" and opts or {}
+    if o.is_tutorial == true then
+        return "door_or_tutorial"
+    end
+    if o.mutant_carcass == true then
+        return "direct_close"
+    end
+    if _G.level ~= nil and type(_G.level.get_target_obj) == "function" then
+        local ok_o, obj = pcall(_G.level.get_target_obj)
+        if ok_o and obj ~= nil then
+            local dn = nil
+            if type(_G.level.get_target_dist) == "function" then
+                local ok_d, d = pcall(_G.level.get_target_dist)
+                dn = ok_d and tonumber(d) or nil
+            end
+            if dn == nil or dn <= 2.4 then
+                local sec = (type(obj.section) == "function") and select(2, pcall(obj.section, obj)) or nil
+                if type(sec) == "string" then
+                    local low = string.lower(sec)
+                    if string.find(low, "door", 1, true)
+                        or string.find(low, "level_changer", 1, true)
+                        or string.find(low, "campfire", 1, true) then
+                        return "door_or_tutorial"
+                    end
+                end
+                if type(obj.get_tip_text) == "function" then
+                    local ok_t, tip = pcall(obj.get_tip_text, obj)
+                    if ok_t and type(tip) == "string" and tip ~= "" then
+                        local lt = string.lower(tip)
+                        if string.find(lt, "door", 1, true) or string.find(lt, "ladder", 1, true)
+                            or string.find(lt, "level_changer", 1, true) then
+                            return "door_or_tutorial"
+                        end
+                    end
+                end
+                if is_unlooted_mutant_carcass(obj) then
+                    return "direct_close"
+                end
+            end
+        end
+    end
+    if o.direct_target == true then
+        return "direct_close"
+    end
+    return "none"
+end
+
+function is_combat_weapon_priority(wpn, in_combat)
+    if not CFG.smart_x then return false end
+    if in_combat == nil then
+        in_combat = is_enemy_nearby()
+    elseif type(in_combat) == "number" then
+        in_combat = is_enemy_nearby(in_combat)
+    end
+    if not in_combat then return false end
+    local w = type(wpn) == "table" and wpn or inspect_weapon()
+    if not w.api_available then return false end
+    return w.jammed == true or ((w.is_empty == true or w.is_low_ammo == true) and w.has_reserve_ammo == true)
+end
+
+function decide_x_press(opts)
+    local o = type(opts) == "table" and opts or {}
+    if not CFG.smart_x then
+        return remember_decision("default", "smart_x_off")
+    end
+
+    local wpn = inspect_weapon()
+    if not wpn.api_available then
+        return remember_decision("default", "no_actor_api")
+    end
+
+    local has_dm = (o.has_dotmarks == true)
+    local has_any = (o.has_any_use_target == true)
+    local tgt = classify_crosshair_target(o)
+    local in_combat = is_enemy_nearby(o.now_ms)
+    local look_down = is_looking_down()
+
+    -- 1. Combat survival priority: doors/ladders/campfires always win; jam or low/empty mag beats direct_close loot/corpses.
+    if in_combat then
+        if tgt == "door_or_tutorial" then
+            return remember_decision("use_now", "combat_direct_target")
+        end
+        if is_combat_weapon_priority(wpn, true) then
+            if wpn.jammed then
+                return remember_decision("reload_now", "combat_jam")
+            end
+            return remember_decision("reload_now", wpn.is_empty and "combat_empty" or "combat_low_ammo")
+        end
+    end
+
+    -- 2. Nothing to reload -> instant F (0ms) without holding delay.
+    if wpn.nothing_to_reload then
+        if has_any or tgt == "door_or_tutorial" or tgt == "direct_close" then
+            return remember_decision("use_now", "nothing_to_reload_target")
+        end
+        if not has_dm then
+            return remember_decision("instant_f", "nothing_to_reload_scan")
+        end
+        return remember_decision("default", "nothing_to_reload_dm_idle")
+    end
+
+    -- 3. Jam outside combat: unjam has priority unless directly focusing an item/door.
+    if wpn.jammed then
+        if tgt == "door_or_tutorial" or tgt == "direct_close" then
+            return remember_decision("use_now", "jam_direct_target")
+        end
+        return remember_decision("reload_now", "jam_priority")
+    end
+
+    -- 4. Empty magazine (0 rounds) outside combat: reload unless directly focusing an item/door.
+    if wpn.is_empty and wpn.has_reserve_ammo then
+        if tgt == "door_or_tutorial" or tgt == "direct_close" then
+            return remember_decision("use_now", "empty_direct_target")
+        end
+        return remember_decision("reload_now", "empty_priority")
+    end
+
+    -- 5. Partial magazine (not empty, not full, not jammed):
+    if tgt == "door_or_tutorial" or tgt == "direct_close" then
+        return remember_decision("use_now", "direct_target")
+    end
+    if not in_combat and look_down and o.has_prompted_ground_item == true then
+        if has_any then
+            return remember_decision("use_now", "look_down_target")
+        end
+        if not has_dm then
+            return remember_decision("instant_f", "look_down_scan")
+        end
+        return remember_decision("suppress_reload", "look_down_dm_item")
+    end
+    if is_looking_up() and (not has_any) and (not wpn.nothing_to_reload) then
+        return remember_decision("reload_now", "look_up_reload")
+    end
+    if not CFG.partial_reload then
+        if has_any then
+            return remember_decision("use_now", "partial_off_target")
+        end
+        if not has_dm then
+            return remember_decision("instant_f", "partial_off_scan")
+        end
+        return remember_decision("suppress_reload", "partial_off_dm")
+    end
+
+    return remember_decision("default", "partial_forward")
+end
+
+function reset_auto_reload()
+    STATE.auto_weapon_id = nil
+    STATE.auto_grenade_mode = nil
+    STATE.auto_requested = false
+    STATE.auto_reserve_checked_ms = nil
+    STATE.auto_reserve = nil
+end
+
+local function auto_reload_has_reserve(wpn, in_grenade_mode)
+    local compat = rawget(_G, "gp_compat")
+    if not in_grenade_mode and compat and type(compat.mags_supported_weapon) == "function"
+        and compat.mags_supported_weapon(wpn) then
+        local binder = rawget(_G, "magazine_binder")
+        if binder and type(binder.get_carried_mags) == "function" and type(binder.is_compatible) == "function"
+            and type(compat.get_weapon_ammo_summary) == "function" then
+            local _, counts, _, mags_mode = compat.get_weapon_ammo_summary(wpn)
+            if mags_mode and type(counts) == "table" then
+                for _, count in pairs(counts) do
+                    if count > 0 then return true end
+                end
+                return false
+            end
+        end
+        return nil
+    end
+    if type(wpn.get_ammo_total) == "function" then
+        local ok, total = pcall(wpn.get_ammo_total, wpn)
+        if ok and is_finite(total) then return total > 0 end
+    end
+    return nil
+end
+
+function step_auto_reload(now_ms, manual_reload, reload_weapon)
+    if not CFG.auto_reload_empty then
+        reset_auto_reload()
+        return
+    end
+    local info = inspect_weapon(true)
+    local wpn = info.item
+    if not info.has_firearm or info.ammo_in_mag ~= 0 or type(wpn.id) ~= "function" then
+        reset_auto_reload()
+        return
+    end
+    local ok_id, id = pcall(wpn.id, wpn)
+    if not ok_id or not is_finite(id) then return end
+    local in_grenade_mode = false
+    if type(wpn.weapon_in_grenade_mode) == "function" then
+        local ok_mode, mode = pcall(wpn.weapon_in_grenade_mode, wpn)
+        if not ok_mode then return end
+        in_grenade_mode = mode == true
+    end
+    if STATE.auto_weapon_id ~= id or STATE.auto_grenade_mode ~= in_grenade_mode then
+        reset_auto_reload()
+        STATE.auto_weapon_id = id
+        STATE.auto_grenade_mode = in_grenade_mode
+    end
+    if info.jammed or STATE.auto_requested then return end
+    -- A manual or engine reload may already have started before this update.
+    if info.state == 7 then
+        STATE.auto_requested = true
+        return
+    end
+    if info.state ~= 0 then return end
+
+    if not STATE.auto_reserve_checked_ms or now_ms < STATE.auto_reserve_checked_ms
+        or now_ms - STATE.auto_reserve_checked_ms >= CFG.auto_reserve_poll_ms then
+        STATE.auto_reserve_checked_ms = now_ms
+        STATE.auto_reserve = auto_reload_has_reserve(wpn, in_grenade_mode)
+    end
+    if STATE.auto_reserve == false then return end
+    local compat = rawget(_G, "gp_compat")
+    if compat and ((type(compat.is_reload_blocked_by_ammo_check) == "function" and compat.is_reload_blocked_by_ammo_check())
+        or (type(compat.is_shotgun_unjam_busy) == "function" and compat.is_shotgun_unjam_busy())) then
+        return
+    end
+    -- Mags can start asynchronously. A manual or automatic request owns this empty episode.
+    STATE.auto_requested = true
+    if not manual_reload then return reload_weapon(id) end
+end
+
+function reset_for_test()
+    CFG.smart_x = true
+    CFG.partial_reload = true
+    CFG.auto_reload_empty = true
+    CFG.ctx_action_queue = false
+    STATE.synced_profile = false
+    STATE.enemy_cache_ms = -1
+    STATE.enemy_cache_val = false
+    reset_auto_reload()
+    STATE.last_decision = "none"
+    STATE.last_reason = "none"
+end

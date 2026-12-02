@@ -1,0 +1,2252 @@
+_GP_FILE_MARKER = "GAYS_REL1_20261114"
+--[[
+    gp_blackbox.script -- Deep Gamepad & Third-Party Mod Profiler / BlackBox
+
+    Features (Wave 1 + Wave 2):
+      - Bridge adapter table (`bind_bridge`) with pure-Lua fallback rings for standalone `luatest`.
+      - Silent previous-session crash/freeze stitching (`stitch_previous_crash` on `on_game_start`).
+      - Idempotent `_G.abort` hook (`install_abort_hook`) flushing report bundle before `TerminateProcess`.
+      - Callback Blame Inspector (`on_before_key_press`, `on_key_press`, `on_key_release`, `GUI_on_show`, `GUI_on_hide`).
+      - Mod Frame CPU Profiler (`actor_on_update` & GUI callbacks: every frame when trace ON, 1-in-8 sampling when OFF).
+      - Decision Trace (128-entry ring + aggregated block reasons) & Cvar Mutation Auditor.
+      - Live World, Hands, UI (`_GUIs` zombie detection), VFS/Compat (14 providers), LuaJIT & MO2 modlist X-Ray.
+      - 15+ deterministic `[AUTO-VERDICT (LUA & MODS)]` rules + `[RECENT LUA ERRORS, FAILOVERS & XRAY LOG TAIL]`.
+      - `collect_report_and_copy_path(trigger_tag)` with Windows clipboard copy (`2a`).
+--]]
+
+local CFG = {
+    MAX_EVENTS = 256,
+    MAX_DECISIONS = 128,
+    MAX_BLAMES = 128,
+    MAX_GUI_EVENTS = 64,
+    MAX_LUA_ERRORS = 32,
+    MAX_FAILOVERS = 16,
+    MAX_MOD_SITES = 256,
+    MAX_INTERN = 256,
+    SPIKE_US = 2000,
+    HEAVY_MOD_AVG_US = 5000,
+    MEM_PRESSURE_KB = 1200000,
+    MEM_LEAK_KB_MIN = 20000,
+    LOG_TAIL_BYTES = 65536,
+    MODLIST_MAX_BYTES = 131072,
+    SAMPLE_STRIDE_OFF = 8,
+}
+
+local RING = {
+    INPUT_DECISION = 1,
+    UI_FOCUS = 2,
+    CALLBACK_MOD = 3,
+    WARN_HEALTH = 4,
+}
+
+local SUB = {
+    DECISION_EXEC = 1,
+    DECISION_BLOCKED = 2,
+    CB_VETO_RET_FALSE = 10,
+    CB_FDDA_DISABLED = 11,
+    CB_LEVEL_DIS_INPUT = 12,
+    CB_GUI_SHOW = 13,
+    CB_GUI_HIDE = 14,
+    LUA_ERROR = 20,
+    FAILOVER = 21,
+    FATAL_ABORT = 22,
+}
+
+local WATCHED_BLAME_CBS = {
+    on_before_key_press = true,
+    on_key_press = true,
+    on_key_release = true,
+    GUI_on_show = true,
+    GUI_on_hide = true,
+}
+
+local WATCHED_TIMING_CBS = {
+    actor_on_update = true,
+    actor_on_first_update = true,
+    GUI_on_show = true,
+    GUI_on_hide = true,
+    on_before_key_press = true,
+    on_key_press = true,
+    on_key_release = true,
+}
+
+local THIRD_PARTY_GLOBALS = {
+    { id = "fdda",              g = "liz_fdda_input_manager",       label = "FDDA Input Manager" },
+    { id = "lam2",              g = "lam2",                         label = "LAM2 Animation Manager" },
+    { id = "arti_jamming",      g = "arti_jamming",                 label = "WPO arti_jamming" },
+    { id = "mags_redux",        g = "magazines",                    label = "GAMMA Mags Reloaded" },
+    { id = "ammo_check",        g = "ammo_check_mcm",               label = "AmmoCheck Enhanced" },
+    { id = "haru_qaw",          g = "haru_quick_action_wheel_mcm",  label = "Haru QAW" },
+    { id = "weapon_cover_tilt", g = "weapon_cover_tilt",            label = "Weapon Cover Tilt" },
+    { id = "paw",               g = "tasks_placeable_waypoints",    label = "Placeable Waypoints (PAW)" },
+    { id = "3dss",              g = "scope_3dss",                   label = "3D Shader Scopes" },
+    { id = "bodycam",           g = "bodycam_mcm",                  label = "Bodycam" },
+    { id = "sortingplus",       g = "zzz_rax_sortingplus_mcm",      label = "SortingPlus" },
+    { id = "cod_pickup",        g = "cod_pickup_mcm",               label = "CoD Pickup" },
+    { id = "bhs",               g = "zzz_player_injuries",          label = "Body Health System (BHS)" },
+    { id = "ui_hud_dotmarks",   g = "ui_hud_dotmarks",              label = "HUD DotMarks" },
+}
+
+local fn_meta_cache = setmetatable({}, { __mode = "kv" })
+local bb_cb_wrappers = {}
+local bb_hook_marker = setmetatable({}, { __mode = "kv" })
+local bb_wrapped_marker = setmetatable({}, { __mode = "kv" })
+local function get_cb_registry()
+    local reg = rawget(_G, "__gp_cb_registry")
+    if type(reg) ~= "table" then
+        reg = {
+            pinned_names        = {},
+            orig_script_by_fn   = setmetatable({}, { __mode = "kv" }),
+            wrapper_orig_fn     = setmetatable({}, { __mode = "kv" }),
+            wrapper_orig_script = setmetatable({}, { __mode = "kv" }),
+            wrapper_kind        = setmetatable({}, { __mode = "kv" }),
+            sg_by_cb            = {},
+            bb_by_cb            = {},
+        }
+        _G.__gp_cb_registry = reg
+    end
+    return reg
+end
+
+local function pin_reg_str(reg, s)
+    if type(s) == "string" and s ~= "" then
+        reg.pinned_names[s] = s
+    end
+    return s
+end
+
+local function detect_raw_script_name(raw_fn)
+    if type(raw_fn) ~= "function" then return "" end
+    local ok_env, env = pcall(getfenv, raw_fn)
+    if ok_env and type(env) == "table" and not rawequal(env, _G) then
+        local sn_fn = rawget(env, "script_name")
+        if type(sn_fn) == "function" then
+            local ok_sn, sname = pcall(sn_fn)
+            if ok_sn and type(sname) == "string" and sname ~= "" then
+                return sname
+            end
+        end
+    end
+    if type(debug) == "table" and type(debug.getinfo) == "function" then
+        local ok_i, info = pcall(debug.getinfo, raw_fn, "S")
+        if ok_i and type(info) == "table" then
+            local raw_src = tostring(info.short_src or info.source or "")
+            raw_src = string.gsub(raw_src, "^@", "")
+            local base = string.match(raw_src, "([^/\\]+)$") or raw_src
+            local mod_name = string.match(base, "^([^%.]+)") or base
+            if mod_name ~= "" and mod_name ~= "=[C]" and string.sub(mod_name, 1, 1) ~= "[" then
+                return mod_name
+            end
+        end
+    end
+    return ""
+end
+
+local bridge_api = {}
+
+local state = {
+    trace_enabled = false,
+    started = false,
+    start_ms = 0,
+    peak_mem_kb = 0,
+    first_mem_kb = 0,
+    last_mem_kb = 0,
+    mem_growth_kb_min = 0,
+
+    game_roots_cached = false,
+    game_roots = {},
+
+    intern_map = {},
+    intern_list = {},
+    intern_count = 0,
+
+    ring_cursors = {},
+    events_ring = {},
+    decision_ring = {},
+    blocked_by_reason = {},
+    blocked_total = 0,
+    exec_total = 0,
+
+    blame_ring = {},
+    blame_counts_by_mod = {},
+    gui_event_ring = {},
+    lua_errors = {},
+    failover_events = {},
+    cvar_mutations = {},
+
+    mod_stats_by_src = {},
+    mod_stats_count = 0,
+    frame_cb_seq = 0,
+    sample_this_frame = false,
+    last_frame_foreign_cb_us = 0,
+    last_frame_gp_cb_us = 0,
+
+    prev_crash_stitched = false,
+    prev_crash_summary = "",
+    prev_crash_raw = "",
+    prev_crash_culprit = "none",
+    prev_crash_culprit_detail = "",
+
+    last_fatal = nil,
+    in_fatal_flush = false,
+
+    abort_hooked = false,
+    orig_abort = nil,
+
+    cb_hooks_installed = false,
+    orig_reg_cb = nil,
+    orig_unreg_cb = nil,
+    orig_send_cb = nil,
+    orig_disable_input = nil,
+    level_disable_input_calls = 0,
+    last_disable_input_src = "",
+
+    lam2_started_ms = nil,
+
+    last_report_path = "",
+    last_report_text = "",
+    last_verdict_preview = "",
+
+    custom_paths = nil,
+}
+
+local function now_ms()
+    if type(bridge_api.get_time_ms) == "function" then
+        local ok, v = pcall(bridge_api.get_time_ms)
+        if ok and type(v) == "number" then return v end
+    end
+    local g = rawget(_G, "game")
+    if type(g) == "table" and type(g.get_time_continual) == "function" then
+        local ok, v = pcall(g.get_time_continual)
+        if ok and type(v) == "number" then return v end
+    end
+    local tc = rawget(_G, "time_continual")
+    if type(tc) == "function" then
+        local ok, v = pcall(tc)
+        if ok and type(v) == "number" then return v end
+    end
+    local tg = rawget(_G, "time_global")
+    if type(tg) == "function" then
+        local ok, v = pcall(tg)
+        if ok and type(v) == "number" then return v end
+    end
+    return math.floor(os.clock() * 1000)
+end
+
+local function is_unsafe_path(p)
+    if type(p) ~= "string" or p == "" then return true end
+    local norm = string.lower(string.gsub(p, "/", "\\"))
+    if not string.find(norm, "\\", 1, true) then return true end
+    if string.find(norm, "\\bin\\[^\\]+$") or string.find(norm, "^bin\\[^\\]+$") then
+        return true
+    end
+    return false
+end
+
+local function detect_game_roots()
+    if state.game_roots_cached then
+        return state.game_roots
+    end
+    state.game_roots_cached = true
+    local roots = {}
+    local seen = {}
+    local function add_root(p)
+        if type(p) ~= "string" or p == "" then return end
+        local clean = string.gsub(p, "[/\\]+$", "")
+        if #clean >= 4 then
+            local low = string.lower(clean)
+            if not seen[low] then
+                seen[low] = true
+                roots[#roots + 1] = clean
+            end
+        end
+    end
+    local getfs = rawget(_G, "getFS")
+    if type(getfs) == "function" then
+        local ok_fs, fs = pcall(getfs)
+        if ok_fs and fs and type(fs.update_path) == "function" then
+            for _, tok in ipairs({ "$fs_root$", "$app_data_root$", "$game_data$" }) do
+                local ok_p, p = pcall(fs.update_path, fs, tok, "")
+                if ok_p and type(p) == "string" then
+                    add_root(p)
+                end
+            end
+        end
+    end
+    table.sort(roots, function(a, b) return #a > #b end)
+    state.game_roots = roots
+    return roots
+end
+
+local function push_ring(ring, item, max_len)
+    local m = state.ring_cursors[ring]
+    if not m then
+        m = { idx = 0, count = 0, cap = max_len }
+        state.ring_cursors[ring] = m
+    end
+    local cap = m.cap
+    local pos = (m.idx % cap) + 1
+    ring[pos] = item
+    m.idx = pos
+    if m.count < cap then
+        m.count = m.count + 1
+    end
+end
+
+local function ring_latest(ring)
+    local n = #ring
+    if n == 0 then return nil end
+    local m = state.ring_cursors[ring]
+    if not m or m.idx == 0 then
+        return ring[n]
+    end
+    return ring[m.idx]
+end
+
+function get_ring_latest(ring)
+    return ring_latest(ring)
+end
+
+local function ring_slice_recent(ring, max_items)
+    local n = #ring
+    if n == 0 then return {} end
+    local m = state.ring_cursors[ring]
+    local take = math.min(n, max_items or n)
+    local out = {}
+    if not m or m.count < m.cap then
+        local start_i = math.max(1, n - take + 1)
+        for i = start_i, n do
+            out[#out + 1] = ring[i]
+        end
+        return out
+    end
+    local cap = m.cap
+    local start_offset = cap - take
+    for k = 0, take - 1 do
+        local pos = ((m.idx + start_offset + k) % cap) + 1
+        out[#out + 1] = ring[pos]
+    end
+    return out
+end
+
+local function get_fdda_disabled()
+    local fdda = rawget(_G, "liz_fdda_input_manager")
+    if type(fdda) == "table" and fdda.is_input_disabled == true then
+        return true
+    end
+    return false
+end
+
+local function extract_short_src(fn)
+    local ok, info = pcall(debug.getinfo, fn, "S")
+    if not ok or type(info) ~= "table" then
+        return "unknown:0", "unknown"
+    end
+    local raw_src = tostring(info.short_src or info.source or "unknown")
+    raw_src = string.gsub(raw_src, "^@", "")
+    local base = string.match(raw_src, "([^/\\]+)$") or raw_src
+    local ldef = tonumber(info.linedefined) or 0
+    local mod_name = string.match(base, "^([^%.]+)") or base
+    return string.format("%s:%d", base, ldef), mod_name
+end
+
+local function is_gp_script_fn(fn, mod_name)
+    local sg = rawget(_G, "gp_safe_guard")
+    if type(sg) == "table" and type(sg.is_gp_function) == "function" then
+        local ok, is_gp = pcall(sg.is_gp_function, fn)
+        if ok and is_gp then
+            return true
+        end
+    end
+    if type(mod_name) == "string" and (string.sub(mod_name, 1, 3) == "gp_" or string.sub(mod_name, 1, 6) == "ui_gp_") then
+        return true
+    end
+    return false
+end
+
+local function unwrap_safe_fn(fn)
+    local sg = rawget(_G, "gp_safe_guard")
+    if type(sg) == "table" and type(sg.unwrap_handler) == "function" then
+        local ok, u = pcall(sg.unwrap_handler, fn)
+        if ok and type(u) == "function" then
+            return u
+        end
+    end
+    return fn
+end
+
+local function resolve_orig_fn_and_script(fn)
+    if type(fn) ~= "function" then return fn, "" end
+    local reg = get_cb_registry()
+    local cur = fn
+    local seen = nil
+    local sname = reg.wrapper_orig_script[cur] or reg.orig_script_by_fn[cur]
+    for _ = 1, 8 do
+        local next_fn = reg.wrapper_orig_fn[cur]
+        if type(next_fn) ~= "function" or rawequal(next_fn, cur) then
+            local u = unwrap_safe_fn(cur)
+            if type(u) == "function" and not rawequal(u, cur) then
+                next_fn = u
+            else
+                next_fn = nil
+            end
+        end
+        if type(next_fn) ~= "function" or rawequal(next_fn, cur) then
+            break
+        end
+        if not seen then seen = {} end
+        if seen[next_fn] then break end
+        seen[next_fn] = true
+        cur = next_fn
+        if not sname or sname == "" then
+            sname = reg.wrapper_orig_script[cur] or reg.orig_script_by_fn[cur]
+        end
+    end
+    if not sname or sname == "" then
+        sname = detect_raw_script_name(cur)
+        if sname ~= "" then
+            reg.orig_script_by_fn[cur] = pin_reg_str(reg, sname)
+        end
+    end
+    return cur, sname
+end
+
+local function record_cb_wrapper_in_registry(wrapper, input_fn, orig_fn, orig_script_name, kind, cb_key)
+    local reg = get_cb_registry()
+    if type(orig_fn) == "function" and type(orig_script_name) == "string" and orig_script_name ~= "" then
+        pin_reg_str(reg, orig_script_name)
+        reg.orig_script_by_fn[orig_fn] = orig_script_name
+        reg.wrapper_orig_script[wrapper] = orig_script_name
+    end
+    reg.wrapper_orig_fn[wrapper] = input_fn
+    reg.wrapper_kind[wrapper] = pin_reg_str(reg, kind)
+    if cb_key then
+        local bucket = (kind == "blackbox") and reg.bb_by_cb or reg.sg_by_cb
+        local by_cb = bucket[cb_key]
+        if not by_cb then
+            by_cb = setmetatable({}, { __mode = "kv" })
+            bucket[cb_key] = by_cb
+        end
+        by_cb[orig_fn] = wrapper
+        if type(input_fn) == "function" and not rawequal(input_fn, orig_fn) then
+            by_cb[input_fn] = wrapper
+        end
+    end
+end
+
+function get_wrapper_meta(fn)
+    if type(fn) ~= "function" then return nil end
+    local reg = get_cb_registry()
+    local kind = reg.wrapper_kind[fn]
+    if not kind and not bb_wrapped_marker[fn] then
+        return nil
+    end
+    local orig_fn, orig_sname = resolve_orig_fn_and_script(fn)
+    return {
+        orig_fn = orig_fn,
+        orig_script_name = orig_sname,
+        kind = kind or "blackbox",
+    }
+end
+
+local function resolve_log_path(fname)
+    if type(state.custom_paths) == "table" then
+        if fname == "gamepad_report_latest.txt" and type(state.custom_paths.report_path) == "string" then
+            return state.custom_paths.report_path
+        end
+        if type(state.custom_paths.logs_dir) == "string" and state.custom_paths.logs_dir ~= "" then
+            local sep = string.sub(state.custom_paths.logs_dir, -1)
+            if sep == "\\" or sep == "/" then
+                return state.custom_paths.logs_dir .. fname
+            end
+            return state.custom_paths.logs_dir .. "\\" .. fname
+        end
+    end
+    local getfs = rawget(_G, "getFS")
+    if type(getfs) == "function" then
+        local ok_fs, fs = pcall(getfs)
+        if ok_fs and fs and type(fs.update_path) == "function" then
+            local ok_l, p = pcall(fs.update_path, fs, "$logs$", fname)
+            if ok_l and type(p) == "string" and p ~= "" and not is_unsafe_path(p) then
+                return p
+            end
+        end
+    end
+    return "appdata\\logs\\" .. tostring(fname)
+end
+
+local function read_file_tail(path, max_bytes)
+    if type(path) ~= "string" or path == "" then return nil end
+    if type(io) ~= "table" or type(io.open) ~= "function" then return nil end
+    local ok_o, f = pcall(io.open, path, "rb")
+    if not ok_o or not f then return nil end
+    local ok_s, size = pcall(f.seek, f, "end")
+    size = (ok_s and type(size) == "number") and size or 0
+    local lim = max_bytes or CFG.LOG_TAIL_BYTES
+    if size > lim then
+        pcall(f.seek, f, "set", size - lim)
+    else
+        pcall(f.seek, f, "set", 0)
+    end
+    local ok_r, data = pcall(f.read, f, "*a")
+    pcall(f.close, f)
+    if ok_r and type(data) == "string" then
+        return data
+    end
+    return nil
+end
+
+local function detect_prev_crash_culprit(raw_text)
+    if type(raw_text) ~= "string" or raw_text == "" then
+        return "none", ""
+    end
+    local low = string.lower(raw_text)
+    for line in string.gmatch(raw_text, "[^\r\n]+") do
+        local script_hit = string.match(line, "([%w_]+%.script:%d+)")
+        if script_hit then
+            local s_low = string.lower(script_hit)
+            if string.sub(s_low, 1, 3) == "gp_" or string.sub(s_low, 1, 6) == "ui_gp_" then
+                return "GAMEPAD_MOD", script_hit
+            end
+            return "FOREIGN_SCRIPT", script_hit
+        end
+    end
+    if string.find(low, "gp_universal.dll", 1, true) then
+        return "GAMEPAD_MOD", "gp_universal.dll"
+    end
+    if string.find(low, "fatal error", 1, true) or string.find(low, "exception", 1, true) or string.find(low, "freeze", 1, true) then
+        return "ENGINE_OR_FREEZE", "xray_or_native"
+    end
+    return "ENGINE_OR_FREEZE", "unknown"
+end
+
+local function sample_memory_kb()
+    local cur = tonumber(collectgarbage("count")) or 0
+    if state.first_mem_kb <= 0 then
+        state.first_mem_kb = cur
+    end
+    if cur > state.peak_mem_kb then
+        state.peak_mem_kb = cur
+    end
+    state.last_mem_kb = cur
+    local elapsed_ms = math.max(1, now_ms() - (state.start_ms or 0))
+    local mins = elapsed_ms / 60000.0
+    if mins >= 0.05 then
+        state.mem_growth_kb_min = math.floor((cur - state.first_mem_kb) / mins)
+    else
+        state.mem_growth_kb_min = 0
+    end
+    return cur
+end
+
+function bind_bridge(api)
+    if type(api) ~= "table" then
+        bridge_api = {}
+        return false
+    end
+    bridge_api = api
+    return true
+end
+
+function qpc_now_us()
+    if type(bridge_api.qpc_now_us) == "function" then
+        local ok, v = pcall(bridge_api.qpc_now_us)
+        if ok and type(v) == "number" then
+            return v
+        end
+    end
+    return math.floor(os.clock() * 1000000)
+end
+
+function intern_str(s)
+    local str = tostring(s or "")
+    if type(bridge_api.intern_str) == "function" then
+        local ok, id = pcall(bridge_api.intern_str, str)
+        if ok and type(id) == "number" then
+            return id
+        end
+    end
+    local existing = state.intern_map[str]
+    if existing ~= nil then
+        return existing
+    end
+    if state.intern_count >= CFG.MAX_INTERN then
+        return CFG.MAX_INTERN - 1
+    end
+    local id = state.intern_count
+    state.intern_count = id + 1
+    state.intern_map[str] = id
+    state.intern_list[id] = str
+    return id
+end
+
+function push_event(ring_kind, sub_kind, code, val_a, val_b, flags)
+    if not state.trace_enabled then
+        return false
+    end
+    local rk = tonumber(ring_kind) or RING.INPUT_DECISION
+    local sk = tonumber(sub_kind) or 0
+    local cd = tonumber(code) or 0
+    local va = tonumber(val_a) or 0
+    local vb = tonumber(val_b) or 0
+    local fl = tonumber(flags) or 0
+    if type(bridge_api.push_event) == "function" then
+        pcall(bridge_api.push_event, rk, sk, cd, va, vb, fl)
+    end
+    push_ring(state.events_ring, {
+        time_ms = now_ms(),
+        ring_kind = rk,
+        sub_kind = sk,
+        code = cd,
+        val_a = va,
+        val_b = vb,
+        flags = fl,
+    }, CFG.MAX_EVENTS)
+    return true
+end
+
+function set_trace_enabled(enabled)
+    local b = (enabled == true or enabled == 1 or enabled == "1")
+    state.trace_enabled = b
+    if type(bridge_api.set_trace_enabled) == "function" then
+        pcall(bridge_api.set_trace_enabled, b)
+    end
+    return b
+end
+
+function is_trace_enabled()
+    if type(bridge_api.get_trace_enabled) == "function" then
+        local ok, v = pcall(bridge_api.get_trace_enabled)
+        if ok and type(v) == "boolean" then
+            state.trace_enabled = v
+            return v
+        end
+    end
+    return state.trace_enabled == true
+end
+
+function sanitize_paths(text)
+    if type(text) ~= "string" or text == "" then
+        return ""
+    end
+    local out = string.gsub(text, "\r\n", "\n")
+    out = string.gsub(out, "\r", "\n")
+
+    local roots = detect_game_roots()
+    for _, root in ipairs(roots) do
+        local low_out = string.lower(out)
+        local low_root = string.lower(root)
+        if string.find(low_out, low_root, 1, true) then
+            local pos = 1
+            local rebuilt = {}
+            local rlen = #root
+            while true do
+                local s_idx = string.find(low_out, low_root, pos, true)
+                if not s_idx then
+                    rebuilt[#rebuilt + 1] = string.sub(out, pos)
+                    break
+                end
+                rebuilt[#rebuilt + 1] = string.sub(out, pos, s_idx - 1) .. "<GAME>"
+                pos = s_idx + rlen
+            end
+            out = table.concat(rebuilt)
+        end
+    end
+
+    out = string.gsub(out, "[%a]:[/\\][Uu][Ss][Ee][Rr][Ss][/\\][^/\\\r\n\"']+", "<USER>")
+    out = string.gsub(out, "[/\\][Uu][Ss][Ee][Rr][Ss][/\\][^/\\\r\n\"']+", "<USER>")
+    out = string.gsub(out, "[xX][rR][aA][yY]_([%w_%-]+)%.log", "xray_<USER>.log")
+    return out
+end
+
+function set_custom_paths_for_test(opts)
+    if type(opts) == "table" then
+        state.custom_paths = opts
+    else
+        state.custom_paths = nil
+    end
+end
+
+local function list_logs_by_mask(mask, suffix)
+    local out = {}
+    local getfs = rawget(_G, "getFS")
+    if type(getfs) ~= "function" then return out end
+    local ok_fs, fs = pcall(getfs)
+    if not (ok_fs and fs) then return out end
+    local flag = (_G.FS and type(_G.FS.FS_ListFiles) == "number") and _G.FS.FS_ListFiles or 1
+    if type(fs.file_list_open_ex) == "function" then
+        local ok_fl, fl = pcall(fs.file_list_open_ex, fs, "$logs$", flag, mask)
+        if ok_fl and fl and type(fl.Size) == "function" and type(fl.GetAt) == "function" then
+            local ok_sz, sz = pcall(fl.Size, fl)
+            sz = (ok_sz and tonumber(sz)) or 0
+            for idx = 0, sz - 1 do
+                local ok_it, it = pcall(fl.GetAt, fl, idx)
+                if ok_it and it ~= nil then
+                    local nm = nil
+                    if type(it) == "string" then
+                        nm = it
+                    elseif type(it.NameShort) == "function" then
+                        local ok_n, v = pcall(it.NameShort, it)
+                        if ok_n and type(v) == "string" then nm = v end
+                    elseif type(it.NameFull) == "function" then
+                        local ok_n, v = pcall(it.NameFull, it)
+                        if ok_n and type(v) == "string" then nm = v end
+                    end
+                    if type(nm) == "string" and nm ~= "" then
+                        out[#out + 1] = nm
+                    end
+                end
+            end
+        end
+        return out
+    end
+    if type(fs.file_list_open) == "function" then
+        -- 2-arg form (initial, flags) avoids passing wildcard mask as subfolder, which returns nullptr m_p in X-Ray
+        local ok_fl, fl = pcall(fs.file_list_open, fs, "$logs$", flag)
+        if ok_fl and fl and type(fl.Size) == "function" and type(fl.GetAt) == "function" then
+            local ok_sz, sz = pcall(fl.Size, fl)
+            sz = (ok_sz and tonumber(sz)) or 0
+            local low_suf = type(suffix) == "string" and string.lower(suffix) or nil
+            for idx = 0, sz - 1 do
+                local ok_n, nm = pcall(fl.GetAt, fl, idx)
+                if ok_n and type(nm) == "string" and nm ~= "" then
+                    if not low_suf or string.sub(string.lower(nm), -#low_suf) == low_suf then
+                        out[#out + 1] = nm
+                    end
+                end
+            end
+            if type(fl.Free) == "function" then
+                pcall(fl.Free, fl)
+            end
+        end
+    end
+    return out
+end
+
+local function find_prev_xray_bkp_paths()
+    local res = {}
+    if type(state.custom_paths) == "table" and type(state.custom_paths.xray_bkp_path) == "string" then
+        res[#res + 1] = state.custom_paths.xray_bkp_path
+        return res
+    end
+    local names = list_logs_by_mask("*.bkp", ".bkp")
+    for idx = 1, math.min(#names, 8) do
+        local name = names[idx]
+        if type(name) == "string" and string.find(string.lower(name), "xray_", 1, true) then
+            local full = resolve_log_path(name)
+            if not is_unsafe_path(full) then
+                res[#res + 1] = full
+            end
+        end
+    end
+    return res
+end
+
+function stitch_previous_crash()
+    local chunks = {}
+
+    if type(bridge_api.consume_prev_crash) == "function" then
+        local ok_c, native_prev = pcall(bridge_api.consume_prev_crash)
+        if ok_c and type(native_prev) == "string" and native_prev ~= "" then
+            chunks[#chunks + 1] = "[NATIVE PREV CRASH/FREEZE]\n" .. sanitize_paths(native_prev)
+        end
+    end
+
+    if #chunks == 0 then
+        for _, fname in ipairs({ "gamepad_crash_report.txt", "gamepad_freeze_report.txt" }) do
+            local p = resolve_log_path(fname)
+            if not is_unsafe_path(p) then
+                local txt = read_file_tail(p, CFG.LOG_TAIL_BYTES)
+                if type(txt) == "string" and txt ~= "" then
+                    chunks[#chunks + 1] = "[" .. fname .. "]\n" .. sanitize_paths(txt)
+                    local prev1 = p .. ".prev1"
+                    if type(os) == "table" and type(os.remove) == "function" and type(os.rename) == "function" then
+                        pcall(os.remove, prev1)
+                        pcall(os.rename, p, prev1)
+                    end
+                end
+            end
+        end
+    end
+
+    for _, bkp_path in ipairs(find_prev_xray_bkp_paths()) do
+        local tail = read_file_tail(bkp_path, CFG.LOG_TAIL_BYTES)
+        if type(tail) == "string" and tail ~= "" then
+            local fatal_lines = {}
+            local capturing = false
+            for line in string.gmatch(tail, "[^\r\n]+") do
+                if string.find(line, "FATAL ERROR", 1, true)
+                    or string.find(line, "stack traceback:", 1, true)
+                    or string.find(line, "! [LUA]", 1, true)
+                then
+                    capturing = true
+                end
+                if capturing then
+                    fatal_lines[#fatal_lines + 1] = line
+                    if #fatal_lines >= 40 then break end
+                end
+            end
+            if #fatal_lines > 0 then
+                chunks[#chunks + 1] = "[XRAY BKP FATAL TAIL]\n" .. sanitize_paths(table.concat(fatal_lines, "\n"))
+            end
+        end
+    end
+
+    if #chunks > 0 then
+        local combined = table.concat(chunks, "\n\n")
+        state.prev_crash_stitched = true
+        state.prev_crash_raw = combined
+        local culprit, detail = detect_prev_crash_culprit(combined)
+        state.prev_crash_culprit = culprit
+        state.prev_crash_culprit_detail = detail
+        state.prev_crash_summary = string.format("%s (%s)", culprit, detail)
+        return true, state.prev_crash_summary
+    end
+
+    state.prev_crash_stitched = false
+    state.prev_crash_raw = ""
+    state.prev_crash_summary = ""
+    state.prev_crash_culprit = "none"
+    state.prev_crash_culprit_detail = ""
+    return false, ""
+end
+
+function flush_on_fatal(reason, msg, tb)
+    if state.in_fatal_flush then
+        return false, nil
+    end
+    state.in_fatal_flush = true
+    local clean_reason = sanitize_paths(tostring(reason or "lua_abort"))
+    local clean_msg = sanitize_paths(tostring(msg or "abort"))
+    local clean_tb = sanitize_paths(tostring(tb or ""))
+    state.last_fatal = {
+        reason = clean_reason,
+        msg = clean_msg,
+        traceback = clean_tb,
+        time_ms = now_ms(),
+    }
+    push_event(RING.WARN_HEALTH, SUB.FATAL_ABORT, 0, now_ms(), 0, 1)
+    local ok, saved = pcall(save_report_bundle, "fatal:" .. clean_reason)
+    state.in_fatal_flush = false
+    if ok then
+        return true, saved
+    end
+    return false, nil
+end
+
+function install_abort_hook()
+    local cur = rawget(_G, "abort")
+    if type(cur) ~= "function" then
+        return false
+    end
+    if bb_hook_marker[cur] == "abort_hook" then
+        return true
+    end
+    state.orig_abort = cur
+    local hooked = function(fmt, ...)
+        local ok_fmt, msg = true, tostring(fmt or "abort")
+        if type(fmt) == "string" and select("#", ...) > 0 then
+            ok_fmt, msg = pcall(string.format, fmt, ...)
+            if not ok_fmt then msg = tostring(fmt) end
+        end
+        local tb = (type(debug) == "table" and type(debug.traceback) == "function")
+            and debug.traceback(msg, 2)
+            or msg
+        pcall(flush_on_fatal, "lua_abort", msg, tb)
+        return state.orig_abort(fmt, ...)
+    end
+    bb_hook_marker[hooked] = "abort_hook"
+    _G.abort = hooked
+    state.abort_hooked = true
+    return true
+end
+
+function uninstall_abort_hook()
+    if state.abort_hooked and type(state.orig_abort) == "function" then
+        _G.abort = state.orig_abort
+        state.orig_abort = nil
+        state.abort_hooked = false
+        return true
+    end
+    return false
+end
+
+local function ensure_meta_slot_id(meta)
+    if not meta then return 0 end
+    if meta.slot_id == nil then
+        meta.slot_id = intern_str(meta.src)
+    end
+    return meta.slot_id
+end
+
+function get_fn_meta(fn)
+    if type(fn) ~= "function" then
+        return nil
+    end
+    local orig_fn, orig_sname = resolve_orig_fn_and_script(fn)
+    local real_fn = orig_fn or unwrap_safe_fn(fn)
+    local cached = fn_meta_cache[real_fn]
+    if cached ~= nil then
+        return cached
+    end
+    local src, mod_name = extract_short_src(real_fn)
+    local existing = state.mod_stats_by_src[src]
+    if existing ~= nil then
+        fn_meta_cache[real_fn] = existing
+        return existing
+    end
+    local eff_mod = (type(orig_sname) == "string" and orig_sname ~= "") and orig_sname or mod_name
+    local is_gp = is_gp_script_fn(fn, eff_mod)
+    local slot_id = is_gp and intern_str(src) or nil
+    local meta = {
+        src = src,
+        mod_name = mod_name,
+        slot_id = slot_id,
+        is_gp = is_gp,
+        calls = 0,
+        raw_calls = 0,
+        total_us = 0,
+        max_us = 0,
+        spikes_2ms = 0,
+    }
+    if state.mod_stats_count < CFG.MAX_MOD_SITES then
+        state.mod_stats_by_src[src] = meta
+        state.mod_stats_count = state.mod_stats_count + 1
+    end
+    fn_meta_cache[real_fn] = meta
+    return meta
+end
+
+local function record_blame(cb_name, meta, reason_code, detail, sub_kind)
+    local src = (meta and meta.src) or "unknown:0"
+    state.blame_counts_by_mod[src] = (state.blame_counts_by_mod[src] or 0) + 1
+    push_ring(state.blame_ring, {
+        time_ms = now_ms(),
+        cb = tostring(cb_name or ""),
+        mod_src = src,
+        reason = tostring(reason_code or ""),
+        detail = sanitize_paths(tostring(detail or "")),
+    }, CFG.MAX_BLAMES)
+    if state.trace_enabled then
+        push_event(RING.CALLBACK_MOD, sub_kind or SUB.CB_VETO_RET_FALSE, 0, ensure_meta_slot_id(meta), now_ms(), 0)
+    end
+end
+
+local function finish_timed_cb(cb_name, meta, t0, ...)
+    local dt = qpc_now_us() - t0
+    if dt < 0 then dt = 0 end
+    if meta then
+        meta.calls = meta.calls + 1
+        meta.total_us = meta.total_us + dt
+        if dt > meta.max_us then meta.max_us = dt end
+        if dt >= CFG.SPIKE_US then meta.spikes_2ms = meta.spikes_2ms + 1 end
+        if cb_name == "actor_on_update" then
+            if meta.is_gp then
+                state.last_frame_gp_cb_us = state.last_frame_gp_cb_us + dt
+            else
+                state.last_frame_foreign_cb_us = state.last_frame_foreign_cb_us + dt
+            end
+        end
+    end
+    return ...
+end
+
+local function finish_blame_cb(cb_name, meta, t0, pre_ret, pre_fdda, pre_dis_cnt, flags_tbl, dik, ...)
+    finish_timed_cb(cb_name, meta, t0)
+    if type(flags_tbl) == "table" and pre_ret ~= false and flags_tbl.ret_value == false then
+        record_blame(cb_name, meta, "VETO_RET_VALUE_FALSE", "dik=" .. tostring(dik), SUB.CB_VETO_RET_FALSE)
+    end
+    if not pre_fdda and get_fdda_disabled() then
+        record_blame(cb_name, meta, "FDDA_INPUT_DISABLED", "dik=" .. tostring(dik), SUB.CB_FDDA_DISABLED)
+    end
+    if state.level_disable_input_calls > pre_dis_cnt then
+        state.last_disable_input_src = meta and meta.src or "unknown"
+        record_blame(cb_name, meta, "LEVEL_DISABLE_INPUT", "dik=" .. tostring(dik), SUB.CB_LEVEL_DIS_INPUT)
+    end
+    return ...
+end
+
+local function update_lam2_watch()
+    local lam2 = rawget(_G, "lam2")
+    if type(lam2) == "table" and type(lam2.is_running) == "function" then
+        local ok_l, lr = pcall(lam2.is_running, lam2)
+        if ok_l and lr == true then
+            local t = now_ms()
+            if state.lam2_started_ms == nil then
+                state.lam2_started_ms = t
+            end
+            return true, math.max(0, t - state.lam2_started_ms)
+        end
+    end
+    state.lam2_started_ms = nil
+    return false, 0
+end
+
+local function wrap_watched_callback(cb_name, fn)
+    if type(fn) ~= "function" or bb_wrapped_marker[fn] then
+        return fn
+    end
+    local orig_fn, orig_sname = resolve_orig_fn_and_script(fn)
+    if not WATCHED_TIMING_CBS[cb_name] and not WATCHED_BLAME_CBS[cb_name] then
+        return fn
+    end
+    local map = bb_cb_wrappers[cb_name]
+    if not map then
+        map = setmetatable({}, { __mode = "kv" })
+        bb_cb_wrappers[cb_name] = map
+    end
+    local existing = map[fn]
+    if existing then
+        return existing
+    end
+
+    local meta = get_fn_meta(fn)
+    local wrapper
+    if cb_name == "actor_on_update" then
+        wrapper = function(...)
+            if meta then meta.raw_calls = meta.raw_calls + 1 end
+            local do_sample = state.trace_enabled or state.sample_this_frame
+                or (meta and (meta.raw_calls % CFG.SAMPLE_STRIDE_OFF) == 0)
+            if not do_sample then
+                return fn(...)
+            end
+            return finish_timed_cb(cb_name, meta, qpc_now_us(), fn(...))
+        end
+    elseif cb_name == "on_before_key_press" or cb_name == "on_key_press" or cb_name == "on_key_release" then
+        wrapper = function(a1, a2, a3, a4, ...)
+            local flags_tbl = (type(a4) == "table" and a4) or (type(a3) == "table" and a3) or (type(a2) == "table" and a2) or nil
+            local pre_ret = flags_tbl and flags_tbl.ret_value or nil
+            local pre_fdda = get_fdda_disabled()
+            local pre_dis_cnt = state.level_disable_input_calls
+            return finish_blame_cb(cb_name, meta, qpc_now_us(), pre_ret, pre_fdda, pre_dis_cnt, flags_tbl, a1,
+                fn(a1, a2, a3, a4, ...))
+        end
+    else
+        wrapper = function(a1, ...)
+            if cb_name == "GUI_on_show" or cb_name == "GUI_on_hide" then
+                push_ring(state.gui_event_ring, {
+                    time_ms = now_ms(),
+                    cb = cb_name,
+                    gui = tostring(a1 or ""),
+                    mod_src = meta and meta.src or "unknown",
+                }, CFG.MAX_GUI_EVENTS)
+                if state.trace_enabled then
+                    local sub = (cb_name == "GUI_on_show") and SUB.CB_GUI_SHOW or SUB.CB_GUI_HIDE
+                    push_event(RING.UI_FOCUS, sub, 0, ensure_meta_slot_id(meta), now_ms(), 0)
+                end
+            end
+            return finish_timed_cb(cb_name, meta, qpc_now_us(), fn(a1, ...))
+        end
+    end
+
+    bb_wrapped_marker[wrapper] = cb_name
+    map[fn] = wrapper
+    if not rawequal(orig_fn, fn) then
+        map[orig_fn] = wrapper
+    end
+    record_cb_wrapper_in_registry(wrapper, fn, orig_fn, orig_sname, "blackbox", cb_name)
+    return wrapper
+end
+
+local function inspect_axr_intercepts()
+    local axr = rawget(_G, "axr_main")
+    if type(axr) ~= "table" then
+        return 0
+    end
+    local tbls = {}
+    local seen = {}
+    local function add_tbl(t)
+        if type(t) == "table" and not seen[t] then
+            seen[t] = true
+            tbls[#tbls + 1] = t
+        end
+    end
+    add_tbl(rawget(axr, "intercepts"))
+    add_tbl(rawget(axr, "callbacks"))
+    if type(axr.callback_set) == "function" and type(debug) == "table" and type(debug.getupvalue) == "function" then
+        for i = 1, 16 do
+            local ok_u, uname, uval = pcall(debug.getupvalue, axr.callback_set, i)
+            if not ok_u or not uname then break end
+            if (uname == "intercepts" or uname == "callbacks") and type(uval) == "table" then
+                add_tbl(uval)
+            end
+        end
+    end
+    if #tbls == 0 then
+        return 0
+    end
+    local count = 0
+    for _, intercepts in ipairs(tbls) do
+        for cb_name, cb_tbl in pairs(intercepts) do
+            if (WATCHED_TIMING_CBS[cb_name] or WATCHED_BLAME_CBS[cb_name]) and type(cb_tbl) == "table" then
+                local to_replace = {}
+                for fn_k, flag_v in pairs(cb_tbl) do
+                    if type(fn_k) == "function" and not bb_wrapped_marker[fn_k] then
+                        to_replace[#to_replace + 1] = { orig = fn_k, val = flag_v }
+                    end
+                end
+                for _, item in ipairs(to_replace) do
+                    local w = wrap_watched_callback(cb_name, item.orig)
+                    if not rawequal(w, item.orig) then
+                        cb_tbl[item.orig] = nil
+                        cb_tbl[w] = item.val
+                        count = count + 1
+                    end
+                end
+            end
+        end
+    end
+    return count
+end
+
+function install_callback_hooks()
+    if state.cb_hooks_installed then
+        return true
+    end
+
+    local cur_reg = rawget(_G, "RegisterScriptCallback")
+    if type(cur_reg) == "function" and not bb_hook_marker[cur_reg] then
+        state.orig_reg_cb = cur_reg
+        local reg_hook = function(name, fn_or_obj)
+            local cb_name = tostring(name or "")
+            if type(fn_or_obj) == "function" then
+                local w = wrap_watched_callback(cb_name, fn_or_obj)
+                return state.orig_reg_cb(name, w)
+            end
+            return state.orig_reg_cb(name, fn_or_obj)
+        end
+        bb_hook_marker[reg_hook] = "RegisterScriptCallback_bb"
+        _G.RegisterScriptCallback = reg_hook
+    end
+
+    local cur_unreg = rawget(_G, "UnregisterScriptCallback")
+    if type(cur_unreg) == "function" and not bb_hook_marker[cur_unreg] then
+        state.orig_unreg_cb = cur_unreg
+        local unreg_hook = function(name, fn_or_obj)
+            local cb_name = tostring(name or "")
+            if type(fn_or_obj) == "function" then
+                local reg = get_cb_registry()
+                local orig_fn = resolve_orig_fn_and_script(fn_or_obj)
+                local to_unreg = {}
+                local map = bb_cb_wrappers[cb_name]
+                if map then
+                    if map[fn_or_obj] then
+                        to_unreg[map[fn_or_obj]] = true
+                        map[fn_or_obj] = nil
+                    end
+                    if not rawequal(orig_fn, fn_or_obj) and map[orig_fn] then
+                        to_unreg[map[orig_fn]] = true
+                        map[orig_fn] = nil
+                    end
+                end
+                for _, bucket in ipairs({ reg.bb_by_cb, reg.sg_by_cb }) do
+                    local bmap = bucket[cb_name]
+                    if bmap then
+                        if bmap[orig_fn] then
+                            to_unreg[bmap[orig_fn]] = true
+                            bmap[orig_fn] = nil
+                        end
+                        if not rawequal(orig_fn, fn_or_obj) and bmap[fn_or_obj] then
+                            to_unreg[bmap[fn_or_obj]] = true
+                            bmap[fn_or_obj] = nil
+                        end
+                    end
+                end
+                for w in pairs(to_unreg) do
+                    if not rawequal(w, fn_or_obj) then
+                        state.orig_unreg_cb(name, w)
+                    end
+                end
+            end
+            return state.orig_unreg_cb(name, fn_or_obj)
+        end
+        bb_hook_marker[unreg_hook] = "UnregisterScriptCallback_bb"
+        _G.UnregisterScriptCallback = unreg_hook
+    end
+
+    local cur_send = rawget(_G, "SendScriptCallback")
+    if type(cur_send) == "function" and not bb_hook_marker[cur_send] then
+        state.orig_send_cb = cur_send
+        local send_hook = function(name, ...)
+            if name == "actor_on_update" then
+                state.frame_cb_seq = state.frame_cb_seq + 1
+                local on_stride = ((state.frame_cb_seq % CFG.SAMPLE_STRIDE_OFF) == 0)
+                state.sample_this_frame = state.trace_enabled or on_stride
+                if on_stride then
+                    update_lam2_watch()
+                end
+            end
+            return state.orig_send_cb(name, ...)
+        end
+        bb_hook_marker[send_hook] = "SendScriptCallback_bb"
+        _G.SendScriptCallback = send_hook
+    end
+
+    local lvl = rawget(_G, "level")
+    if type(lvl) == "table" and type(lvl.disable_input) == "function" and not bb_hook_marker[lvl.disable_input] then
+        state.orig_disable_input = lvl.disable_input
+        local dis_hook = function(...)
+            state.level_disable_input_calls = state.level_disable_input_calls + 1
+            return state.orig_disable_input(...)
+        end
+        bb_hook_marker[dis_hook] = "level_disable_input_bb"
+        lvl.disable_input = dis_hook
+    end
+
+    pcall(inspect_axr_intercepts)
+    state.cb_hooks_installed = true
+    return true
+end
+
+function uninstall_callback_hooks()
+    if not state.cb_hooks_installed then
+        return false
+    end
+    if state.orig_reg_cb then
+        _G.RegisterScriptCallback = state.orig_reg_cb
+        state.orig_reg_cb = nil
+    end
+    if state.orig_unreg_cb then
+        _G.UnregisterScriptCallback = state.orig_unreg_cb
+        state.orig_unreg_cb = nil
+    end
+    if state.orig_send_cb then
+        _G.SendScriptCallback = state.orig_send_cb
+        state.orig_send_cb = nil
+    end
+    local lvl = rawget(_G, "level")
+    if type(lvl) == "table" and state.orig_disable_input then
+        lvl.disable_input = state.orig_disable_input
+        state.orig_disable_input = nil
+    end
+    state.cb_hooks_installed = false
+    return true
+end
+
+function get_top_mods_by_cpu(limit)
+    local list = {}
+    for _, meta in pairs(state.mod_stats_by_src) do
+        if meta.calls > 0 then
+            list[#list + 1] = {
+                src = meta.src,
+                mod_name = meta.mod_name,
+                is_gp = meta.is_gp,
+                calls = meta.calls,
+                total_us = meta.total_us,
+                avg_us = math.floor(meta.total_us / math.max(1, meta.calls)),
+                max_us = meta.max_us,
+                spikes_2ms = meta.spikes_2ms,
+            }
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.total_us ~= b.total_us then return a.total_us > b.total_us end
+        return a.max_us > b.max_us
+    end)
+    local cap = tonumber(limit) or 20
+    while #list > cap do
+        table.remove(list)
+    end
+    return list
+end
+
+function get_last_frame_foreign_cb_us()
+    local v = state.last_frame_foreign_cb_us
+    state.last_frame_foreign_cb_us = 0
+    state.last_frame_gp_cb_us = 0
+    return v
+end
+
+function record_decision(btn, target_sys, outcome, reason_code, blocker_mod, extra)
+    local is_blocked = (outcome == "BLOCKED" or outcome == "blocked")
+    if not is_blocked and outcome ~= "EXEC" and outcome ~= nil then
+        is_blocked = (string.upper(tostring(outcome)) == "BLOCKED")
+    end
+    if is_blocked then
+        local rsn = reason_code or "NONE"
+        state.blocked_total = state.blocked_total + 1
+        state.blocked_by_reason[rsn] = (state.blocked_by_reason[rsn] or 0) + 1
+        if rsn == "LAM2_RUNNING" and state.lam2_started_ms == nil then
+            update_lam2_watch()
+        end
+    else
+        state.exec_total = state.exec_total + 1
+    end
+    if not state.trace_enabled then
+        return true
+    end
+    local out_str = tostring(outcome or "EXEC")
+    local rsn = tostring(reason_code or "NONE")
+    local bmod = tostring(blocker_mod or "")
+    push_ring(state.decision_ring, {
+        time_ms = now_ms(),
+        btn = tostring(btn or ""),
+        target_sys = tostring(target_sys or ""),
+        outcome = out_str,
+        reason = rsn,
+        blocker_mod = bmod,
+        extra = extra,
+    }, CFG.MAX_DECISIONS)
+    push_event(
+        RING.INPUT_DECISION,
+        is_blocked and SUB.DECISION_BLOCKED or SUB.DECISION_EXEC,
+        intern_str(btn),
+        intern_str(rsn),
+        intern_str(bmod),
+        is_blocked and 1 or 0
+    )
+    return true
+end
+
+function get_unreached_summary()
+    if state.blocked_total == 0 then
+        return string.format("unreached=0;exec=%d", state.exec_total)
+    end
+    local parts = {}
+    for k, v in pairs(state.blocked_by_reason) do
+        parts[#parts + 1] = string.format("%s=%d", tostring(k), tonumber(v) or 0)
+    end
+    table.sort(parts)
+    return string.format("unreached=%d (%s);exec=%d", state.blocked_total, table.concat(parts, ", "), state.exec_total)
+end
+
+function record_cvar_mutation(cvar_name, orig_val, new_val, owner_tag)
+    local name = tostring(cvar_name or "")
+    if name == "" then return false end
+    local rec = state.cvar_mutations[name]
+    if not rec then
+        rec = {
+            name = name,
+            orig_val = tostring(orig_val),
+            current_val = tostring(new_val),
+            owner_tag = tostring(owner_tag or "gp"),
+            restored = (tostring(orig_val) == tostring(new_val)),
+            time_ms = now_ms(),
+        }
+        state.cvar_mutations[name] = rec
+    else
+        rec.current_val = tostring(new_val)
+        rec.owner_tag = tostring(owner_tag or rec.owner_tag)
+        rec.restored = (tostring(rec.orig_val) == tostring(new_val))
+        rec.time_ms = now_ms()
+    end
+    return true
+end
+
+function audit_cvars()
+    local con = nil
+    local get_con = rawget(_G, "get_console")
+    if type(get_con) == "function" then
+        local ok_c, c = pcall(get_con)
+        if ok_c and c and type(c.get_string) == "function" then
+            con = c
+        end
+    end
+    local items = {}
+    local unrestored = 0
+    for name, rec in pairs(state.cvar_mutations) do
+        local live_val = rec.current_val
+        if con then
+            local ok_v, v = pcall(con.get_string, con, name)
+            if ok_v and v ~= nil and tostring(v) ~= "" then
+                live_val = tostring(v)
+            end
+        end
+        local is_restored = (live_val == tostring(rec.orig_val))
+        if not is_restored then
+            unrestored = unrestored + 1
+        end
+        items[#items + 1] = {
+            name = name,
+            orig_val = rec.orig_val,
+            live_val = live_val,
+            owner_tag = rec.owner_tag,
+            restored = is_restored,
+        }
+    end
+    table.sort(items, function(a, b) return a.name < b.name end)
+    return {
+        unrestored_count = unrestored,
+        items = items,
+    }
+end
+
+function on_lua_error(tag, err_summary, traceback, info)
+    local clean_tag = sanitize_paths(tostring(tag or "unknown"))
+    local clean_err = sanitize_paths(tostring(err_summary or "unknown_error"))
+    local clean_tb = sanitize_paths(tostring(traceback or ""))
+    push_ring(state.lua_errors, {
+        time_ms = (type(info) == "table" and tonumber(info.time_ms)) or now_ms(),
+        frame = (type(info) == "table" and tonumber(info.frame)) or 0,
+        tag = clean_tag,
+        err = clean_err,
+        traceback = clean_tb,
+        count = (type(info) == "table" and tonumber(info.count)) or 1,
+    }, CFG.MAX_LUA_ERRORS)
+    push_event(RING.WARN_HEALTH, SUB.LUA_ERROR, 0, intern_str(clean_tag), now_ms(), 0)
+    return true
+end
+
+function on_failover(reason, context_info, rec)
+    local clean_reason = sanitize_paths(tostring(reason or "unknown"))
+    local detail = ""
+    if type(context_info) == "table" then
+        detail = string.format("mod=%s;fn=%s;err=%s",
+            tostring(context_info.mod_name or ""),
+            tostring(context_info.fn_name or ""),
+            sanitize_paths(tostring(context_info.err or "")))
+    else
+        detail = sanitize_paths(tostring(context_info or ""))
+    end
+    push_ring(state.failover_events, {
+        time_ms = (type(rec) == "table" and tonumber(rec.time_ms)) or now_ms(),
+        reason = clean_reason,
+        detail = detail,
+        ctx = (type(rec) == "table" and tostring(rec.gamepad_context or "")) or "",
+    }, CFG.MAX_FAILOVERS)
+    push_event(RING.WARN_HEALTH, SUB.FAILOVER, 0, intern_str(clean_reason), now_ms(), 0)
+    return true
+end
+
+function inspect_live_actor_hands()
+    local res = {
+        actor_present = false,
+        actor_alive = false,
+        wpn_section = "none",
+        wpn_slot = -1,
+        wpn_state = -1,
+        ammo_elapsed = -1,
+        jammed = false,
+        actor_effects_busy = false,
+        lam2_running = false,
+        lam2_dur_ms = 0,
+        fdda_disabled = get_fdda_disabled(),
+        cover_tilt_active = false,
+        ph_capture_active = false,
+        inv_rework_active = false,
+        inv_sheet_open = false,
+        hands_free = true,
+    }
+
+    local db_tbl = rawget(_G, "db")
+    local actor = (type(db_tbl) == "table") and db_tbl.actor or nil
+    if actor then
+        res.actor_present = true
+        if type(actor.alive) == "function" then
+            local ok_a, al = pcall(actor.alive, actor)
+            res.actor_alive = (ok_a and al == true)
+        end
+        if type(actor.active_slot) == "function" then
+            local ok_s, sl = pcall(actor.active_slot, actor)
+            if ok_s and type(sl) == "number" then res.wpn_slot = sl end
+        end
+        local item = nil
+        if type(actor.active_item) == "function" then
+            local ok_i, it = pcall(actor.active_item, actor)
+            if ok_i and it then item = it end
+        end
+        if item then
+            if type(item.section) == "function" then
+                local ok_sec, sec = pcall(item.section, item)
+                if ok_sec and sec then res.wpn_section = tostring(sec) end
+            end
+            if type(item.get_state) == "function" then
+                local ok_st, wst = pcall(item.get_state, item)
+                if ok_st and type(wst) == "number" then res.wpn_state = wst end
+            end
+            if type(item.get_ammo_in_magazine) == "function" then
+                local ok_am, am = pcall(item.get_ammo_in_magazine, item)
+                if ok_am and type(am) == "number" then res.ammo_elapsed = am end
+            end
+            local compat = rawget(_G, "gp_compat")
+            if type(compat) == "table" and type(compat.is_weapon_jammed) == "function" then
+                local ok_j, j = pcall(compat.is_weapon_jammed, item)
+                if ok_j and j == true then res.jammed = true end
+            end
+        end
+    end
+
+    local ae = rawget(_G, "actor_effects")
+    if type(ae) == "table" then
+        if type(ae.is_animations_on) == "function" then
+            local ok_ae, on = pcall(ae.is_animations_on)
+            if ok_ae and on == true then res.actor_effects_busy = true end
+        elseif ae.mc_anm_state ~= nil and ae.mc_anm_state ~= 0 then
+            res.actor_effects_busy = true
+        end
+    end
+
+    res.lam2_running, res.lam2_dur_ms = update_lam2_watch()
+
+    local wct = rawget(_G, "weapon_cover_tilt")
+    if type(wct) == "table" and (wct.tilted == true or wct.is_tilted == true) then
+        res.cover_tilt_active = true
+    end
+
+    local ph = rawget(_G, "ph_capture")
+    if type(ph) == "table" and ph.active == true then
+        res.ph_capture_active = true
+    end
+
+    local ir = rawget(_G, "gp_inv_rework")
+    if type(ir) == "table" then
+        if type(ir.is_active) == "function" then
+            local ok_ia, ia = pcall(ir.is_active)
+            res.inv_rework_active = (ok_ia and ia == true)
+        end
+        if type(ir.sheet_open) == "function" then
+            local ok_so, so = pcall(ir.sheet_open)
+            res.inv_sheet_open = (ok_so and so == true)
+        end
+    end
+
+    local lc = rawget(_G, "gp_lifecycle")
+    if type(lc) == "table" and type(lc.are_hands_free) == "function" then
+        local ok_hf, hf = pcall(lc.are_hands_free)
+        if ok_hf and type(hf) == "boolean" then
+            res.hands_free = hf
+        end
+    end
+    return res
+end
+
+function inspect_ui_windows()
+    local ui_ctx = "world"
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(bridge_api.detect_active_ui_context) == "function" then
+        local ok_c, c = pcall(bridge_api.detect_active_ui_context)
+        if ok_c and type(c) == "string" and c ~= "" then ui_ctx = c end
+    elseif type(ub) == "table" and type(ub.detect_active_ui_context) == "function" then
+        local ok_c, c = pcall(ub.detect_active_ui_context)
+        if ok_c and type(c) == "string" and c ~= "" then ui_ctx = c end
+    end
+
+    local mouse_mode = false
+    if type(bridge_api.is_mouse_mode) == "function" then
+        local ok_m, m = pcall(bridge_api.is_mouse_mode)
+        if ok_m then mouse_mode = (m == true) end
+    elseif type(ub) == "table" and type(ub.is_mouse_mode) == "function" then
+        local ok_m, m = pcall(ub.is_mouse_mode)
+        if ok_m then mouse_mode = (m == true) end
+    end
+
+    local has_main_ir = false
+    local lvl = rawget(_G, "level")
+    if type(lvl) == "table" and type(lvl.main_input_receiver) == "function" then
+        local ok_ir, ir = pcall(lvl.main_input_receiver)
+        has_main_ir = (ok_ir and ir ~= nil)
+    end
+
+    local guis_all = {}
+    local zombie_guis = {}
+    local guis_tbl = rawget(_G, "_GUIs")
+    if type(guis_tbl) == "table" then
+        for k, entry in pairs(guis_tbl) do
+            local key_s = tostring(k)
+            local wnd = (type(entry) == "table" and entry.instance ~= nil) and entry.instance or entry
+            local shown = false
+            if (type(wnd) == "table" or type(wnd) == "userdata") and type(wnd.IsShown) == "function" then
+                local ok_s, sh = pcall(wnd.IsShown, wnd)
+                if ok_s then shown = (sh == true) end
+            end
+            guis_all[#guis_all + 1] = { name = key_s, shown = shown }
+            if not shown then
+                zombie_guis[#zombie_guis + 1] = key_s
+            end
+        end
+        table.sort(guis_all, function(a, b) return a.name < b.name end)
+        table.sort(zombie_guis)
+    end
+
+    return {
+        ui_ctx = ui_ctx,
+        mouse_mode_active = mouse_mode,
+        has_main_input_receiver = has_main_ir,
+        guis = guis_all,
+        zombie_guis = zombie_guis,
+    }
+end
+
+function inspect_compat_and_vfs()
+    local compat = rawget(_G, "gp_compat")
+    local providers = {}
+    local broken_list = {}
+    local ammo_check_stub = false
+    local integrity_res = { state = "unknown", bad_modules = {}, missing_modules = {} }
+    local pack_profile = "unknown"
+
+    if type(compat) == "table" then
+        if type(compat.get_pack_profile) == "function" then
+            local ok_p, pp = pcall(compat.get_pack_profile)
+            if ok_p and type(pp) == "string" then pack_profile = pp end
+        end
+        if type(compat.get_status_entries) == "function" then
+            local ok_e, entries = pcall(compat.get_status_entries)
+            if ok_e and type(entries) == "table" then
+                for _, e in ipairs(entries) do
+                    providers[#providers + 1] = {
+                        id = tostring(e.id or ""),
+                        mod = tostring(e.mod or ""),
+                        state = tostring(e.state or "unknown"),
+                    }
+                    if e.state == "broken" or e.state == "conflict" then
+                        broken_list[#broken_list + 1] = tostring(e.id) .. ":" .. tostring(e.state)
+                    end
+                    if e.id == "ammo_check" and type(e.mod) == "string" and string.find(string.lower(e.mod), "stub", 1, true) then
+                        ammo_check_stub = true
+                    end
+                end
+            end
+        end
+        for _, extra_probe in ipairs({
+            { id = "onekey", fn = "probe_onekey" },
+            { id = "ledge_grab", fn = "probe_ledge_grabbing" },
+        }) do
+            if type(compat[extra_probe.fn]) == "function" then
+                local ok_ep, st_e, mod_e = pcall(compat[extra_probe.fn])
+                if ok_ep and st_e ~= nil then
+                    providers[#providers + 1] = {
+                        id = extra_probe.id,
+                        mod = tostring(mod_e or ""),
+                        state = tostring(st_e),
+                    }
+                    if st_e == "broken" then
+                        broken_list[#broken_list + 1] = extra_probe.id .. ":broken"
+                    end
+                end
+            end
+        end
+        if type(compat.probe_mod_files_integrity) == "function" then
+            local ok_i, ir = pcall(compat.probe_mod_files_integrity)
+            if ok_i and type(ir) == "table" then
+                integrity_res = ir
+            end
+        end
+    end
+
+    local third_party = {}
+    for _, spec in ipairs(THIRD_PARTY_GLOBALS) do
+        local g = rawget(_G, spec.g)
+        local st = (g ~= nil) and ("loaded(" .. type(g) .. ")") or "absent"
+        if spec.id == "ammo_check" and type(g) == "table" and type(g.check_Ammo) ~= "function" then
+            st = "stub_or_broken"
+            ammo_check_stub = true
+        end
+        third_party[#third_party + 1] = { id = spec.id, label = spec.label, state = st }
+    end
+
+    local gr = rawget(_G, "game_registrator")
+    local gr_ok = (type(gr) == "table" and type(gr.register) == "function" and type(gr.get_game_clsid) == "function")
+
+    local gp_marker_bad = {}
+    for k, v in pairs(_G) do
+        if type(k) == "string" and (string.sub(k, 1, 3) == "gp_" or string.sub(k, 1, 6) == "ui_gp_") and type(v) == "table" then
+            local mk = rawget(v, "_GP_FILE_MARKER")
+            if mk ~= nil and mk ~= _GP_FILE_MARKER and k ~= "gp_cursor" then
+                gp_marker_bad[#gp_marker_bad + 1] = k .. "=" .. tostring(mk)
+            end
+        end
+    end
+    table.sort(gp_marker_bad)
+
+    local mem_kb = sample_memory_kb()
+    local jit_tbl = rawget(_G, "jit")
+    local jit_ver = (type(jit_tbl) == "table" and tostring(jit_tbl.version or "LuaJIT")) or _VERSION
+    local gc64 = false
+    local ok_ffi, ffi = pcall(require, "ffi")
+    if ok_ffi and type(ffi) == "table" and type(ffi.abi) == "function" then
+        local ok_g, g64 = pcall(ffi.abi, "gc64")
+        if ok_g then gc64 = (g64 == true) end
+    end
+
+    return {
+        pack_profile = pack_profile,
+        providers = providers,
+        broken_list = broken_list,
+        third_party = third_party,
+        ammo_check_stub = ammo_check_stub,
+        game_registrator_ok = gr_ok,
+        integrity = integrity_res,
+        gp_marker_bad = gp_marker_bad,
+        jit_ver = jit_ver,
+        gc64 = gc64,
+        mem_kb = math.floor(mem_kb),
+        peak_mem_kb = math.floor(state.peak_mem_kb),
+        mem_growth_kb_min = state.mem_growth_kb_min,
+    }
+end
+
+function read_mo2_modlist_summary()
+    local candidates = {}
+    if type(state.custom_paths) == "table" and type(state.custom_paths.mo2_modlist_path) == "string" then
+        candidates[1] = state.custom_paths.mo2_modlist_path
+    else
+        local roots = detect_game_roots()
+        for _, r in ipairs(roots) do
+            candidates[#candidates + 1] = r .. "\\..\\modlist.txt"
+            candidates[#candidates + 1] = r .. "\\..\\..\\modlist.txt"
+        end
+        candidates[#candidates + 1] = "..\\modlist.txt"
+    end
+
+    for _, p in ipairs(candidates) do
+        local txt = read_file_tail(p, CFG.MODLIST_MAX_BYTES)
+        if type(txt) == "string" and txt ~= "" then
+            local enabled_cnt = 0
+            local disabled_cnt = 0
+            local custom_sample = {}
+            for line in string.gmatch(txt, "[^\r\n]+") do
+                local first = string.sub(line, 1, 1)
+                if first == "+" then
+                    enabled_cnt = enabled_cnt + 1
+                    local mname = sanitize_paths(string.sub(line, 2))
+                    if #custom_sample < 15 then
+                        custom_sample[#custom_sample + 1] = mname
+                    end
+                elseif first == "-" then
+                    disabled_cnt = disabled_cnt + 1
+                end
+            end
+            return {
+                found = true,
+                enabled_count = enabled_cnt,
+                disabled_count = disabled_cnt,
+                sample = custom_sample,
+            }
+        end
+    end
+    return { found = false, enabled_count = 0, disabled_count = 0, sample = {} }
+end
+
+function read_xray_log_tail(max_lines)
+    local cap = tonumber(max_lines) or 100
+    local log_path = nil
+    if type(state.custom_paths) == "table" and type(state.custom_paths.xray_log_path) == "string" then
+        log_path = state.custom_paths.xray_log_path
+    else
+        local names = list_logs_by_mask("*.log", ".log")
+        for idx = 1, #names do
+            local nm = names[idx]
+            if type(nm) == "string" and string.match(string.lower(nm), "^xray_.*%.log$") then
+                log_path = resolve_log_path(nm)
+                break
+            end
+        end
+    end
+
+    if not log_path then
+        return { found = false, lua_err_count = 0, lines = {} }
+    end
+    local raw = read_file_tail(log_path, CFG.LOG_TAIL_BYTES)
+    if type(raw) ~= "string" or raw == "" then
+        return { found = false, lua_err_count = 0, lines = {} }
+    end
+
+    local all_lines = {}
+    local lua_err_cnt = 0
+    for line in string.gmatch(raw, "[^\r\n]+") do
+        local clean = sanitize_paths(line)
+        all_lines[#all_lines + 1] = clean
+        if string.find(clean, "! [LUA]", 1, true) or string.find(clean, "FATAL ERROR", 1, true) then
+            lua_err_cnt = lua_err_cnt + 1
+        end
+    end
+    local start_idx = math.max(1, #all_lines - cap + 1)
+    local tail = {}
+    for i = start_idx, #all_lines do
+        tail[#tail + 1] = all_lines[i]
+    end
+    return { found = true, lua_err_count = lua_err_cnt, lines = tail }
+end
+
+function evaluate_auto_verdicts(snap)
+    local v = {}
+    local function add(tag, text_ru)
+        v[#v + 1] = string.format("%d) [%s] %s", #v + 1, tag, text_ru)
+    end
+
+    -- 1..3: Previous session crash culprit
+    if state.prev_crash_stitched then
+        if state.prev_crash_culprit == "FOREIGN_SCRIPT" then
+            add("PREV_CRASH: FOREIGN_SCRIPT",
+                "В прошлой сессии игра упала из-за стороннего скрипта `" .. tostring(state.prev_crash_culprit_detail) .. "` (ошибка вне геймпада).")
+        elseif state.prev_crash_culprit == "GAMEPAD_MOD" then
+            add("PREV_CRASH: GAMEPAD_MOD",
+                "В прошлой сессии зафиксирован сбой внутри модуля геймпада `" .. tostring(state.prev_crash_culprit_detail) .. "`.")
+        else
+            add("PREV_CRASH: ENGINE_OR_FREEZE",
+                "В прошлой сессии игра аварийно закрылась или зависла (" .. tostring(state.prev_crash_culprit_detail) .. ").")
+        end
+    end
+
+    -- 4: Current session Lua abort
+    if state.last_fatal then
+        add("FATAL: LUA_ABORT",
+            "Зафиксирован критический Lua `abort()`: " .. tostring(state.last_fatal.msg))
+    end
+
+    -- 5: Emergency failovers
+    if #state.failover_events > 0 then
+        local last_fo = ring_latest(state.failover_events)
+        add("WARN: FAILOVER_TRIGGERED",
+            string.format("Сработало аварийное переключение на клавиатуру и мышь (%d раз, причина: %s).", #state.failover_events, tostring(last_fo and last_fo.reason or "")))
+    end
+
+    -- 6: Caught Lua errors
+    if #state.lua_errors > 0 then
+        local last_le = ring_latest(state.lua_errors)
+        add("WARN: LUA_ERRORS",
+            string.format("Защитой перехвачено %d ошибок Lua (последняя: %s -> %s).", #state.lua_errors, tostring(last_le and last_le.tag or ""), tostring(last_le and last_le.err or "")))
+    end
+
+    -- 7: Stuck lam2
+    if snap.hands and snap.hands.lam2_running and snap.hands.lam2_dur_ms >= 5000 then
+        add("WARN: LAM2_STUCK",
+            string.format("Анимация предмета `lam2` длится %d мс — это блокирует кнопки оружия и колеса.", snap.hands.lam2_dur_ms))
+    end
+
+    -- 8: FDDA input lock
+    if snap.hands and snap.hands.fdda_disabled then
+        add("WARN: FDDA_INPUT_LOCKED",
+            "Скрипт `liz_fdda_input_manager` сейчас блокирует ввод игрока (`is_input_disabled=true`).")
+    end
+
+    -- 9: Decision blocks summary
+    if state.blocked_total > 0 then
+        add("WARN: INPUT_DECISIONS_BLOCKED",
+            string.format("Отклонено нажатий геймпада: %s.", get_unreached_summary()))
+    end
+
+    -- 10: Callback veto culprit
+    if #state.blame_ring > 0 then
+        local last_b = ring_latest(state.blame_ring)
+        if last_b then
+            add("WARN: CALLBACK_VETO",
+                string.format("Скрипт `%s` заблокировал событие `%s` (%s).", tostring(last_b.mod_src), tostring(last_b.cb), tostring(last_b.reason)))
+        end
+    end
+
+    -- 11: Zombie windows in _G._GUIs
+    if snap.ui and #snap.ui.zombie_guis > 0 then
+        add("WARN: ZOMBIE_GUI",
+            "В `_G._GUIs` остались скрытые окна-зомби без закрытия: " .. table.concat(snap.ui.zombie_guis, ", ") .. ".")
+    end
+
+    -- 12: Unhooked game_registrator
+    if snap.compat and snap.compat.game_registrator_ok == false then
+        add("WARN: GAME_REGISTRATOR_UNHOOKED",
+            "Скрипт `game_registrator` не найден или перекрыт сторонним аддоном.")
+    end
+
+    -- 13: Broken/stubbed ammo_check or compat provider
+    if snap.compat and (snap.compat.ammo_check_stub or #snap.compat.broken_list > 0) then
+        local detail = snap.compat.ammo_check_stub and "ammo_check_mcm=stub" or table.concat(snap.compat.broken_list, ", ")
+        add("WARN: COMPAT_PROVIDER_BROKEN",
+            "Один из совместимых модов повреждён или заменён заглушкой (" .. detail .. ").")
+    end
+
+    -- 14: VFS marker mismatch
+    if snap.compat and (#snap.compat.gp_marker_bad > 0 or snap.compat.integrity.state == "overwritten" or snap.compat.integrity.state == "missing_files") then
+        add("WARN: VFS_MARKER_MISMATCH",
+            "Обнаружено расхождение или перезапись файлов мода геймпада (`_GP_FILE_MARKER` / VFS=" .. tostring(snap.compat.integrity.state) .. ").")
+    end
+
+    -- 15: Heavy third-party mod CPU cost
+    if snap.top_mods and #snap.top_mods > 0 then
+        for _, m in ipairs(snap.top_mods) do
+            if not m.is_gp and (m.avg_us >= CFG.HEAVY_MOD_AVG_US or m.spikes_2ms >= 3) then
+                add("PERF: HEAVY_THIRD_PARTY_MOD",
+                    string.format("Сторонний скрипт `%s` нагружает кадр (avg=%d us, max=%d us, spikes>=2ms=%d).",
+                        m.src, m.avg_us, m.max_us, m.spikes_2ms))
+                break
+            end
+        end
+    end
+
+    -- 16: LuaJIT memory pressure
+    if snap.compat and ((not snap.compat.gc64 and snap.compat.mem_kb >= CFG.MEM_PRESSURE_KB) or snap.compat.mem_growth_kb_min >= CFG.MEM_LEAK_KB_MIN) then
+        add("MEM: LUAJIT_PRESSURE",
+            string.format("Высокий расход памяти LuaJIT: %d KB (рост=%d KB/min, gc64=%s).",
+                snap.compat.mem_kb, snap.compat.mem_growth_kb_min, tostring(snap.compat.gc64)))
+    end
+
+    -- 17: Un-restored cvars
+    if snap.cvars and snap.cvars.unrestored_count > 0 then
+        add("WARN: UNRESTORED_CVAR",
+            string.format("Обнаружено %d невосстановленных консольных настроек после работы скриптов.", snap.cvars.unrestored_count))
+    end
+
+    if #v == 0 then
+        add("OK: LUA_HEALTHY",
+            "Состояние скриптов геймпада, рук, окон и совместимости в норме.")
+    end
+    return v
+end
+
+function build_lua_report_sections(trigger_tag)
+    local tag = sanitize_paths(tostring(trigger_tag or "manual"))
+    local snap = {
+        hands = inspect_live_actor_hands(),
+        ui = inspect_ui_windows(),
+        compat = inspect_compat_and_vfs(),
+        cvars = audit_cvars(),
+        top_mods = get_top_mods_by_cpu(20),
+        mo2 = read_mo2_modlist_summary(),
+        xray_tail = read_xray_log_tail(100),
+    }
+    local verdicts = evaluate_auto_verdicts(snap)
+    state.last_verdict_preview = verdicts[1] or ""
+
+    local out = {}
+    local function line(s) out[#out + 1] = tostring(s) end
+
+    line("[AUTO-VERDICT (LUA & MODS)] (Trigger=" .. tag .. ", Trace=" .. (is_trace_enabled() and "ON" or "OFF") .. ")")
+    for _, vline in ipairs(verdicts) do
+        line("  " .. vline)
+    end
+    line("")
+
+    if state.prev_crash_stitched then
+        line("[PREVIOUS SESSION CRASH / FREEZE]")
+        line("  Summary: " .. state.prev_crash_summary)
+        line(state.prev_crash_raw)
+        line("")
+    end
+
+    line("[LIVE ACTOR, WEAPON & HANDS STATE]")
+    local h = snap.hands
+    line(string.format("  Actor=%s Alive=%s | Wpn=%s Slot=%d State=%d Ammo=%d Jammed=%s",
+        tostring(h.actor_present), tostring(h.actor_alive), h.wpn_section, h.wpn_slot, h.wpn_state, h.ammo_elapsed, tostring(h.jammed)))
+    line(string.format("  HandsFree=%s | actor_effects=%s | lam2=%s(%dms) | FDDA_dis=%s | CoverTilt=%s | PhCap=%s | InvRework=%s(sheet=%s)",
+        tostring(h.hands_free), tostring(h.actor_effects_busy), tostring(h.lam2_running), h.lam2_dur_ms,
+        tostring(h.fdda_disabled), tostring(h.cover_tilt_active), tostring(h.ph_capture_active),
+        tostring(h.inv_rework_active), tostring(h.inv_sheet_open)))
+    line("")
+
+    line("[UI WINDOWS, _GUIs & FOCUS STATE]")
+    local u = snap.ui
+    line(string.format("  ui_ctx=%s | mouse_mode=%s | main_input_receiver=%s | total_GUIs=%d | zombie_GUIs=%d",
+        u.ui_ctx, tostring(u.mouse_mode_active), tostring(u.has_main_input_receiver), #u.guis, #u.zombie_guis))
+    for _, g in ipairs(u.guis) do
+        line(string.format("    - %s (IsShown=%s%s)", g.name, tostring(g.shown), g.shown and "" or " [ZOMBIE!]"))
+    end
+    line("")
+
+    line("[DECISION TRACE & BLOCKED PRESSES]")
+    line("  Summary: " .. get_unreached_summary())
+    for _, d in ipairs(ring_slice_recent(state.decision_ring, 25)) do
+        local extra_s = (d.extra ~= nil and d.extra ~= "") and sanitize_paths(tostring(d.extra)) or ""
+        line(string.format("    [%d ms] %s -> %s = %s (reason=%s, mod=%s%s)",
+            d.time_ms, sanitize_paths(d.btn), sanitize_paths(d.target_sys), d.outcome,
+            sanitize_paths(d.reason), sanitize_paths(d.blocker_mod),
+            (extra_s ~= "" and (", " .. extra_s) or "")))
+    end
+    line("")
+
+    line("[CALLBACK BLAME INSPECTOR]")
+    if #state.blame_ring == 0 then
+        line("  No callback vetoes or input-disable interceptions recorded.")
+    else
+        for _, b in ipairs(ring_slice_recent(state.blame_ring, 20)) do
+            line(string.format("    [%d ms] %s -> %s (%s | %s)", b.time_ms, b.cb, b.mod_src, b.reason, b.detail))
+        end
+    end
+    line("")
+
+    line("[TOP-20 THIRD-PARTY MODS BY FRAME CPU COST]")
+    if #snap.top_mods == 0 then
+        line("  No callback CPU samples recorded yet.")
+    else
+        for idx, m in ipairs(snap.top_mods) do
+            line(string.format("  %2d) %-36s | calls=%6d | total=%8d us | avg=%5d us | max=%6d us | spikes>=2ms=%d | gp=%s",
+                idx, m.src, m.calls, m.total_us, m.avg_us, m.max_us, m.spikes_2ms, tostring(m.is_gp)))
+        end
+    end
+    line("")
+
+    line("[CVAR MUTATION AUDIT]")
+    if #snap.cvars.items == 0 then
+        line("  No cvar mutations recorded.")
+    else
+        for _, c in ipairs(snap.cvars.items) do
+            line(string.format("    - %s: orig=%s live=%s owner=%s restored=%s",
+                c.name, c.orig_val, c.live_val, c.owner_tag, tostring(c.restored)))
+        end
+    end
+    line("")
+
+    line("[THIRD-PARTY ADAPTERS, VFS INTEGRITY & MO2 MODLIST]")
+    local cm = snap.compat
+    line(string.format("  Pack=%s | %s (gc64=%s) | LuaJIT_Mem=%d KB (peak=%d KB, growth=%d KB/min) | game_registrator=%s",
+        cm.pack_profile, cm.jit_ver, tostring(cm.gc64), cm.mem_kb, cm.peak_mem_kb, cm.mem_growth_kb_min, tostring(cm.game_registrator_ok)))
+    line("  VFS Integrity: state=" .. tostring(cm.integrity.state) .. " | bad_markers=" .. (#cm.gp_marker_bad > 0 and table.concat(cm.gp_marker_bad, ",") or "none"))
+    for _, p in ipairs(cm.providers) do
+        line(string.format("    * compat.%s -> %s (%s)", p.id, p.mod, p.state))
+    end
+    for _, tp in ipairs(cm.third_party) do
+        line(string.format("    * mod.%s (%s) -> %s", tp.id, tp.label, tp.state))
+    end
+    if snap.mo2.found then
+        line(string.format("  MO2 modlist.txt: enabled=%d, disabled=%d", snap.mo2.enabled_count, snap.mo2.disabled_count))
+    else
+        line("  MO2 modlist.txt: unavailable")
+    end
+    line("")
+
+    line("[RECENT LUA ERRORS, FAILOVERS & XRAY LOG TAIL]")
+    line(string.format("  LuaErrors=%d | Failovers=%d | XRayLogFound=%s | XRayLuaErrLines=%d",
+        #state.lua_errors, #state.failover_events, tostring(snap.xray_tail.found), snap.xray_tail.lua_err_count))
+    for _, le in ipairs(ring_slice_recent(state.lua_errors, CFG.MAX_LUA_ERRORS)) do
+        line(string.format("  -- LuaErr [%d ms | f=%d] %s (x%d): %s", le.time_ms, le.frame, le.tag, le.count, le.err))
+        if le.traceback ~= "" then
+            line(le.traceback)
+        end
+    end
+    for _, fo in ipairs(ring_slice_recent(state.failover_events, CFG.MAX_FAILOVERS)) do
+        line(string.format("  -- Failover [%d ms] reason=%s ctx=%s (%s)", fo.time_ms, fo.reason, fo.ctx, fo.detail))
+    end
+    if #snap.xray_tail.lines > 0 then
+        line("  -- XRay Log Tail (sanitized) --")
+        for _, xl in ipairs(snap.xray_tail.lines) do
+            line("  " .. xl)
+        end
+    end
+
+    return table.concat(out, "\n")
+end
+
+local CP1251_LOW_MAP = {
+    [0x80] = 0x0402, [0x81] = 0x0403, [0x82] = 0x201A, [0x83] = 0x0453,
+    [0x84] = 0x201E, [0x85] = 0x2026, [0x86] = 0x2020, [0x87] = 0x2021,
+    [0x88] = 0x20AC, [0x89] = 0x2030, [0x8A] = 0x0409, [0x8B] = 0x2039,
+    [0x8C] = 0x040A, [0x8D] = 0x040C, [0x8E] = 0x040B, [0x8F] = 0x040F,
+    [0x90] = 0x0452, [0x91] = 0x2018, [0x92] = 0x2019, [0x93] = 0x201C,
+    [0x94] = 0x201D, [0x95] = 0x2022, [0x96] = 0x2013, [0x97] = 0x2014,
+    [0x99] = 0x2122, [0x9A] = 0x0459, [0x9B] = 0x203A, [0x9C] = 0x045A,
+    [0x9D] = 0x045C, [0x9E] = 0x045B, [0x9F] = 0x045F, [0xA0] = 0x00A0,
+    [0xA1] = 0x040E, [0xA2] = 0x045E, [0xA3] = 0x0408, [0xA4] = 0x00A4,
+    [0xA5] = 0x0490, [0xA6] = 0x00A6, [0xA7] = 0x00A7, [0xA8] = 0x0401,
+    [0xA9] = 0x00A9, [0xAA] = 0x0404, [0xAB] = 0x00AB, [0xAC] = 0x00AC,
+    [0xAD] = 0x00AD, [0xAE] = 0x00AE, [0xAF] = 0x0407, [0xB0] = 0x00B0,
+    [0xB1] = 0x00B1, [0xB2] = 0x0406, [0xB3] = 0x0456, [0xB4] = 0x0491,
+    [0xB5] = 0x00B5, [0xB6] = 0x00B6, [0xB7] = 0x00B7, [0xB8] = 0x0451,
+    [0xB9] = 0x2116, [0xBA] = 0x0454, [0xBB] = 0x00BB, [0xBC] = 0x0458,
+    [0xBD] = 0x0405, [0xBE] = 0x0455, [0xBF] = 0x0457,
+}
+
+local function utf8_encode_cp(cp)
+    if cp < 0x80 then
+        return string.char(cp)
+    elseif cp < 0x800 then
+        return string.char(0xC0 + math.floor(cp / 64), 0x80 + (cp % 64))
+    end
+    return string.char(0xE0 + math.floor(cp / 4096), 0x80 + (math.floor(cp / 64) % 64), 0x80 + (cp % 64))
+end
+
+local function is_valid_utf8_line(s)
+    local n = #s
+    local i = 1
+    local has_non_ascii = false
+    while i <= n do
+        local b = string.byte(s, i)
+        if b < 0x80 then
+            i = i + 1
+        elseif b >= 0xC2 and b <= 0xDF then
+            local b2 = string.byte(s, i + 1)
+            if not (b2 and b2 >= 0x80 and b2 <= 0xBF) then return false, true end
+            has_non_ascii = true
+            i = i + 2
+        elseif b >= 0xE0 and b <= 0xEF then
+            local b2, b3 = string.byte(s, i + 1), string.byte(s, i + 2)
+            if not (b2 and b3 and b2 >= 0x80 and b2 <= 0xBF and b3 >= 0x80 and b3 <= 0xBF) then return false, true end
+            if (b == 0xE0 and b2 < 0xA0) or (b == 0xED and b2 >= 0xA0) then return false, true end
+            has_non_ascii = true
+            i = i + 3
+        elseif b >= 0xF0 and b <= 0xF4 then
+            local b2, b3, b4 = string.byte(s, i + 1), string.byte(s, i + 2), string.byte(s, i + 3)
+            if not (b2 and b3 and b4 and b2 >= 0x80 and b2 <= 0xBF and b3 >= 0x80 and b3 <= 0xBF and b4 >= 0x80 and b4 <= 0xBF) then return false, true end
+            if (b == 0xF0 and b2 < 0x90) or (b == 0xF4 and b2 > 0x8F) then return false, true end
+            has_non_ascii = true
+            i = i + 4
+        else
+            return false, true
+        end
+    end
+    return true, has_non_ascii
+end
+
+function ensure_utf8_from_cp1251(text)
+    if type(text) ~= "string" or text == "" then return "" end
+    if not string.find(text, "[\128-\255]") then
+        return text
+    end
+    local out = {}
+    local pos = 1
+    local n = #text
+    while pos <= n do
+        local nl = string.find(text, "\n", pos, true)
+        local seg = nl and string.sub(text, pos, nl - 1) or string.sub(text, pos)
+        local valid_u8, has_non_ascii = is_valid_utf8_line(seg)
+        if not has_non_ascii or valid_u8 then
+            out[#out + 1] = seg
+        else
+            out[#out + 1] = string.gsub(seg, "[\128-\255]", function(ch)
+                local b = string.byte(ch)
+                if b >= 0xC0 then
+                    return utf8_encode_cp(0x0410 + (b - 0xC0))
+                end
+                local cp = CP1251_LOW_MAP[b]
+                return cp and utf8_encode_cp(cp) or "?"
+            end)
+        end
+        if nl then
+            out[#out + 1] = "\n"
+            pos = nl + 1
+        else
+            break
+        end
+    end
+    return table.concat(out)
+end
+
+function save_report_bundle(trigger_tag)
+    local tag = sanitize_paths(tostring(trigger_tag or "manual"))
+    local lua_sections = build_lua_report_sections(tag)
+    state.last_report_text = lua_sections
+
+    if type(bridge_api.write_full_bundle) == "function" then
+        local ok_b, res_ok, out_path = pcall(bridge_api.write_full_bundle, tag, lua_sections)
+        if ok_b and res_ok then
+            local clean_p = tostring(out_path or "appdata\\logs\\gamepad_report_latest.txt")
+            state.last_report_path = clean_p
+            return true, clean_p
+        end
+    end
+
+    local path = resolve_log_path("gamepad_report_latest.txt")
+    if is_unsafe_path(path) then
+        return false, ""
+    end
+    if type(io) == "table" and type(io.open) == "function" then
+        local ok_o, f = pcall(io.open, path, "wb")
+        if ok_o and f then
+            local full_txt = "================================================================================\n"
+                .. "GAMEPAD AT YOUR SERVICE (UNIVERSAL v0.3.0) - LUA BLACKBOX REPORT\n"
+                .. "Trigger: " .. tag .. "\n"
+                .. "================================================================================\n\n"
+                .. lua_sections .. "\n"
+            local full_utf8 = ensure_utf8_from_cp1251(full_txt)
+            local ok_w = pcall(function()
+                f:write(full_utf8)
+                f:flush()
+                f:close()
+            end)
+            if ok_w then
+                state.last_report_path = path
+                return true, path
+            end
+        end
+    end
+    return false, path
+end
+
+function collect_report_and_copy_path(trigger_tag)
+    local ok, saved_path = save_report_bundle(trigger_tag or "manual_button")
+    local copied = false
+    if ok and type(saved_path) == "string" and saved_path ~= "" and type(bridge_api.copy_to_clipboard) == "function" then
+        local ok_cp, cp_res = pcall(bridge_api.copy_to_clipboard, saved_path)
+        copied = (ok_cp and cp_res == true)
+    end
+    return {
+        ok = (ok == true),
+        path = tostring(saved_path or ""),
+        copied = copied,
+        verdict_preview = tostring(state.last_verdict_preview or ""),
+    }
+end
+
+function on_game_start()
+    state.started = true
+    state.start_ms = now_ms()
+    sample_memory_kb()
+    pcall(stitch_previous_crash)
+    pcall(install_abort_hook)
+    pcall(install_callback_hooks)
+    return true
+end
+
+function get_state()
+    return state
+end
+
+function reset_state()
+    uninstall_callback_hooks()
+    uninstall_abort_hook()
+    fn_meta_cache = setmetatable({}, { __mode = "kv" })
+    bb_cb_wrappers = {}
+    bb_wrapped_marker = setmetatable({}, { __mode = "kv" })
+    bridge_api = {}
+
+    state.trace_enabled = false
+    state.started = false
+    state.start_ms = 0
+    state.peak_mem_kb = 0
+    state.first_mem_kb = 0
+    state.last_mem_kb = 0
+    state.mem_growth_kb_min = 0
+    state.game_roots_cached = false
+    state.game_roots = {}
+    state.intern_map = {}
+    state.intern_list = {}
+    state.intern_count = 0
+    state.ring_cursors = {}
+    state.events_ring = {}
+    state.decision_ring = {}
+    state.blocked_by_reason = {}
+    state.blocked_total = 0
+    state.exec_total = 0
+    state.blame_ring = {}
+    state.blame_counts_by_mod = {}
+    state.gui_event_ring = {}
+    state.lua_errors = {}
+    state.failover_events = {}
+    state.cvar_mutations = {}
+    state.mod_stats_by_src = {}
+    state.mod_stats_count = 0
+    state.frame_cb_seq = 0
+    state.sample_this_frame = false
+    state.last_frame_foreign_cb_us = 0
+    state.last_frame_gp_cb_us = 0
+    state.prev_crash_stitched = false
+    state.prev_crash_summary = ""
+    state.prev_crash_raw = ""
+    state.prev_crash_culprit = "none"
+    state.prev_crash_culprit_detail = ""
+    state.last_fatal = nil
+    state.in_fatal_flush = false
+    state.level_disable_input_calls = 0
+    state.last_disable_input_src = ""
+    state.lam2_started_ms = nil
+    state.last_report_path = ""
+    state.last_report_text = ""
+    state.last_verdict_preview = ""
+    state.custom_paths = nil
+    return true
+end
+
+function selftest()
+    local saved_cp = state.custom_paths
+    reset_state()
+    record_decision("Y", "WeaponSelect", "BLOCKED", "LAM2_RUNNING", "lam2", "dur=1500ms")
+    record_decision("A", "Interact", "EXEC", "NONE", "", "")
+    record_cvar_mutation("sens_multiple", "1.0", "0.5", "gp_aim")
+    local cv = audit_cvars()
+    local sec = build_lua_report_sections("selftest")
+    local unreached = get_unreached_summary()
+    local ok = (cv.unrestored_count == 1)
+        and (string.find(unreached, "unreached=1", 1, true) ~= nil)
+        and (string.find(sec, "[AUTO-VERDICT (LUA & MODS)]", 1, true) ~= nil)
+    reset_state()
+    state.custom_paths = saved_cp
+    return ok and "PASS" or "FAIL"
+end

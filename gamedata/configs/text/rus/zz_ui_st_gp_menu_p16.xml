@@ -7,6 +7,12 @@
 	<string id="st_gp_autosave">
 		<text>Автосохранение</text>
 	</string>
+	<string id="st_gp_daddy_save">
+		<text>Папочка сейв</text>
+	</string>
+	<string id="st_gp_mommy_save">
+		<text>Мамочка сейв</text>
+	</string>
 	<string id="st_gp_save_denied">
 		<text>Сохраняться можно только у костра или базы</text>
 	</string>

@@ -6,6 +6,9 @@
 	<string id="ui_gp_eng_talk_exit">
 		<text>Exit</text>
 	</string>
+	<string id="ui_gp_eng_talk_back">
+		<text>Back</text>
+	</string>
 	<string id="ui_gp_eng_talk_trade">
 		<text>Trade</text>
 	</string>
@@ -870,6 +873,30 @@
 	<string id="ui_gp_eng_wiz_footer2">
 		<text>[ESC] Return to Remapping Screen | Custom mappings are saved to $app_data_root$\gamepad\user_mappings.txt</text>
 	</string>
+	<string id="ui_gp_eng_wiz_lua_dev_fmt">
+		<text>Device: %s</text>
+	</string>
+	<string id="ui_gp_eng_wiz_lua_step_fmt">
+		<text>Step %d / %d: %s</text>
+	</string>
+	<string id="ui_gp_eng_wiz_optional_suffix">
+		<text> (optional)</text>
+	</string>
+	<string id="ui_gp_eng_wiz_capture_prompt_fmt">
+		<text>Press or deflect: %s  (Start=Save, Space=Skip, Backspace=Back, Esc=Cancel)</text>
+	</string>
+	<string id="ui_gp_eng_wiz_last_captured_fmt">
+		<text>Last captured: %s</text>
+	</string>
+	<string id="ui_gp_eng_wiz_btn_back">
+		<text>Back</text>
+	</string>
+	<string id="ui_gp_eng_wiz_btn_skip">
+		<text>Skip</text>
+	</string>
+	<string id="ui_gp_eng_wiz_btn_cancel">
+		<text>Cancel</text>
+	</string>
 	<string id="ui_gp_eng_osk_default_zone">
 		<text>Zone</text>
 	</string>
@@ -1150,7 +1177,7 @@
 		<text>%s (%s) | Cond.: %d%% %s | Weight: %.2f kg | %u RU</text>
 	</string>
 	<string id="ui_gp_eng_wid_card_cmp_item_fmt">
-		<text>Comparing vs Slot #%u: %s (%d%%)  [R3 - switch slot / 100%%]</text>
+		<text>Comparing vs Slot #%u: %s (%d%%)  [LS - 100%%  |  RS - side]</text>
 	</string>
 	<string id="ui_gp_eng_wid_card_slot_equipped">
 		<text>this item is equipped</text>
@@ -1272,6 +1299,9 @@
 	<string id="ui_gp_eng_osk_ftr_space">
 		<text>Space</text>
 	</string>
+	<string id="ui_gp_eng_osk_ftr_case">
+		<text>Shift</text>
+	</string>
 	<string id="ui_gp_eng_osk_ftr_lang">
 		<text>Lang</text>
 	</string>
@@ -1292,5 +1322,209 @@
 	</string>
 	<string id="ui_gp_eng_act_wheel_laser">
 		<text>Laser (wheel shortcut)</text>
+	</string>
+	<string id="ui_gp_cursor_hint_bar">
+		<text>[LS] Cursor   [A] LMB   [X] RMB   [RS] Scroll   [B / R3] Exit</text>
+	</string>
+	<string id="ui_gp_oth_input_source">
+		<text>Input mode</text>
+	</string>
+	<string id="ui_gp_oth_input_source_desc">
+		<text>Switch between keyboard/mouse and gamepad automatically, lock to gamepad only, or disable gamepad input.</text>
+	</string>
+	<string id="ui_gp_oth_src_auto">
+		<text>Automatic</text>
+	</string>
+	<string id="ui_gp_oth_src_pad_only">
+		<text>Gamepad only</text>
+	</string>
+	<string id="ui_gp_oth_src_kbm_only">
+		<text>Disable gamepad</text>
+	</string>
+	<string id="ui_gp_oth_pad_device">
+		<text>Controller</text>
+	</string>
+	<string id="ui_gp_oth_pad_device_desc">
+		<text>Connected active controller name.</text>
+	</string>
+	<string id="ui_gp_oth_pad_power">
+		<text>Battery</text>
+	</string>
+	<string id="ui_gp_oth_pad_power_desc">
+		<text>Battery charge level and power state of the active gamepad.</text>
+	</string>
+	<string id="ui_gp_oth_pwr_wired">
+		<text>Wired</text>
+	</string>
+	<string id="ui_gp_oth_pwr_charged">
+		<text>100% (Charged)</text>
+	</string>
+	<string id="ui_gp_oth_pwr_charging">
+		<text>Charging</text>
+	</string>
+	<string id="ui_gp_oth_pwr_battery">
+		<text>On battery</text>
+	</string>
+	<string id="ui_gp_oth_hold_x_reset">
+		<text>Hold X to reset</text>
+	</string>
+	<string id="ui_gp_opt_bounds_fmt">
+		<text>Valid range: %s</text>
+	</string>
+	<string id="ui_gp_eng_toast_equip_not_in_bag">
+		<text>Cannot equip: item is not in backpack</text>
+	</string>
+	<string id="ui_gp_eng_toast_arty_no_outfit">
+		<text>Cannot equip artifact: no outfit with containers</text>
+	</string>
+	<string id="ui_gp_eng_toast_arty_no_slots">
+		<text>Cannot equip artifact: outfit has no belt slots</text>
+	</string>
+	<string id="ui_gp_eng_toast_arty_belt_full_fmt">
+		<text>Cannot equip artifact: belt is full (%d/%d)</text>
+	</string>
+	<string id="ui_gp_eng_toast_helmet_blocked">
+		<text>Cannot equip helmet: current outfit blocks helmet slot</text>
+	</string>
+	<string id="ui_gp_eng_toast_backpack_blocked">
+		<text>Cannot equip backpack: outfit has an integrated backpack</text>
+	</string>
+	<string id="ui_gp_eng_toast_not_equippable">
+		<text>This item cannot be placed into an equipment slot</text>
+	</string>
+	<string id="ui_gp_eng_toast_stash_full_fmt">
+		<text>Stash full: %.1f + %.1f &gt; %.1f kg</text>
+	</string>
+	<string id="ui_gp_eng_toast_quest_item_locked">
+		<text>Cannot transfer a quest item</text>
+	</string>
+	<string id="ui_gp_eng_toast_not_tradable">
+		<text>Trader neither buys nor sells this item</text>
+	</string>
+	<string id="ui_gp_eng_toast_move_blocked">
+		<text>Transfer blocked</text>
+	</string>
+	<string id="ui_gp_eng_toast_use_blocked">
+		<text>Cannot use this item</text>
+	</string>
+	<string id="ui_gp_eng_toast_game_saved">
+		<text>Game saved</text>
+	</string>
+	<string id="ui_gp_eng_toast_autosave">
+		<text>Autosave</text>
+	</string>
+	<string id="ui_gp_eng_toast_daddy_save">
+		<text>Daddy save</text>
+	</string>
+	<string id="ui_gp_eng_toast_mommy_save">
+		<text>Mommy save</text>
+	</string>
+	<string id="ui_gp_eng_save_dialog_title">
+		<text>Save Game</text>
+	</string>
+	<string id="ui_gp_eng_save_overwrite_confirm">
+		<text>Overwrite existing save?</text>
+	</string>
+	<string id="ui_gp_eng_osk_act_cancel">
+		<text>Cancel (B)</text>
+	</string>
+	<string id="ui_gp_pda_lbl_tabs">
+		<text>Tabs</text>
+	</string>
+	<string id="ui_gp_pda_lbl_tasks">
+		<text>Tasks</text>
+	</string>
+	<string id="ui_gp_pda_lbl_center">
+		<text>Center</text>
+	</string>
+	<string id="ui_gp_pda_lbl_menu">
+		<text>Menu</text>
+	</string>
+	<string id="ui_gp_pda_lbl_menu_route">
+		<text>Menu / (hold) Route</text>
+	</string>
+	<string id="ui_gp_pda_lbl_hide_desc">
+		<text>Hide info</text>
+	</string>
+	<string id="ui_gp_pda_lbl_show_desc">
+		<text>Show info</text>
+	</string>
+	<string id="ui_gp_pda_lbl_filters">
+		<text>Filters</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_all">
+		<text>All shown</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_tasks">
+		<text>Tasks only</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_stashes">
+		<text>Stashes only</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_places">
+		<text>Key places &amp; NPCs</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_none">
+		<text>Empty map</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_short_tasks">
+		<text>Tasks</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_short_stashes">
+		<text>Stashes</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_short_places">
+		<text>Key</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_short_none">
+		<text>Empty</text>
+	</string>
+	<string id="ui_gp_pda_lbl_paw_missing">
+		<text>PAW waypoints mod not installed</text>
+	</string>
+	<string id="ui_gp_pda_lbl_wp_set">
+		<text>Route set</text>
+	</string>
+	<string id="ui_gp_pda_lbl_wp_moved">
+		<text>Route moved</text>
+	</string>
+	<string id="ui_gp_pda_lbl_wp_removed">
+		<text>Route removed</text>
+	</string>
+	<string id="ui_gp_pda_lbl_skills">
+		<text>Skills</text>
+	</string>
+	<string id="ui_gp_pda_lbl_warfare_map">
+		<text>Map</text>
+	</string>
+	<string id="st_gp_pda_logs_view_filters">
+		<text>News / (hold) Dialogs</text>
+	</string>
+	<string id="st_gp_pda_logs_date">
+		<text>Date</text>
+	</string>
+	<string id="ui_gp_pda_lbl_logs_view_filters">
+		<text>News / (hold) Dialogs</text>
+	</string>
+	<string id="ui_gp_pda_lbl_logs_date">
+		<text>Date</text>
+	</string>
+	<string id="st_gp_pda_task_pick_mark">
+		<text>Select / Marker</text>
+	</string>
+	<string id="st_gp_pda_task_hide_desc">
+		<text>Hide info</text>
+	</string>
+	<string id="st_gp_pda_task_show_desc">
+		<text>Show info</text>
+	</string>
+	<string id="ui_gp_pda_lbl_task_pick_mark">
+		<text>Select / Marker</text>
+	</string>
+	<string id="ui_gp_pda_lbl_task_hide_desc">
+		<text>Hide info</text>
+	</string>
+	<string id="ui_gp_pda_lbl_task_show_desc">
+		<text>Show info</text>
 	</string>
 </string_table>

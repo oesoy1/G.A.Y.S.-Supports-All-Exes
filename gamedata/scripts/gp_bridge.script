@@ -28,6 +28,24 @@ local source_listeners = {}
 local dyn_functors_dirty = true
 local flushing_dyn_functors = false
 
+local function is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function valid_obj_id(id)
+    if not is_finite_num(id) or id < 0 or id >= 65535 or math.floor(id) ~= id then
+        return nil
+    end
+    return id
+end
+
+local function safe_set_cursor_pos(x, y)
+    if not (SetCursorPosition and vector2) then return false end
+    if not (is_finite_num(x) and is_finite_num(y)) then return false end
+    local ok = pcall(SetCursorPosition, vector2():set(x, y))
+    return ok and true or false
+end
+
 -- D1.2b-N1: Register custom script callback name in dynamic_callbacks.lua intercepts table
 -- so RegisterScriptCallback("on_gamepad_source_changed", fn) works for any subscriber.
 if AddScriptCallback and not (axr_main and axr_main.intercepts and axr_main.intercepts["on_gamepad_source_changed"]) then
@@ -36,8 +54,9 @@ end
 
 -- D2.2 (D39): Ensure the "Gamepad" tab wrapper in ui_options_gamepad.script is installed
 -- even when Options is opened directly from the Main Menu before on_game_start().
-if ui_options_gamepad and ui_options_gamepad.on_xml_read then
-    pcall(ui_options_gamepad.on_xml_read)
+local _ok_uog, _uog = pcall(function() return ui_options_gamepad end)
+if _ok_uog and _uog and _uog.on_xml_read then
+    pcall(_uog.on_xml_read)
 end
 
 function register_source_listener(name, fn)
@@ -222,10 +241,10 @@ local DEFAULT_CONTEXT_BINDINGS = {
         { action = "Crouch",            spec = "button:B" },
         { action = "LowCrouch",         spec = "hold:B:300" },
         { action = "Sprint",            spec = "button:L3" },
-        { action = "MeleeQuick",        spec = "button:RB" },
-        { action = "KnifeDraw",         spec = "hold:RB:300" },
-        { action = "WeaponLower",       spec = "button:R3" },
-        { action = "Freelook",          spec = "chord:LB+B" },
+        { action = "MeleeQuick",        spec = "button:R3" },
+        { action = "KnifeDraw",         spec = "unbound" },
+        { action = "WeaponLower",       spec = "unbound" },
+        { action = "Freelook",          spec = "unbound" },
         { action = "Fire",              spec = "button:RT" },
         { action = "Aim",               spec = "button:LT" },
         { action = "ContextUseReload",  spec = "button:X" },
@@ -235,8 +254,10 @@ local DEFAULT_CONTEXT_BINDINGS = {
         { action = "NextWeapon",        spec = "button:Y" },
         { action = "WeaponSelect",      spec = "hold:Y:300" },
         { action = "QuickBoltOrSlot",   spec = "button:LB" },
-        { action = "WeaponWheel",       spec = "hold:LB:250" },
-        { action = "GrenadeQuick",      spec = "chord:LB+Y" },
+        { action = "WeaponWheel",       spec = "hold:LB:350" },
+        { action = "GrenadeQuick",      spec = "button:RB" },
+        { action = "ExoPower",          spec = "chord:LB+RB" },
+        { action = "DragObject",        spec = "unbound" },
         { action = "LeanLeft",          spec = "chord:LT+LB" },
         { action = "LeanRight",         spec = "chord:LT+RB" },
         { action = "TorchToggle",       spec = "button:DPadUp" },
@@ -253,8 +274,6 @@ local DEFAULT_CONTEXT_BINDINGS = {
         { action = "PdaFullToggle",     spec = "button:Back" },
         { action = "PdaFlat",           spec = "hold:Back:300" },
         { action = "TutorialPrompt",    spec = "chord:LB+Back" },
-        { action = "WheelMaskClean",    spec = "chord:LB+R3" },
-        { action = "WheelLaser",        spec = "chord:LB+DPadRight" },
     },
     MenuUI = {
         { action = "Menu",              spec = "button:Start" },
@@ -267,7 +286,6 @@ local DEFAULT_CONTEXT_BINDINGS = {
         { action = "PagePrev",          spec = "button:LT" },
         { action = "PageNext",          spec = "button:RT" },
         { action = "SwitchPanel",       spec = "button:Back" },
-        { action = "CancelQueue",       spec = "button:L3" },
         { action = "MouseCursor",       spec = "button:R3" },
     },
     MainMenu = {
@@ -357,7 +375,8 @@ function parse_binding_trigger_spec(spec_str)
         local ms_part = colon2 and rest:sub(colon2 + 1) or "300"
         local btn = normalize_binding_button(btn_part)
         if not btn then return nil end
-        local ms = math.floor(tonumber(trim_binding_str(ms_part)) or 300)
+        local raw_ms = tonumber(trim_binding_str(ms_part))
+        local ms = (raw_ms and raw_ms == raw_ms and raw_ms > -math.huge and raw_ms < math.huge) and math.floor(raw_ms) or 300
         if ms < 100 then ms = 100 end
         if ms > 2000 then ms = 2000 end
         return {
@@ -669,7 +688,6 @@ local MENU_BUTTON_DEFAULT_ACTION = {
     RT    = "PageNext",
     Back  = "SwitchPanel",
     Start = "Menu",
-    L3    = "CancelQueue",
     R3    = "MouseCursor",
 }
 
@@ -685,7 +703,6 @@ local MENU_ACTION_CANONICAL = {
     switchpanel = "SwitchPanel",
     panelswitch = "SwitchPanel",
     menu        = "Menu",
-    cancelqueue = "CancelQueue",
     mousecursor = "MouseCursor",
 }
 
@@ -806,11 +823,6 @@ function dispatch_menu_action(action_name, arg)
             return rw.exec_cycle_panel()
         end
         return inv_exec_switch_panel_view()
-    elseif act == "CancelQueue" then
-        if _G.gp_lifecycle and type(_G.gp_lifecycle.on_l3_cancel_queue) == "function" then
-            return _G.gp_lifecycle.on_l3_cancel_queue()
-        end
-        return nil
     elseif act == "MouseCursor" then
         if _G.gp_cursor and type(_G.gp_cursor.toggle_mouse_mode) == "function" then
             return _G.gp_cursor.toggle_mouse_mode("menu_action")
@@ -844,6 +856,13 @@ function on_input_source_changed(new_source_str, prev_source_str, reason_str, ti
     bridge_stats.source_switches = bridge_stats.source_switches + 1
     bridge_stats.last_source_reason = tostring(reason_str or "")
     bridge_stats.last_source_time_ms = tonumber(time_ms) or 0
+
+    if src == "gamepad" then
+        local fo = rawget(_G, "gp_failover")
+        if type(fo) == "table" and type(fo.on_input_source_restored) == "function" then
+            pcall(fo.on_input_source_restored, "gamepad")
+        end
+    end
 
     for k, fn in pairs(source_listeners) do
         if type(fn) == "function" then
@@ -946,7 +965,8 @@ function execute_focus_test_op(item_id, expected_section, action_dir, target_slo
         return "err:no_level_object_by_id"
     end
 
-    local obj = level.object_by_id(item_id)
+    local vid = valid_obj_id(item_id)
+    local obj = vid ~= nil and level.object_by_id(vid) or nil
     if not obj then
         return "err:object_not_found:" .. tostring(item_id)
     end
@@ -1034,6 +1054,7 @@ local lua_ctx_cache = {
     fdda_dis = false,
     sleep_info = false,
     sleep_dlg = false,
+    actor_dead = false,
     wheel_type = 0,
     placement_state = 0,
     modal_tag = "",
@@ -1073,33 +1094,41 @@ local function check_named_ui(name)
 end
 
 local function sample_radial_wheel_type()
-    if gp_weapon_select and gp_weapon_select.is_open() then return 1 end
+    local ws_mod = rawget(_G, "gp_weapon_select")
+    if ws_mod and ws_mod.is_open and ws_mod.is_open() then return 1 end
     -- 1: QuickAction_Haru (haru_quick_action_wheel_mcm.script -> UIHaruQAW)
-    if check_named_ui("UIHaruQAW") or (haru_quick_action_wheel_mcm and is_ui_shown_safe(haru_quick_action_wheel_mcm.GUI)) then
+    local haru_mod = rawget(_G, "haru_quick_action_wheel_mcm")
+    local fb_mod = rawget(_G, "gp_qaw_fallback")
+    if check_named_ui("UIHaruQAW") or (haru_mod and is_ui_shown_safe(haru_mod.GUI)) or (fb_mod and is_ui_shown_safe(fb_mod.GUI)) then
         return 1
     end
     -- 2: Interactive_Pie (arm.script -> UIRadialMenu)
-    if check_named_ui("UIRadialMenu") or (arm and is_ui_shown_safe(arm.GUI)) then
+    local arm_mod = rawget(_G, "arm")
+    if check_named_ui("UIRadialMenu") or (arm_mod and is_ui_shown_safe(arm_mod.GUI)) then
         return 2
     end
     -- 3: Camo_3DSS (z_3dss_camo_wheel.script -> UI3DSSCamoWheel)
-    if check_named_ui("UI3DSSCamoWheel") or (z_3dss_camo_wheel and is_ui_shown_safe(z_3dss_camo_wheel.GUI)) then
+    local camo_mod = rawget(_G, "z_3dss_camo_wheel")
+    if check_named_ui("UI3DSSCamoWheel") or (camo_mod and is_ui_shown_safe(camo_mod.GUI)) then
         return 3
     end
     -- 4: Ammo (item_weapon.script -> UIWheelAmmo)
-    if check_named_ui("UIWheelAmmo") or (item_weapon and is_ui_shown_safe(item_weapon.GUI)) then
+    local iw_mod = rawget(_G, "item_weapon")
+    if check_named_ui("UIWheelAmmo") or check_named_ui("UIWheelAmmoWuut") or (iw_mod and is_ui_shown_safe(iw_mod.GUI)) then
         return 4
     end
     -- 5: Companion_Flat (idiots_ui.script -> UIWheelCompanion)
-    if check_named_ui("UIWheelCompanion") or (idiots_ui and is_ui_shown_safe(idiots_ui.GUI)) then
+    local idiots_mod = rawget(_G, "idiots_ui")
+    if check_named_ui("UIWheelCompanion") or (idiots_mod and is_ui_shown_safe(idiots_mod.GUI)) then
         return 5
     end
     return 0
 end
 
 local function sample_placement_state()
-    if placeable_furniture and type(placeable_furniture.get_state) == "function" then
-        local ok, st = pcall(placeable_furniture.get_state)
+    local pf_mod = rawget(_G, "placeable_furniture")
+    if pf_mod and type(pf_mod.get_state) == "function" then
+        local ok, st = pcall(pf_mod.get_state)
         if ok and (st == 2 or st == 3 or st == 4) then
             return st
         end
@@ -1114,7 +1143,8 @@ local function sample_modal_tag()
     local stack = _G and _G._UI_stack
     local top_name = type(stack) == "table" and stack[#stack]
     -- PDA1: интерактивный КПК перехватывается gp_pda
-    local pda = _G and type(_G.gp_pda) == "table" and _G.gp_pda or nil
+    local pda_raw = _G and rawget(_G, "gp_pda") or nil
+    local pda = type(pda_raw) == "table" and pda_raw or nil
     if pda and type(pda.modal_tag) == "function" then
         local ok_p, ptag = pcall(pda.modal_tag)
         if ok_p and type(ptag) == "string" and ptag ~= "" then return ptag end
@@ -1166,14 +1196,19 @@ end
 
 function sync_context_hints(force)
     hook_start_menu()
-    local mcm_gui = ui_mcm and (ui_mcm.GUI or (gp_mcm and gp_mcm.is_mcm_available and gp_mcm.is_mcm_available() and gp_mcm.get_gui and gp_mcm.get_gui()) or (not (gp_mcm and gp_mcm.is_mcm_available and gp_mcm.is_mcm_available()) and ui_mcm.get_gui and ui_mcm.get_gui()))
+    local mcm_mod = rawget(_G, "ui_mcm")
+    local gmcm_mod = rawget(_G, "gp_mcm")
+    local mcm_gui = mcm_mod and (mcm_mod.GUI or (gmcm_mod and gmcm_mod.is_mcm_available and gmcm_mod.is_mcm_available() and gmcm_mod.get_gui and gmcm_mod.get_gui()) or (not (gmcm_mod and gmcm_mod.is_mcm_available and gmcm_mod.is_mcm_available()) and mcm_mod.get_gui and mcm_mod.get_gui()))
     local mcm_bind = (mcm_gui and mcm_gui.k_binder ~= nil) and true or false
-    local fdda_dis = (liz_fdda_input_manager and liz_fdda_input_manager.is_input_disabled == true) and true or false
-    if fdda_dis and lam2 and type(lam2.is_running) == "function" then
-        local ok_r, running = pcall(lam2.is_running)
-        local ae_busy = (actor_effects and tonumber(actor_effects.torch_anm_state) and tonumber(actor_effects.torch_anm_state) ~= 0) and true or false
+    local fdda_mod = rawget(_G, "liz_fdda_input_manager")
+    local fdda_dis = (fdda_mod and fdda_mod.is_input_disabled == true) and true or false
+    local lam2_mod = rawget(_G, "lam2")
+    if fdda_dis and lam2_mod and type(lam2_mod.is_running) == "function" then
+        local ok_r, running = pcall(lam2_mod.is_running)
+        local ae_mod = rawget(_G, "actor_effects")
+        local ae_busy = (ae_mod and tonumber(ae_mod.torch_anm_state) and tonumber(ae_mod.torch_anm_state) ~= 0) and true or false
         if ok_r and not running and not ae_busy then
-            liz_fdda_input_manager.is_input_disabled = false
+            fdda_mod.is_input_disabled = false
             fdda_dis = false
         end
     end
@@ -1184,7 +1219,17 @@ function sync_context_hints(force)
         sleep_info = (ok and res) and true or false
     end
 
-    local sleep_dlg = (check_named_ui("UISleep") or (ui_sleep_dialog and is_ui_shown_safe(ui_sleep_dialog.GUI))) and true or false
+    local actor_dead = false
+    if level and type(level.present) == "function" then
+        local ok_p, pres = pcall(level.present)
+        if ok_p and pres == true and db and db.actor and type(db.actor.alive) == "function" then
+            local ok_a, alive = pcall(db.actor.alive, db.actor)
+            actor_dead = (ok_a and alive == false) and true or false
+        end
+    end
+
+    local sleep_mod = rawget(_G, "ui_sleep_dialog")
+    local sleep_dlg = (check_named_ui("UISleep") or (sleep_mod and is_ui_shown_safe(sleep_mod.GUI))) and true or false
     local wheel_type = sample_radial_wheel_type()
     local placement_state = sample_placement_state()
     local modal_tag = sample_modal_tag()
@@ -1201,12 +1246,12 @@ function sync_context_hints(force)
                 dik_place = dp
             end
         end
-        if ui_mcm and type(ui_mcm.get) == "function" then
-            local ok_c, dc = pcall(ui_mcm.get, "aol_hf/controls/bind_collision")
+        if mcm_mod and type(mcm_mod.get) == "function" then
+            local ok_c, dc = pcall(mcm_mod.get, "aol_hf/controls/bind_collision")
             if ok_c and tonumber(dc) and tonumber(dc) > 0 then dik_collision = tonumber(dc) end
-            local ok_a, da = pcall(ui_mcm.get, "aol_hf/controls/bind_alignment")
+            local ok_a, da = pcall(mcm_mod.get, "aol_hf/controls/bind_alignment")
             if ok_a and tonumber(da) and tonumber(da) > 0 then dik_align = tonumber(da) end
-            local ok_m, dm = pcall(ui_mcm.get, "aol_hf/controls/bind_place_mode")
+            local ok_m, dm = pcall(mcm_mod.get, "aol_hf/controls/bind_place_mode")
             if ok_m and tonumber(dm) and tonumber(dm) > 0 then dik_controls = tonumber(dm) end
         end
     end
@@ -1222,6 +1267,7 @@ function sync_context_hints(force)
         or (fdda_dis ~= lua_ctx_cache.fdda_dis)
         or (sleep_info ~= lua_ctx_cache.sleep_info)
         or (sleep_dlg ~= lua_ctx_cache.sleep_dlg)
+        or (actor_dead ~= lua_ctx_cache.actor_dead)
         or (wheel_type ~= lua_ctx_cache.wheel_type)
         or (placement_state ~= lua_ctx_cache.placement_state)
         or (modal_tag ~= lua_ctx_cache.modal_tag)
@@ -1242,6 +1288,7 @@ function sync_context_hints(force)
         lua_ctx_cache.fdda_dis = fdda_dis
         lua_ctx_cache.sleep_info = sleep_info
         lua_ctx_cache.sleep_dlg = sleep_dlg
+        lua_ctx_cache.actor_dead = actor_dead
         lua_ctx_cache.wheel_type = wheel_type
         lua_ctx_cache.placement_state = placement_state
         lua_ctx_cache.modal_tag = modal_tag
@@ -1291,10 +1338,17 @@ local function on_before_key_press_observer(key, bind, dis, flags)
     sync_context_hints(false)
 end
 
+local cq_cache = nil
+
+function invalidate_cursor_query_cache()
+    cq_cache = nil
+end
+
 local function on_gui_change(name)
     if flushing_dyn_functors then
         return
     end
+    invalidate_cursor_query_cache()
     if name == "UIInventory" then
         dyn_functors_dirty = false
         if ensure_fg2_cc_hooks and ui_inventory and ui_inventory.GUI then
@@ -1314,8 +1368,13 @@ local function on_option_change_observer()
     dyn_functors_dirty = true
 end
 
+local txn_state
+
 local function on_actor_update()
     sync_context_hints(false)
+    if txn_state and next(txn_state.pending_b_by_id) ~= nil then
+        txn_step_timeouts()
+    end
 end
 
 -- F1.1: StableItemID {session_gen, object_id, instance_gen} helpers for Lua transactions
@@ -1365,20 +1424,44 @@ end
 -- FG.1: Virtual Cursor Magnet, Soft Snap, D-Pad Cell Jump & Scroll Preparation
 -- ============================================================================
 
+local _scratch_frect = nil
+local _scratch_frect_ctor = nil
+local _scratch_busy = false
+
 local function get_widget_rect_safe(wnd)
     if not wnd then return nil end
     if wnd.IsShown then
         local ok_s, shown = pcall(wnd.IsShown, wnd)
         if not ok_s or not shown then return nil end
     end
-    if Frect and wnd.GetAbsoluteRect then
-        local rect = Frect()
+    local frect_ctor = Frect
+    if frect_ctor and wnd.GetAbsoluteRect then
+        local rect
+        local own_scratch = false
+        if not _scratch_busy then
+            if _scratch_frect == nil or _scratch_frect_ctor ~= frect_ctor then
+                _scratch_frect_ctor = frect_ctor
+                _scratch_frect = frect_ctor()
+            end
+            rect = _scratch_frect
+            _scratch_busy = true
+            own_scratch = true
+        else
+            rect = frect_ctor()
+        end
         local ok_r = pcall(wnd.GetAbsoluteRect, wnd, rect)
-        if ok_r and rect and rect.x1 and rect.x2 and rect.y1 and rect.y2 then
-            local w = rect.x2 - rect.x1
-            local h = rect.y2 - rect.y1
+        local rx1, ry1, rx2, ry2
+        if ok_r and rect then
+            rx1, ry1, rx2, ry2 = rect.x1, rect.y1, rect.x2, rect.y2
+        end
+        if own_scratch then
+            _scratch_busy = false
+        end
+        if ok_r and is_finite_num(rx1) and is_finite_num(rx2) and is_finite_num(ry1) and is_finite_num(ry2) then
+            local w = rx2 - rx1
+            local h = ry2 - ry1
             if w > 1 and h > 1 then
-                return rect.x1, rect.y1, rect.x2, rect.y2, (rect.x1 + rect.x2) * 0.5, (rect.y1 + rect.y2) * 0.5, w, h
+                return rx1, ry1, rx2, ry2, (rx1 + rx2) * 0.5, (ry1 + ry2) * 0.5, w, h
             end
         end
     end
@@ -1469,6 +1552,11 @@ end
 
 -- Движок: рамка вместо курсора и прыжки левого стика в инвентаре (cvar gp_inv_focus_frame)
 function inv_focus_frame_active()
+    local sheet = item_sheet_gui()
+    if sheet then
+        local m = rawget(_G, "gp_inv_rework")
+        return m and m.ENABLED == true and type(m.sheet_focus) == "function" or false
+    end
     -- PDA1: КПК проверяется первым (на карте в режиме «ока» возвращает false)
     local pda = pda_mod()
     if pda and type(pda.is_active) == "function" and pda.is_active() == true then
@@ -1484,9 +1572,7 @@ end
 -- Движок: правый стик сначала прокручивает описание предмета (true = прокрутка съедена)
 -- INV-REWORK-4: engine, every frame while the right stick is tilted: smooth description scroll
 -- (y > 0 = stick down, dt in ms); true = consumed, the engine skips its wheel steps
--- INV-REWORK-16 (p.6, Misha 2026-11-12): item details window (ui_itm_details.UIItemSheet, opened by
--- "podrobno" in the item menu) over the inventory: the engine locks the cursor (cursor_locked ->
--- no LS/D-pad/A, no cursor drawn), RS scrolls its scroll view smoothly, B closes it (Esc, engine kQUIT).
+-- UIItemSheet owns its focus and scrolling while the virtual mouse cursor is locked.
 SHEET_SCROLL_SPEED = 420
 sheet_scroll_state = {}
 
@@ -1518,14 +1604,30 @@ function cursor_hidden()
     return false
 end
 
--- INV-REWORK-17 (p.4, Misha 2026-11-12): buttons in the item details window. Engine
--- StepItemSheetButtons asks on press of LB/RB/Y/A/B; true = consumed. B false = close (Esc).
+-- The caller closes the root sheet outside its current UI update.
 function sheet_button(name)
     local sheet = item_sheet_gui()
-    local m = _G.gp_inv_rework -- not rw_mod(): is_active() is false while the sheet is open
+    local m = rawget(_G, "gp_inv_rework")
     if not (sheet and type(m) == "table" and m.sheet_button) then return false end
-    local ok, res = pcall(m.sheet_button, sheet, tostring(name))
-    return ok and res == true
+    return m.sheet_button(sheet, tostring(name))
+end
+
+local function sheet_focus_reply(sheet)
+    local m = rawget(_G, "gp_inv_rework")
+    if type(m) ~= "table" or type(m.sheet_focus) ~= "function" then return "hit:0" end
+    local r, kind = m.sheet_focus(sheet)
+    if not r then return "hit:0" end
+    return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=%s",
+        (r.x1 + r.x2) * 0.5, (r.y1 + r.y2) * 0.5, r.x2 - r.x1, r.y2 - r.y1, kind)
+end
+
+local function sheet_snap_reply(sheet, dir)
+    local m = rawget(_G, "gp_inv_rework")
+    if type(m) ~= "table" or type(m.sheet_step) ~= "function" then return "snap:0" end
+    local r, kind = m.sheet_step(sheet, dir)
+    if not r then return "snap:0" end
+    return string.format("snap:1;cx=%.1f;cy=%.1f;kind=%s",
+        (r.x1 + r.x2) * 0.5, (r.y1 + r.y2) * 0.5, kind)
 end
 
 function sheet_scroll(sheet, y, dt)
@@ -1553,13 +1655,33 @@ function sheet_scroll(sheet, y, dt)
     return true
 end
 
+local function notify_ui_rs_used()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.notify_ui_rs_used) == "function" then
+        pcall(ub.notify_ui_rs_used)
+    end
+end
+
 function cursor_rs_analog(y, dt)
+    local sheet = item_sheet_gui()
+    if sheet then
+        local m = rawget(_G, "gp_inv_rework")
+        if type(m) == "table" and type(m.sheet_info_scroll) == "function" then
+            if m.sheet_info_scroll(sheet, y, dt) then
+                notify_ui_rs_used()
+                return true
+            end
+        end
+        if sheet_scroll(sheet, y, dt) then
+            notify_ui_rs_used()
+            return true
+        end
+        return false
+    end
     local pda = pda_mod()
     if pda and type(pda.is_active) == "function" and pda.is_active() == true then
         return pda_call("rs_analog", y, dt) and true or false
     end
-    local sheet = item_sheet_gui()
-    if sheet then return sheet_scroll(sheet, y, dt) end
     local ws = workshop_mod()
     if ws and ws.current and ws.current() ~= nil then
         return workshop_call("rs_analog", y, dt) and true or false
@@ -1603,25 +1725,173 @@ end
 
 function equ_frame_rect(bag, ci, x1, y1, x2, y2, cc, idx)
     if bag == "actor_equ" then
-        local px1, py1, px2, py2 = equ_plate_rect(cc, idx)
-        if px1 then return px1, py1, px2, py2 end
+        local use_plates = true
+        local dev = type(_G.device) == "function" and _G.device() or nil
+        local w = dev and tonumber(dev.width) or 0
+        local h = dev and tonumber(dev.height) or 0
+        if w > 0 and h > 0 and (w / h) <= 1.38 then
+            use_plates = false
+        end
+        local fp_mod = _G.gp_ui_fingerprint
+        local gui = _G.ui_inventory and _G.ui_inventory.GUI
+        if use_plates and fp_mod and type(fp_mod.resolve_screen_profile) == "function" and gui ~= nil then
+            local ok_p, prof = pcall(fp_mod.resolve_screen_profile, "inventory", gui)
+            if ok_p and type(prof) == "table" and prof.has_evidence then
+                local mode = prof.spec and prof.spec.slot_rect_mode
+                if (prof.tier or 1) >= 2 or mode == "live_cell_bounds" then
+                    use_plates = false
+                end
+            end
+        end
+        if use_plates then
+            local px1, py1, px2, py2 = equ_plate_rect(cc, idx)
+            if px1 then return px1, py1, px2, py2 end
+        end
     end
     if bag ~= "actor_equ" or not (ci and ci.bar) then return x1, y1, x2, y2 end
+    if type(ci.bar.IsShown) == "function" then
+        local ok_s, sh = pcall(ci.bar.IsShown, ci.bar)
+        if ok_s and sh == false then return x1, y1, x2, y2 end
+    end
     local bx1, by1, bx2, by2 = get_widget_rect_safe(ci.bar)
     if not bx1 then return x1, y1, x2, y2 end
+    local dx = math.max(0, bx1 - x2, x1 - bx2)
+    local dy = math.max(0, by1 - y2, y1 - by2)
+    if dx > 8.0 or dy > 8.0 then return x1, y1, x2, y2 end
     return math.min(x1, bx1), math.min(y1, by1), math.max(x2, bx2), math.max(y2, by2)
+end
+
+local function get_cc_scroll_pos_fast(cc)
+    if not cc then return 0 end
+    if type(cc.scroll_pos) == "number" then return cc.scroll_pos end
+    if type(cc.Scroll_GetPos) == "function" then
+        local ok, p = pcall(cc.Scroll_GetPos, cc)
+        if ok and type(p) == "number" then return p end
+    end
+    if cc.scroll and type(cc.scroll.GetCurrentScrollPos) == "function" then
+        local ok, p = pcall(cc.scroll.GetCurrentScrollPos, cc.scroll)
+        if ok and type(p) == "number" then return p end
+    end
+    return 0
+end
+
+local function cq_none_state(gui, rw_q, picker_shown)
+    local rw_st = rw_q and rw_q.state
+    if type(rw_st) == "table" and (rw_st.sort_focus or rw_st.ret_tool or rw_st.dis_return or rw_st.dis_avoid_fav) then
+        return false, nil
+    end
+    if rw_q and type(rw_q.qty_dlg_shown) == "function" then
+        local ok_qd, qd = pcall(rw_q.qty_dlg_shown)
+        if ok_qd and qd then return false, nil end
+    end
+    if rw_q and type(rw_q.msg_box_shown) == "function" then
+        local ok_mb, mb = pcall(rw_q.msg_box_shown, gui)
+        if ok_mb and mb then return false, nil end
+    end
+    if is_ui_shown_safe(gui.message_box) or is_ui_shown_safe(gui.message_box_up) then
+        return false, nil
+    end
+    if type(gui.CC) ~= "table" then
+        return true, picker_shown and "p1" or "p0"
+    end
+    local parts = { picker_shown and "p1" or "p0" }
+    for bag_name, cc in pairs(gui.CC) do
+        if cc and is_ui_shown_safe(cc) then
+            if cc.deferred == true then
+                return false, nil
+            end
+            parts[#parts + 1] = string.format("%s:%d:%d:%.1f:%d",
+                tostring(bag_name),
+                tonumber(cc._gp_hl_ver) or 0,
+                type(cc.cell) == "table" and #cc.cell or 0,
+                get_cc_scroll_pos_fast(cc),
+                (type(cc.indx_id) == "table" and next(cc.indx_id) ~= nil) and 1 or 0)
+        end
+    end
+    table.sort(parts)
+    return true, table.concat(parts, "|")
+end
+
+local function try_match_cell(gui, rw_q, rw_panel, rw_pick, picker_shown, cx, cy, bag_name, cc, ci_idx, ci)
+    local cell_active = (cc.manual == true) or (ci and (ci.ID ~= nil or ci.section ~= nil))
+    if not (ci and cell_active and (cc.manual == true or is_ui_shown_safe(ci))) then
+        return nil
+    end
+    if cc.IsCellVisible then
+        local ok_v, v = pcall(cc.IsCellVisible, cc, ci)
+        if not (ok_v and v == true) then return nil end
+    end
+    if not ci.cell then return nil end
+    local x1, y1, x2, y2 = get_widget_rect_safe(ci.cell)
+    if not (x1 and cx >= x1 and cx <= x2 and cy >= y1 and cy <= y2) then
+        return nil
+    end
+    if not rw_allow("cell", bag_name, cc, ci) then
+        return nil
+    end
+    if rw_q and rw_q.on_sort_cell_focus then rw_q.on_sort_cell_focus(gui, bag_name) end
+    local fx1, fy1, fx2, fy2 = equ_frame_rect(bag_name, ci, x1, y1, x2, y2, cc, ci_idx)
+    local mx, my, w, h = (fx1 + fx2) * 0.5, (fy1 + fy2) * 0.5, fx2 - fx1, fy2 - fy1
+    local reply = string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=cell", mx, my, w, h)
+    cq_cache = {
+        kind = "cell",
+        gui = gui,
+        mode = gui.mode,
+        cx = cx,
+        cy = cy,
+        rw = rw_q,
+        panel = rw_panel,
+        pick = rw_pick,
+        picker_shown = picker_shown,
+        bag = bag_name,
+        cc = cc,
+        idx = ci_idx,
+        ci = ci,
+        item_id = ci.ID,
+        item_sec = ci.section,
+        scroll_pos = get_cc_scroll_pos_fast(cc),
+        rx1 = x1,
+        ry1 = y1,
+        rx2 = x2,
+        ry2 = y2,
+        fx1 = fx1,
+        fy1 = fy1,
+        fx2 = fx2,
+        fy2 = fy2,
+        reply = reply,
+    }
+    return reply
+end
+
+local function probe_cc_at(gui, rw_q, rw_panel, rw_pick, picker_shown, cx, cy, bag_name, cc)
+    if not (cc and is_ui_shown_safe(cc) and type(cc.cell) == "table") then
+        return nil
+    end
+    local sx1, sy1, sx2, sy2 = nil, nil, nil, nil
+    if cc.scroll then
+        sx1, sy1, sx2, sy2 = get_widget_rect_safe(cc.scroll)
+    end
+    if not sx1 or (cx >= sx1 and cx <= sx2 and cy >= sy1 and cy <= sy2) then
+        for ci_idx, ci in pairs(cc.cell) do
+            local hit_str = try_match_cell(gui, rw_q, rw_panel, rw_pick, picker_shown, cx, cy, bag_name, cc, ci_idx, ci)
+            if hit_str then return hit_str end
+        end
+    end
+    return nil
 end
 
 function cursor_query_target(x, y)
     local cx = tonumber(x) or 0
     local cy = tonumber(y) or 0
+    local sheet = item_sheet_gui()
+    if sheet then return sheet_focus_reply(sheet) end
     local pda_hit = pda_call("query", cx, cy)
     if type(pda_hit) == "string" then return pda_hit end
-    if item_sheet_gui() then return "hit:0" end
     local ws_hit = workshop_call("query", cx, cy)
     if type(ws_hit) == "string" then return ws_hit end
     local gui = ui_inventory and ui_inventory.GUI
     if not gui or not is_ui_shown_safe(gui) then
+        invalidate_cursor_query_cache()
         if _G.gp_screens and _G.gp_screens.cursor_query_target then
             local ok_q, _, q_t = pcall(_G.gp_screens.cursor_query_target, cx, cy)
             if ok_q and type(q_t) == "table" and q_t.cx and q_t.cy then
@@ -1636,16 +1906,6 @@ function cursor_query_target(x, y)
 
     -- 1. Open context menu (properties list_box) or W4-TECH-SYS modal buttons have highest priority
     local rw_q = rw_mod()
-    if rw_q and type(rw_q.wpn_dlg_query) == "function" then
-        local wq = rw_q.wpn_dlg_query(cx, cy)
-        if wq then
-            local x1, y1, w, h = wq:match("^1;([%-%d%.]+),([%-%d%.]+),([%-%d%.]+),([%-%d%.]+);kind=btn")
-            if x1 then
-                local nx, ny, nw, nh = tonumber(x1), tonumber(y1), tonumber(w), tonumber(h)
-                return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=btn", nx + nw * 0.5, ny + nh * 0.5, nw, nh)
-            end
-        end
-    end
     local props = (rw_q and type(rw_q.active_custom_props) == "function" and rw_q.active_custom_props()) or gui.item_props
     if props and is_ui_shown_safe(props) and props.list_box then
         local lb = props.list_box
@@ -1665,73 +1925,199 @@ function cursor_query_target(x, y)
         return "hit:0"
     end
 
-    -- 2. Cell containers (occupied cells + equipment/quick slots)
-    if type(gui.CC) == "table" then
-        for bag_name, cc in pairs(gui.CC) do
-            if cc and is_ui_shown_safe(cc) and type(cc.cell) == "table" then
-                local sx1, sy1, sx2, sy2 = nil, nil, nil, nil
-                if cc.scroll then
-                    sx1, sy1, sx2, sy2 = get_widget_rect_safe(cc.scroll)
-                end
-                if not sx1 or (cx >= sx1 and cx <= sx2 and cy >= sy1 and cy <= sy2) then
-                    for ci_idx, ci in pairs(cc.cell) do
-                        local cell_active = (cc.manual == true) or (ci and (ci.ID ~= nil or ci.section ~= nil))
-                        if ci and cell_active and (cc.manual == true or is_ui_shown_safe(ci)) then
-                            local vis = true
-                            if cc.IsCellVisible then
-                                local ok_v, v = pcall(cc.IsCellVisible, cc, ci)
-                                vis = (ok_v and v == true)
-                            end
-                            if vis and ci.cell and rw_allow("cell", bag_name, cc, ci) then
-                                local x1, y1, x2, y2, mx, my, w, h = get_widget_rect_safe(ci.cell)
-                                if x1 and cx >= x1 and cx <= x2 and cy >= y1 and cy <= y2 then
-                                    x1, y1, x2, y2 = equ_frame_rect(bag_name, ci, x1, y1, x2, y2, cc, ci_idx)
-                                    mx, my, w, h = (x1 + x2) * 0.5, (y1 + y2) * 0.5, x2 - x1, y2 - y1
-                                    return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=cell", mx, my, w, h)
+    local rw_panel = rw_q and rw_q.state and rw_q.state.panel or nil
+    local rw_pick = rw_q and rw_q.state and rw_q.state.pick or nil
+    local picker_shown = (type(gui.CC) == "table" and gui.CC.picker and is_ui_shown_safe(gui.CC.picker)) and true or false
+    local now_ms = time_global and time_global() or 0
+
+    local c = cq_cache
+    if c and c.gui == gui and c.mode == gui.mode and c.cx == cx and c.cy == cy
+        and c.rw == rw_q and c.panel == rw_panel and c.pick == rw_pick
+        and c.picker_shown == picker_shown then
+        if c.kind == "cell" then
+            local cc = type(gui.CC) == "table" and gui.CC[c.bag]
+            if cc == c.cc and is_ui_shown_safe(cc)
+                and get_cc_scroll_pos_fast(cc) == c.scroll_pos
+                and type(cc.cell) == "table" and cc.cell[c.idx] == c.ci then
+                local ci = c.ci
+                local cell_active = (cc.manual == true) or (ci and (ci.ID ~= nil or ci.section ~= nil))
+                if cell_active and ci.ID == c.item_id and ci.section == c.item_sec
+                    and (cc.manual == true or is_ui_shown_safe(ci)) then
+                    local vis = true
+                    if cc.IsCellVisible then
+                        local ok_v, v = pcall(cc.IsCellVisible, cc, ci)
+                        vis = (ok_v and v == true)
+                    end
+                    if vis and ci.cell then
+                        local x1, y1, x2, y2 = get_widget_rect_safe(ci.cell)
+                        if x1 == c.rx1 and y1 == c.ry1 and x2 == c.rx2 and y2 == c.ry2
+                            and cx >= x1 and cx <= x2 and cy >= y1 and cy <= y2
+                            and rw_allow("cell", c.bag, cc, ci) then
+                            if c.bag == "actor_equ" then
+                                local fx1, fy1, fx2, fy2 = equ_frame_rect(c.bag, ci, x1, y1, x2, y2, cc, c.idx)
+                                if fx1 ~= c.fx1 or fy1 ~= c.fy1 or fx2 ~= c.fx2 or fy2 ~= c.fy2 then
+                                    c.fx1, c.fy1, c.fx2, c.fy2 = fx1, fy1, fx2, fy2
+                                    c.reply = string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=cell",
+                                        (fx1 + fx2) * 0.5, (fy1 + fy2) * 0.5, fx2 - fx1, fy2 - fy1)
                                 end
                             end
+                            if rw_q and rw_q.on_sort_cell_focus then rw_q.on_sort_cell_focus(gui, c.bag) end
+                            return c.reply
                         end
                     end
                 end
+            end
+        elseif c.kind == "sort" or c.kind == "upgr" or c.kind == "btn" then
+            local wnd = c.wnd
+            local live_ok = false
+            if wnd then
+                if c.kind == "sort" then
+                    live_ok = (type(gui.sort_btn) == "table" and rawequal(gui.sort_btn[c.key], wnd))
+                elseif c.kind == "upgr" then
+                    local node = type(gui.upx) == "table" and gui.upx[c.key] or nil
+                    live_ok = (node ~= nil and rawequal(node.btn, wnd) and (not node.base or is_ui_shown_safe(node.base)))
+                elseif c.kind == "btn" then
+                    live_ok = (c.key == 1 and rawequal(gui.npc_up_repair, wnd))
+                end
+            end
+            if live_ok then
+                local x1, y1, x2, y2 = get_widget_rect_safe(wnd)
+                if x1 == c.rx1 and y1 == c.ry1 and x2 == c.rx2 and y2 == c.ry2
+                    and cx >= x1 and cx <= x2 and cy >= y1 and cy <= y2
+                    and rw_allow(c.kind, nil, nil, nil, c.kind ~= "sort" and wnd or nil) then
+                    if c.kind == "btn" and rw_q and rw_q.plate_btn_visual_rect then
+                        local vx1, vy1, vx2, vy2 = rw_q.plate_btn_visual_rect(gui, wnd, x1, y1, x2, y2)
+                        if vx1 ~= c.fx1 or vy1 ~= c.fy1 or vx2 ~= c.fx2 or vy2 ~= c.fy2 then
+                            c.fx1, c.fy1, c.fx2, c.fy2 = vx1, vy1, vx2, vy2
+                            c.reply = string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=btn",
+                                (vx1 + vx2) * 0.5, (vy1 + vy2) * 0.5, vx2 - vx1, vy2 - vy1)
+                        end
+                    end
+                    return c.reply
+                end
+            end
+        elseif c.kind == "stat" then
+            if rw_q and rw_allow("stat") and cx >= c.fx1 and cx <= c.fx2 and cy >= c.fy1 and cy <= c.fy2 then
+                local stat_ok = true
+                if c.wnd then
+                    if c.wnd_from_gui_stat then
+                        local st_e = type(gui.stat) == "table" and gui.stat[c.stat_name] or nil
+                        stat_ok = (type(st_e) == "table" and rawequal(st_e.base, c.wnd))
+                    end
+                    if stat_ok then
+                        local x1, y1, x2, y2 = get_widget_rect_safe(c.wnd)
+                        stat_ok = (x1 == c.rx1 and y1 == c.ry1 and x2 == c.rx2 and y2 == c.ry2)
+                    end
+                elseif type(rw_q.stat_at) == "function" then
+                    local st = rw_q.stat_at(gui, cx, cy)
+                    stat_ok = (st ~= nil and st.name == c.stat_name
+                        and (st.mx - st.w * 0.5) == c.fx1 and (st.my - st.h * 0.5) == c.fy1
+                        and (st.mx + st.w * 0.5) == c.fx2 and (st.my + st.h * 0.5) == c.fy2)
+                end
+                if stat_ok then
+                    if type(rw_q.state) == "table" and c.stat_name ~= nil then
+                        rw_q.state.last_stat = c.stat_name
+                    end
+                    return c.reply
+                end
+            end
+        elseif c.kind == "none" then
+            if now_ms > c.t_ms and (now_ms - c.t_ms) < 80 then
+                local none_ok, bags_sig = cq_none_state(gui, rw_q, picker_shown)
+                if none_ok and bags_sig == c.bags_sig then
+                    return c.reply
+                end
+            end
+        end
+        cq_cache = nil
+    end
+
+    -- 2. Cell containers (occupied cells + equipment/quick slots); picker always preempts underlying bags
+    if type(gui.CC) == "table" then
+        if picker_shown then
+            local hit_str = probe_cc_at(gui, rw_q, rw_panel, rw_pick, picker_shown, cx, cy, "picker", gui.CC.picker)
+            if hit_str then return hit_str end
+        end
+        local hv = gui.hover
+        if type(hv) == "table" and hv.bag and hv.idx and (not picker_shown) then
+            local hcc = gui.CC[hv.bag]
+            if hcc and is_ui_shown_safe(hcc) and type(hcc.cell) == "table" then
+                local hci = hcc.cell[hv.idx]
+                if hci then
+                    local sx1, sy1, sx2, sy2 = nil, nil, nil, nil
+                    if hcc.scroll then
+                        sx1, sy1, sx2, sy2 = get_widget_rect_safe(hcc.scroll)
+                    end
+                    if not sx1 or (cx >= sx1 and cx <= sx2 and cy >= sy1 and cy <= sy2) then
+                        local hit_str = try_match_cell(gui, rw_q, rw_panel, rw_pick, picker_shown, cx, cy, hv.bag, hcc, hv.idx, hci)
+                        if hit_str then return hit_str end
+                    end
+                end
+            end
+        end
+        for bag_name, cc in pairs(gui.CC) do
+            if bag_name ~= "picker" then
+                local hit_str = probe_cc_at(gui, rw_q, rw_panel, rw_pick, picker_shown, cx, cy, bag_name, cc)
+                if hit_str then return hit_str end
             end
         end
     end
 
     -- 3. Sort buttons (tab bar); INV-REWORK-1: не цели при геймпаде
     if type(gui.sort_btn) == "table" and rw_allow("sort") then
-        for _, btn in pairs(gui.sort_btn) do
+        for k, btn in pairs(gui.sort_btn) do
             local x1, y1, x2, y2, mx, my, w, h = get_widget_rect_safe(btn)
             if x1 and cx >= x1 and cx <= x2 and cy >= y1 and cy <= y2 then
-                return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=sort", mx, my, w, h)
+                local reply = string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=sort", mx, my, w, h)
+                cq_cache = {
+                    kind = "sort", gui = gui, mode = gui.mode, cx = cx, cy = cy,
+                    rw = rw_q, panel = rw_panel, pick = rw_pick, picker_shown = picker_shown,
+                    key = k, wnd = btn, rx1 = x1, ry1 = y1, rx2 = x2, ry2 = y2, reply = reply,
+                }
+                return reply
             end
         end
     end
 
     -- 4. Upgrade / repair nodes (when upgrade mode is open)
     if type(gui.upx) == "table" and rw_allow("upgr") then
-        for _, node in pairs(gui.upx) do
+        for k, node in pairs(gui.upx) do
             local btn = node and node.btn
-            local x1, y1, x2, y2, mx, my, w, h = get_widget_rect_safe(btn)
-            if x1 and cx >= x1 and cx <= x2 and cy >= y1 and cy <= y2 and rw_allow("upgr", nil, nil, nil, btn) then
-                return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=upgr", mx, my, w, h)
+            if btn and (not node.base or is_ui_shown_safe(node.base)) then
+                local x1, y1, x2, y2, mx, my, w, h = get_widget_rect_safe(btn)
+                if x1 and cx >= x1 and cx <= x2 and cy >= y1 and cy <= y2 and rw_allow("upgr", nil, nil, nil, btn) then
+                    local reply = string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=upgr", mx, my, w, h)
+                    cq_cache = {
+                        kind = "upgr", gui = gui, mode = gui.mode, cx = cx, cy = cy,
+                        rw = rw_q, panel = rw_panel, pick = rw_pick, picker_shown = picker_shown,
+                        key = k, wnd = btn, rx1 = x1, ry1 = y1, rx2 = x2, ry2 = y2, reply = reply,
+                    }
+                    return reply
+                end
             end
         end
     end
 
-    -- 5. Action buttons (Put All, Take All, Trade Buy/Sell, Repair, Stash Rename)
-    local action_btns = {
-        gui.player_putall,
-        gui.npc_takeall,
-        gui.player_trade_sell,
-        gui.npc_trade_buy,
-        gui.npc_up_repair,
-        gui._gp_stash_rename_btn,
-    }
-    for i = 1, 6 do
+    -- 5. Action buttons with directional focus (Repair)
+    local action_btns = { gui.npc_up_repair }
+    local rw_b = rw_mod()
+    for i = 1, 1 do
         local btn = action_btns[i]
         local x1, y1, x2, y2, mx, my, w, h = get_widget_rect_safe(btn)
         if x1 and cx >= x1 and cx <= x2 and cy >= y1 and cy <= y2 and rw_allow("btn", nil, nil, nil, btn) then
-            return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=btn", mx, my, w, h)
+            local rx1, ry1, rx2, ry2 = x1, y1, x2, y2
+            if rw_b and rw_b.plate_btn_visual_rect then
+                x1, y1, x2, y2 = rw_b.plate_btn_visual_rect(gui, btn, x1, y1, x2, y2)
+                mx, my, w, h = (x1 + x2) * 0.5, (y1 + y2) * 0.5, x2 - x1, y2 - y1
+            end
+            local reply = string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=btn", mx, my, w, h)
+            cq_cache = {
+                kind = "btn", gui = gui, mode = gui.mode, cx = cx, cy = cy,
+                rw = rw_q, panel = rw_panel, pick = rw_pick, picker_shown = picker_shown,
+                key = i, wnd = btn, rx1 = rx1, ry1 = ry1, rx2 = rx2, ry2 = ry2,
+                fx1 = x1, fy1 = y1, fx2 = x2, fy2 = y2, reply = reply,
+            }
+            return reply
         end
     end
 
@@ -1740,7 +2126,28 @@ function cursor_query_target(x, y)
     if rw and rw_allow("stat") then
         local st = rw.stat_at(gui, cx, cy)
         if st then
-            return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=stat", st.mx, st.my, st.w, st.h)
+            local reply = string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=stat", st.mx, st.my, st.w, st.h)
+            local stat_wnd = st.wnd
+            local from_gui_stat = false
+            if not stat_wnd and type(gui.stat) == "table" and st.name ~= nil and type(gui.stat[st.name]) == "table" then
+                stat_wnd = gui.stat[st.name].base
+                from_gui_stat = (stat_wnd ~= nil)
+            end
+            local sx1, sy1, sx2, sy2 = nil, nil, nil, nil
+            if stat_wnd then
+                sx1, sy1, sx2, sy2 = get_widget_rect_safe(stat_wnd)
+                if not sx1 then stat_wnd = nil; from_gui_stat = false end
+            end
+            cq_cache = {
+                kind = "stat", gui = gui, mode = gui.mode, cx = cx, cy = cy,
+                rw = rw_q, panel = rw_panel, pick = rw_pick, picker_shown = picker_shown,
+                stat_name = st.name, wnd = stat_wnd, wnd_from_gui_stat = from_gui_stat,
+                rx1 = sx1, ry1 = sy1, rx2 = sx2, ry2 = sy2,
+                fx1 = st.mx - st.w * 0.5, fy1 = st.my - st.h * 0.5,
+                fx2 = st.mx + st.w * 0.5, fy2 = st.my + st.h * 0.5,
+                reply = reply,
+            }
+            return reply
         end
     end
 
@@ -1750,9 +2157,30 @@ function cursor_query_target(x, y)
         if t then
             return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=%s", t.mx, t.my, t.w, t.h, t.kind)
         end
-        return rw_no_hit(cx, cy)
+        local reply = rw_no_hit(cx, cy)
+        local none_ok, bags_sig = cq_none_state(gui, rw_q, picker_shown)
+        if none_ok then
+            cq_cache = {
+                kind = "none", gui = gui, mode = gui.mode, cx = cx, cy = cy,
+                rw = rw_q, panel = rw_panel, pick = rw_pick, picker_shown = picker_shown,
+                bags_sig = bags_sig, t_ms = now_ms, reply = reply,
+            }
+        else
+            cq_cache = nil
+        end
+        return reply
     end
 
+    local none_ok, bags_sig = cq_none_state(gui, rw_q, picker_shown)
+    if none_ok then
+        cq_cache = {
+            kind = "none", gui = gui, mode = gui.mode, cx = cx, cy = cy,
+            rw = rw_q, panel = rw_panel, pick = rw_pick, picker_shown = picker_shown,
+            bags_sig = bags_sig, t_ms = now_ms, reply = "hit:0",
+        }
+    else
+        cq_cache = nil
+    end
     return "hit:0"
 end
 
@@ -1822,6 +2250,45 @@ function cc_hidden_beyond(cc, cy, dir)
     return false
 end
 
+local EQU_FALLBACK_ORDER = { "actor_equ", "actor_belt", "actor_quick" }
+
+local function vert_fallback_group(bag)
+    if bag == "actor_equ" or bag == "actor_belt" or bag == "actor_quick" then
+        return "equ"
+    elseif bag == "actor_trade_bag" or bag == "actor_trade" then
+        return "actor_trade"
+    elseif bag == "npc_trade_bag" or bag == "npc_trade" then
+        return "npc_trade"
+    end
+    return nil
+end
+
+local function pick_vert_fallback(candidates, cx, cy, dir_y, cur_bag, target_bag, allow_same)
+    local fb_best = nil
+    local fb_score = 1e12
+    for _, c in ipairs(candidates) do
+        local bag_ok = (target_bag == nil and c.bag ~= cur_bag) or (c.bag == target_bag)
+        if c.kind == "cell" and bag_ok and (allow_same or c.bag ~= cur_bag) then
+            local vx = c.mx - cx
+            local vy = c.my - cy
+            if vx * vx + vy * vy >= 9.0 then
+                local primary = vy * dir_y
+                if primary > 2.0 then
+                    local cross = math.abs(vx)
+                    if c.x1 and c.x2 then
+                        cross = math.max(0, c.x1 - cx, cx - c.x2)
+                    end
+                    local score = primary + cross * 2.35
+                    if score < fb_score then
+                        fb_score = score
+                        fb_best = c
+                    end
+                end
+            end
+        end
+    end
+    return fb_best
+end
 function cursor_dpad_snap(x, y, dir_code)
     local cx = tonumber(x) or 0
     local cy = tonumber(y) or 0
@@ -1829,6 +2296,8 @@ function cursor_dpad_snap(x, y, dir_code)
     if dir < 1 or dir > 4 then
         return "snap:0"
     end
+    local sheet = item_sheet_gui()
+    if sheet then return sheet_snap_reply(sheet, dir) end
     local pda_snap = pda_call("snap", cx, cy, dir)
     if type(pda_snap) == "string" then return pda_snap end
     local ws_snap = workshop_call("snap", cx, cy, dir)
@@ -1891,10 +2360,10 @@ function cursor_dpad_snap(x, y, dir_code)
                 if inv_set_props_selected_row then
                     inv_set_props_selected_row(r.lb_idx)
                 end
-                if SetCursorPosition and vector2 then
-                    pcall(function() SetCursorPosition(vector2():set(r.mx, r.my)) end)
+                if is_finite_num(r.mx) and is_finite_num(r.my) then
+                    safe_set_cursor_pos(r.mx, r.my)
+                    return string.format("snap:1;cx=%.1f;cy=%.1f;kind=prop", r.mx, r.my)
                 end
-                return string.format("snap:1;cx=%.1f;cy=%.1f;kind=prop", r.mx, r.my)
             end
         end
         if rw_mod() then return rw_stay(cx, cy) end
@@ -1907,10 +2376,10 @@ function cursor_dpad_snap(x, y, dir_code)
             local tx, ty = msnap:match("^([%-%d%.]+),([%-%d%.]+)$")
             if tx and ty then
                 local nx, ny = tonumber(tx), tonumber(ty)
-                if SetCursorPosition and vector2 then
-                    pcall(function() SetCursorPosition(vector2():set(nx, ny)) end)
+                if is_finite_num(nx) and is_finite_num(ny) then
+                    safe_set_cursor_pos(nx, ny)
+                    return string.format("snap:1;cx=%.1f;cy=%.1f;kind=upgr", nx, ny)
                 end
-                return string.format("snap:1;cx=%.1f;cy=%.1f;kind=upgr", nx, ny)
             end
             if rw_mod() then return rw_stay(cx, cy) end
             return "snap:0"
@@ -1920,6 +2389,8 @@ function cursor_dpad_snap(x, y, dir_code)
     -- 2. Collect visible targets across all shown containers, sort buttons, upgrade nodes, action buttons
     local candidates = {}
     local active_cc = nil
+    local active_bag = nil
+    local cur_cell_bag = nil
 
     if type(gui.CC) == "table" then
         for bag_name, cc in pairs(gui.CC) do
@@ -1928,6 +2399,7 @@ function cursor_dpad_snap(x, y, dir_code)
                     local sx1, sy1, sx2, sy2 = get_widget_rect_safe(cc.scroll)
                     if sx1 and cx >= sx1 and cx <= sx2 and cy >= sy1 and cy <= sy2 then
                         active_cc = cc
+                        active_bag = bag_name
                     end
                 end
                 for _, ci in pairs(cc.cell) do
@@ -1941,16 +2413,25 @@ function cursor_dpad_snap(x, y, dir_code)
                         if vis and ci.cell and rw_allow("cell", bag_name, cc, ci) then
                             local x1, y1, x2, y2, mx, my = get_widget_rect_safe(ci.cell)
                             if x1 then
-                                if not active_cc and (cc.scroll or cc.Scroll_SetPos) and cx >= x1 and cx <= x2 and cy >= y1 and cy <= y2 then
-                                    active_cc = cc
+                                if cx >= x1 and cx <= x2 and cy >= y1 and cy <= y2 then
+                                    if cur_cell_bag == nil then
+                                        cur_cell_bag = bag_name
+                                    end
+                                    if not active_cc and (cc.scroll or cc.Scroll_SetPos) then
+                                        active_cc = cc
+                                        active_bag = bag_name
+                                    end
                                 end
-                                table.insert(candidates, { mx = mx, my = my, x1 = x1, x2 = x2, y1 = y1, y2 = y2, kind = "cell", cc = cc })
+                                table.insert(candidates, { mx = mx, my = my, x1 = x1, x2 = x2, y1 = y1, y2 = y2, kind = "cell", cc = cc, bag = bag_name })
                             end
                         end
                     end
                 end
             end
         end
+    end
+    if cur_cell_bag == nil and active_bag ~= nil then
+        cur_cell_bag = active_bag
     end
 
     if type(gui.sort_btn) == "table" and rw_allow("sort") then
@@ -1972,15 +2453,8 @@ function cursor_dpad_snap(x, y, dir_code)
         end
     end
 
-    local action_btns = {
-        gui.player_putall,
-        gui.npc_takeall,
-        gui.player_trade_sell,
-        gui.npc_trade_buy,
-        gui.npc_up_repair,
-        gui._gp_stash_rename_btn,
-    }
-    for i = 1, 6 do
+    local action_btns = { gui.npc_up_repair }
+    for i = 1, 1 do
         local btn = action_btns[i]
         local x1, y1, x2, y2, mx, my = get_widget_rect_safe(btn)
         if x1 and rw_allow("btn", nil, nil, nil, btn) then
@@ -1993,6 +2467,43 @@ function cursor_dpad_snap(x, y, dir_code)
     if rw_m and rw_allow("stat") then
         for _, st in ipairs(rw_m.collect_stat_targets(gui)) do
             table.insert(candidates, { mx = st.mx, my = st.my, kind = "stat", stat = st.name })
+        end
+    end
+
+    -- Round 2 S-Blocker #6: Artefacts Belt Scroller (>5 slots in actor_belt).
+    -- At the leftmost/rightmost belt cell, invoke gui:ScrollPrev()/ScrollNext() when its button is shown
+    -- and keep focus frame anchored on cell 1 / 5.
+    if (dir == 3 or dir == 4) and type(gui.CC) == "table" and gui.CC.actor_belt and is_ui_shown_safe(gui.CC.actor_belt) then
+        local belt_cc = gui.CC.actor_belt
+        local belt_cells = {}
+        for _, c in ipairs(candidates) do
+            if rawequal(c.cc, belt_cc) then
+                belt_cells[#belt_cells + 1] = c
+            end
+        end
+        if #belt_cells >= 2 then
+            table.sort(belt_cells, function(a, b) return a.mx < b.mx end)
+            local cur_belt_idx = nil
+            for i, bc in ipairs(belt_cells) do
+                if bc.x1 and bc.x2 and bc.y1 and bc.y2 and cx >= bc.x1 - 4 and cx <= bc.x2 + 4 and cy >= bc.y1 - 4 and cy <= bc.y2 + 4 then
+                    cur_belt_idx = i
+                    break
+                end
+            end
+            if cur_belt_idx == 1 and dir == 3 and type(gui.ScrollPrev) == "function" then
+                local prev_btn = gui.scroll_prev or gui.belt_scroll_prev or gui.btn_prev
+                if prev_btn ~= nil and is_ui_shown_safe(prev_btn) then
+                    pcall(gui.ScrollPrev, gui)
+                    return string.format("snap:1;cx=%.1f;cy=%.1f;kind=cell", belt_cells[1].mx, belt_cells[1].my)
+                end
+            elseif cur_belt_idx == #belt_cells and dir == 4 and type(gui.ScrollNext) == "function" then
+                local next_btn = gui.scroll_next or gui.belt_scroll_next or gui.btn_next
+                if next_btn ~= nil and is_ui_shown_safe(next_btn) then
+                    pcall(gui.ScrollNext, gui)
+                    local last_c = belt_cells[#belt_cells]
+                    return string.format("snap:1;cx=%.1f;cy=%.1f;kind=cell", last_c.mx, last_c.my)
+                end
+            end
         end
     end
 
@@ -2196,6 +2707,70 @@ function cursor_dpad_snap(x, y, dir_code)
         end
     end
 
+    if not best and dir_x ~= 0 and cur_cell_bag ~= nil then
+        local fb_best = nil
+        local fb_score = 1e12
+        local allow_same_bag = (cur_cell_bag == "actor_equ" or cur_cell_bag == "actor_belt" or cur_cell_bag == "actor_quick")
+        for _, c in ipairs(candidates) do
+            if c.kind == "cell" and (allow_same_bag or c.bag ~= cur_cell_bag) then
+                local vx = c.mx - cx
+                local vy = c.my - cy
+                if vx * vx + vy * vy >= 9.0 then
+                    local primary = vx * dir_x
+                    if primary >= 4.0 then
+                        local cross = math.abs(vy)
+                        if c.y1 and c.y2 then
+                            cross = math.max(0, c.y1 - cy, cy - c.y2)
+                        end
+                        local score = primary + cross * 2.35
+                        if c.bag == cur_cell_bag then
+                            score = score * 0.85
+                        end
+                        if score < fb_score then
+                            fb_score = score
+                            fb_best = c
+                        end
+                    end
+                end
+            end
+        end
+        if fb_best then
+            best = fb_best
+        end
+    end
+
+    if dir_y ~= 0 and cur_cell_bag ~= nil then
+        local vgroup = vert_fallback_group(cur_cell_bag)
+        if vgroup == "equ" then
+            local equ_idx = { actor_equ = 1, actor_belt = 2, actor_quick = 3 }
+            local cur_idx = equ_idx[cur_cell_bag]
+            local step = (dir_y > 0) and 1 or -1
+            local best_idx = best and best.bag and equ_idx[best.bag] or nil
+            local need_equ = (not best) or (best_idx and (best_idx - cur_idx) * step > 1)
+            if need_equ then
+                local limit_idx = best_idx and (best_idx - step) or (step > 0 and #EQU_FALLBACK_ORDER or 1)
+                for i = cur_idx, limit_idx, step do
+                    local tbag = EQU_FALLBACK_ORDER[i]
+                    local fb_best = pick_vert_fallback(candidates, cx, cy, dir_y, cur_cell_bag, tbag, true)
+                    if fb_best then
+                        best = fb_best
+                        break
+                    end
+                end
+            end
+        elseif not best and (vgroup == "actor_trade" or vgroup == "npc_trade") then
+            local tbag = nil
+            if vgroup == "actor_trade" then
+                tbag = (cur_cell_bag == "actor_trade_bag") and "actor_trade" or "actor_trade_bag"
+            else
+                tbag = (cur_cell_bag == "npc_trade_bag") and "npc_trade" or "npc_trade_bag"
+            end
+            local fb_best = pick_vert_fallback(candidates, cx, cy, dir_y, cur_cell_bag, tbag, false)
+            if fb_best then
+                best = fb_best
+            end
+        end
+    end
     if best then
         local by = best.my
         -- INV-REWORK-16 (p.3): horizontal step keeps the cursor on its row line inside a tall target,
@@ -2284,16 +2859,18 @@ local CUSTOM_FUNCTORS_CATALOG = {
     { id = 34, name = "wait_action",                    kind = "direct_wrapper", active_in_bench = true,  override_bags = false, script = "wait.script:44-69",                              predicate = "i == 9 and wait.items[sec] (L3-8) -> menu_wait (L32-36)",                                                      action = "wait.func_wait (L38-42)",                                                         call_path = "UIInventory:InitProperties -> properties['custom_9'] -> wait.script:45-69 wrapped Name_Custom(9) / Action_Custom(9)" },
 }
 
-local orig_execute_functor = nil
+local d54_wrapped = setmetatable({}, { __mode = "k" })
 
-local function d54_execute_functor_wrapper(self, obj, bag, prop_cmd, funct, extra1, ...)
-    if type(obj) == "number" and level and level.object_by_id then
-        obj = level.object_by_id(obj)
+local function run_d54_execute_functor(orig_fn, self, obj, bag, prop_cmd, funct, extra1, ...)
+    local vid = valid_obj_id(obj)
+    if vid ~= nil and level and level.object_by_id then
+        obj = level.object_by_id(vid)
     end
     local props = self and self.properties
     local sp_fav_precond = props and props["DYN_FUNC_SP_fav"] and props["DYN_FUNC_SP_fav"].precondition1 and props["DYN_FUNC_SP_fav"].precondition1[2]
     local sp_junk_precond = props and props["DYN_FUNC_SP_junk"] and props["DYN_FUNC_SP_junk"].precondition1 and props["DYN_FUNC_SP_junk"].precondition1[2]
-    local sp_mod_precond = zzz_rax_sortingplus_mcm and zzz_rax_sortingplus_mcm.menu_precond
+    local sp_mod = rawget(_G, "zzz_rax_sortingplus_mcm")
+    local sp_mod_precond = sp_mod and sp_mod.menu_precond
     if funct and (funct == sp_fav_precond or funct == sp_junk_precond or (sp_mod_precond and funct == sp_mod_precond)) then
         -- D54 safeguard: zzz_rax_sortingplus_mcm.script:608 declares menu_precond(obj, mode, bag)
         -- with mode and bag swapped compared to rax_dynamic_custom_functor.script:75 funct(obj, bag, self.mode).
@@ -2301,23 +2878,34 @@ local function d54_execute_functor_wrapper(self, obj, bag, prop_cmd, funct, extr
         bridge_stats.d54_safeguard_hits = (bridge_stats.d54_safeguard_hits or 0) + 1
         return obj and funct(obj, self.mode, bag, ...)
     end
-    if orig_execute_functor then
-        return orig_execute_functor(self, obj, bag, prop_cmd, funct, extra1, ...)
+    if orig_fn then
+        return orig_fn(self, obj, bag, prop_cmd, funct, extra1, ...)
     end
     return obj and funct and funct(obj, bag, self.mode, ...)
 end
 
+local function wrap_d54_target(target)
+    if (type(target) ~= "table" and type(target) ~= "userdata") or type(target.execute_functor) ~= "function" then
+        return false
+    end
+    if not d54_wrapped[target] then
+        local orig_fn = target.execute_functor
+        d54_wrapped[target] = true
+        target.execute_functor = function(self, obj, bag, prop_cmd, funct, extra1, ...)
+            return run_d54_execute_functor(orig_fn, self, obj, bag, prop_cmd, funct, extra1, ...)
+        end
+    end
+    return true
+end
+
 function install_d54_sortingplus_safeguard(gui)
     local target_cls = (ui_inventory and ui_inventory.UIInventory) or nil
-    if (type(target_cls) == "table" or type(target_cls) == "userdata") and type(target_cls.execute_functor) == "function" and target_cls.execute_functor ~= d54_execute_functor_wrapper then
-        orig_execute_functor = target_cls.execute_functor
-        target_cls.execute_functor = d54_execute_functor_wrapper
+    local cls_ok = wrap_d54_target(target_cls)
+    local gui_ok = false
+    if gui and not (cls_ok and rawequal(gui.execute_functor, target_cls.execute_functor)) then
+        gui_ok = wrap_d54_target(gui)
     end
-    if gui and type(gui.execute_functor) == "function" and gui.execute_functor ~= d54_execute_functor_wrapper then
-        orig_execute_functor = gui.execute_functor
-        gui.execute_functor = d54_execute_functor_wrapper
-    end
-    return (orig_execute_functor ~= nil)
+    return cls_ok or gui_ok
 end
 
 function ensure_dynamic_functors_flushed(gui, force_flush)
@@ -2375,7 +2963,8 @@ function resolve_item_object(item_or_ref)
         if not level or not level.object_by_id then
             return nil, id, "err:no_level_object_by_id"
         end
-        local obj = level.object_by_id(id)
+        local vid = valid_obj_id(id)
+        local obj = vid ~= nil and level.object_by_id(vid) or nil
         if not obj then
             return nil, id, "err:object_not_found:" .. tostring(id)
         end
@@ -2393,7 +2982,8 @@ function resolve_item_object(item_or_ref)
         if not level or not level.object_by_id then
             return nil, item_or_ref, "err:no_level_object_by_id"
         end
-        local obj = level.object_by_id(item_or_ref)
+        local vid = valid_obj_id(item_or_ref)
+        local obj = vid ~= nil and level.object_by_id(vid) or nil
         if not obj then
             return nil, item_or_ref, "err:object_not_found:" .. tostring(item_or_ref)
         end
@@ -3145,8 +3735,14 @@ end
 function emit_bridge_toast(msg)
     local text = tostring(msg or get_no_apply_targets_toast_text())
     bridge_stats.last_toast_msg = text
-    if _G.gp_toast and type(_G.gp_toast.show_toast) == "function" then
-        pcall(_G.gp_toast.show_toast, text)
+    local legacy_toast = rawget(_G, "gp_toast")
+    local toasts = rawget(_G, "gp_toasts")
+    if type(legacy_toast) == "table" and type(legacy_toast.show_toast) == "function" then
+        pcall(legacy_toast.show_toast, text)
+    elseif type(toasts) == "table" and type(toasts.push_toast) == "function" then
+        pcall(toasts.push_toast, text, nil, "bridge")
+    elseif type(toasts) == "table" and type(toasts.show_toast) == "function" then
+        pcall(toasts.show_toast, text)
     elseif _G.game and type(_G.game.show_gamepad_toast) == "function" then
         pcall(_G.game.show_gamepad_toast, text)
     elseif _G.actor_menu and type(_G.actor_menu.set_msg) == "function" then
@@ -3587,6 +4183,19 @@ function check_pair_compatibility_readonly(obj_from, bag_from, obj_to, bag_to, g
             or (SYS_GetParam and SYS_GetParam(0, sec_2, "fuel_section", nil))
         if fuel_sec and fuel_sec == sec_1 then
             return true, "placeable_furniture_fuel"
+        end
+    end
+
+    -- Rule 16 (Round 2 S-Blocker #4): bind_item multiuse combine (bind_item.script:69-121)
+    if from_bag_to_bag and sec_1 == sec_2 and _G.IsItem and _G.IsItem("multiuse", sec_1) then
+        local u1 = (type(obj_from.get_remaining_uses) == "function" and tonumber(obj_from:get_remaining_uses())) or 0
+        local u2 = (type(obj_to.get_remaining_uses) == "function" and tonumber(obj_to:get_remaining_uses())) or 0
+        local mx = (type(obj_from.get_max_uses) == "function" and tonumber(obj_from:get_max_uses()))
+            or (type(obj_to.get_max_uses) == "function" and tonumber(obj_to:get_max_uses()))
+            or (ini_sys and type(ini_sys.r_float_ex) == "function" and tonumber(ini_sys:r_float_ex(sec_1, "max_uses")))
+            or (SYS_GetParam and tonumber(SYS_GetParam(2, sec_1, "max_uses", 0))) or 0
+        if u1 > 0 and u2 > 0 and mx > 1 and (u1 + u2) <= mx then
+            return true, "bind_item_multiuse_combine"
         end
     end
 
@@ -4273,7 +4882,8 @@ end
 
 local function make_readonly_probe_hit(hit_type_id, bone_name, bone_id)
     local h = nil
-    if type(_G.hit) == "function" then
+    local hit_ctor_t = type(_G.hit)
+    if hit_ctor_t == "function" or hit_ctor_t == "userdata" then
         local ok, inst = pcall(_G.hit)
         if ok and inst then
             h = inst
@@ -4690,6 +5300,7 @@ end
 fg2_state = {
     lb_modifier_active = false,
     item_props_row = 0,
+    props_source = nil,
     last_sort_idx = 1,
     rb_prev_sort_idx = nil,
     rb_press_count = 0,
@@ -5002,17 +5613,141 @@ function inv_on_button_y()
     return res
 end
 
+local function sync_props_cursor_pos(tx, ty)
+    if not (is_finite_num(tx) and is_finite_num(ty)) then
+        return false
+    end
+    local ok = safe_set_cursor_pos(tx, ty)
+    if game and type(game.gamepad_set_cursor_pos) == "function" then
+        pcall(game.gamepad_set_cursor_pos, tx, ty)
+    end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.cursor_get_pos) == "function" and type(ub.cursor_set_pos) == "function" then
+        local ok_g, _, _, cw, ch = pcall(ub.cursor_get_pos)
+        if ok_g and is_finite_num(cw) and cw > 0 and is_finite_num(ch) and ch > 0 then
+            pcall(ub.cursor_set_pos,
+                math.floor(tx * (cw / 1024.0) + 0.5),
+                math.floor(ty * (ch / 768.0) + 0.5))
+        end
+    end
+    return ok
+end
+
+local function resolve_props_cell_center(gui, bag, idx)
+    if not (gui and type(gui.CC) == "table" and bag and idx) then
+        return nil, nil
+    end
+    local cc = gui.CC[bag]
+    if not (cc and type(cc.cell) == "table") then
+        return nil, nil
+    end
+    local ci = cc.cell[idx]
+    if not (ci and ci.cell) then
+        return nil, nil
+    end
+    local x1, _, _, _, mx, my = get_widget_rect_safe(ci.cell)
+    if x1 and is_finite_num(mx) and is_finite_num(my) then
+        return mx, my
+    end
+    return nil, nil
+end
+
+local function ensure_cursor_inside_cell_for_props(bag, idx, ci)
+    local src_cx, src_cy = nil, nil
+    if ci and ci.cell then
+        local x1, y1, x2, y2, mx, my = get_widget_rect_safe(ci.cell)
+        if x1 and is_finite_num(mx) and is_finite_num(my) then
+            src_cx, src_cy = mx, my
+            local cur_outside = true
+            if GetCursorPosition then
+                local ok_p, pos = pcall(GetCursorPosition)
+                if ok_p and pos and is_finite_num(pos.x) and is_finite_num(pos.y)
+                    and pos.x >= x1 and pos.x <= x2 and pos.y >= y1 and pos.y <= y2 then
+                    cur_outside = false
+                end
+            end
+            if cur_outside then
+                sync_props_cursor_pos(mx, my)
+            end
+        end
+    end
+    fg2_state.props_source = {
+        bag = bag,
+        idx = idx,
+        id = ci and ci.ID or nil,
+        cx = src_cx,
+        cy = src_cy,
+    }
+end
+
+local function close_open_props_toggle(gui, rw, open_props)
+    local src = fg2_state.props_source
+    fg2_state.props_source = nil
+    local had_rw_src = (rw and type(rw.state) == "table" and rw.state.props_src ~= nil) or false
+
+    inv_exec_back()
+    if is_ui_shown_safe(open_props) and type(open_props.HideDialog) == "function" then
+        pcall(open_props.HideDialog, open_props)
+    end
+    if is_ui_shown_safe(open_props) and type(open_props.Show) == "function" then
+        pcall(open_props.Show, open_props, false)
+    end
+
+    local rw_restored = false
+    if rw and type(rw.on_props_closed) == "function" then
+        local ok_c, res_c = pcall(rw.on_props_closed, gui)
+        rw_restored = (ok_c and res_c == true)
+    end
+    if not rw_restored and had_rw_src and type(rw.state) == "table" and rw.state.props_src == nil then
+        rw_restored = true
+    end
+
+    if not rw_restored then
+        local tx, ty = nil, nil
+        if src then
+            tx, ty = resolve_props_cell_center(gui, src.bag, src.idx)
+            if not (tx and ty) then
+                tx, ty = src.cx, src.cy
+            end
+        end
+        if not (tx and ty) and type(gui.hover) == "table" and gui.hover.bag and gui.hover.idx then
+            tx, ty = resolve_props_cell_center(gui, gui.hover.bag, gui.hover.idx)
+        end
+        if is_finite_num(tx) and is_finite_num(ty) then
+            sync_props_cursor_pos(tx, ty)
+        end
+    end
+
+    return "closed_props:toggle"
+end
+
 function inv_exec_context_menu()
     local gui = ui_inventory and ui_inventory.GUI
     if not gui or not is_ui_shown_safe(gui) then
         return "err:no_active_inventory"
     end
+    if item_sheet_gui() ~= nil then
+        return "handled_modal:noop"
+    end
     local rw = rw_mod()
+    if rw and type(rw.on_msg_box_button) == "function" then
+        local mb_res = rw.on_msg_box_button("X")
+        if mb_res then return mb_res end
+    end
     if rw then
-        if type(rw.on_msg_box_button) == "function" then
-            local mb_res = rw.on_msg_box_button("X")
-            if mb_res then return mb_res end
+        if (type(rw.state) == "table" and rw.state.pick)
+            or (type(rw.sheet_open) == "function" and rw.sheet_open()) then
+            return "handled_modal:noop"
         end
+    end
+    local custom_props = (rw and type(rw.active_custom_props) == "function" and rw.active_custom_props()) or nil
+    local open_props = (custom_props and is_ui_shown_safe(custom_props) and custom_props)
+        or (gui.item_props and is_ui_shown_safe(gui.item_props) and gui.item_props)
+        or nil
+    if open_props then
+        return close_open_props_toggle(gui, rw, open_props)
+    end
+    if rw then
         if type(rw.modal_open) == "function" and rw.modal_open(gui) then
             return "handled_modal:noop"
         end
@@ -5025,9 +5760,12 @@ function inv_exec_context_menu()
     -- INV-REWORK-21 (Миша 2026-11-12): LB+X «взять всё / сделка» убрано — в обыске RB/LB,
     -- в торговле RB купить / LB продать (gp_inv_rework.rb_press / lb_press).
 
-    local bag, idx, cc = inv_find_hovered_cell(gui)
+    local bag, idx, cc, ci = inv_find_hovered_cell(gui)
     if not bag or not idx or type(gui.On_CC_Mouse2) ~= "function" then
         return "err:no_hovered_cell"
+    end
+    if not ci and cc and type(cc.cell) == "table" then
+        ci = cc.cell[idx]
     end
 
     ensure_dynamic_functors_flushed(gui, false)
@@ -5038,6 +5776,8 @@ function inv_exec_context_menu()
             cc.selected = idx
         end
     end
+
+    ensure_cursor_inside_cell_for_props(bag, idx, ci)
 
     gui:On_CC_Mouse2(bag, idx)
     fg2_state.x_press_count = fg2_state.x_press_count + 1
@@ -5051,10 +5791,8 @@ function inv_exec_context_menu()
             local ok_it, itm0 = pcall(lb.GetItemByIndex, lb, 0)
             if ok_it and itm0 then
                 local x1, y1, _, _, mx, my = get_widget_rect_safe(itm0)
-                if x1 and mx and my then
-                    if SetCursorPosition and vector2 then
-                        pcall(function() SetCursorPosition(vector2():set(mx, my)) end)
-                    end
+                if x1 and is_finite_num(mx) and is_finite_num(my) then
+                    safe_set_cursor_pos(mx, my)
                     return string.format("ok:x_props;bag=%s;idx=%d;cx=%.1f;cy=%.1f", tostring(bag), tonumber(idx) or 0, mx, my)
                 end
             end
@@ -5078,8 +5816,16 @@ function open_extras_menu(obj, cc, idx, entries)
     if not gui or not is_ui_shown_safe(gui) or not gui.item_props or type(gui.item_props.Reset) ~= "function" then
         return "err:no_menu"
     end
+    local rw = rw_mod()
+    local custom_props = (rw and type(rw.active_custom_props) == "function" and rw.active_custom_props()) or nil
+    if is_ui_shown_safe(gui.item_props) or (custom_props and is_ui_shown_safe(custom_props)) then
+        return "err:menu_already_open"
+    end
     if type(entries) ~= "table" or #entries == 0 then
         return "err:no_entries"
+    end
+    if rw and type(rw.ensure_item_props_hook) == "function" then
+        pcall(rw.ensure_item_props_hook, gui)
     end
     local acts, names, params = {}, {}, {}
     for i, e in ipairs(entries) do
@@ -5093,6 +5839,10 @@ function open_extras_menu(obj, cc, idx, entries)
         else
             cc.selected = idx
         end
+        local ci = type(cc.cell) == "table" and idx and cc.cell[idx] or nil
+        if ci then
+            ensure_cursor_inside_cell_for_props(cc.ID, idx, ci)
+        end
     end
     local pos = (GetCursorPosition and GetCursorPosition()) or nil
     gui.item_props:Reset(pos, acts, names, params)
@@ -5105,10 +5855,8 @@ function open_extras_menu(obj, cc, idx, entries)
             local ok_it, itm0 = pcall(lb.GetItemByIndex, lb, 0)
             if ok_it and itm0 then
                 local x1, y1, _, _, mx, my = get_widget_rect_safe(itm0)
-                if x1 and mx and my then
-                    if SetCursorPosition and vector2 then
-                        pcall(function() SetCursorPosition(vector2():set(mx, my)) end)
-                    end
+                if x1 and is_finite_num(mx) and is_finite_num(my) then
+                    safe_set_cursor_pos(mx, my)
                     return string.format("ok:x_menu;rows=%d;cx=%.1f;cy=%.1f", #entries, mx, my)
                 end
             end
@@ -5220,7 +5968,7 @@ end
 
 function inv_on_button_a_in_props()
     -- FIX-LIVE3 p.18: "Replace?" for an occupied D-pad pin -> A = yes
-    local ok_q, qp = pcall(function() return gp_qaw_patch end)
+    local ok_q, qp = pcall(rawget, _G, "gp_qaw_patch")
     if ok_q and type(qp) == "table" and type(qp.pin_pending_active) == "function" and qp.pin_pending_active() then
         return "handled_item_props:" .. tostring(qp.pin_confirm())
     end
@@ -5251,6 +5999,9 @@ function inv_exec_back()
         if is_ui_shown_safe(props) and type(props.OnHide) == "function" then
             props:OnHide()
         end
+        if is_ui_shown_safe(props) and type(props.HideDialog) == "function" then
+            pcall(props.HideDialog, props)
+        end
         fg2_state.b_popup_close_count = fg2_state.b_popup_close_count + 1
         return "closed_item_props"
     end
@@ -5272,7 +6023,7 @@ end
 
 function inv_on_button_b()
     -- FIX-LIVE3 p.18: "Replace?" for an occupied D-pad pin -> B = no (keeps the inventory open)
-    local ok_q, qp = pcall(function() return gp_qaw_patch end)
+    local ok_q, qp = pcall(rawget, _G, "gp_qaw_patch")
     if ok_q and type(qp) == "table" and type(qp.pin_pending_active) == "function" and qp.pin_pending_active() then
         qp.pin_cancel()
         return "closed_item_props"
@@ -5323,8 +6074,12 @@ function inv_exec_cycle_sort_tab(delta)
     end
 
     -- Strictly 2-step sort switch matching UIInventory:OnKeyboard (ui_inventory.script:4029-4030)
-    gui:On_Sort(next_i, true)
-    gui:On_Sort(next_i)
+    local rw = rw_mod()
+    if rw and rw.begin_sort_cycle then rw.begin_sort_cycle(gui) end
+    local ok, err = pcall(gui.On_Sort, gui, next_i, true)
+    if ok then ok, err = pcall(gui.On_Sort, gui, next_i) end
+    if rw and rw.finish_sort_cycle then rw.finish_sort_cycle(gui, not ok) end
+    if not ok then error(err, 0) end
 
     fg2_state.last_sort_idx = next_i
     fg2_state.rb_prev_sort_idx = nil
@@ -5359,7 +6114,18 @@ function inv_find_medical_sort_tab(gui)
         end
     end
 
-    local default_med_idx = 8
+    local profile_med_idx = nil
+    local fp = rawget(_G, "gp_ui_fingerprint")
+    if type(fp) == "table" and type(fp.resolve_screen_profile) == "function" then
+        local ok_p, prof = pcall(fp.resolve_screen_profile, "inventory", g)
+        if ok_p and type(prof) == "table" and type(prof.spec) == "table" then
+            local qm = tonumber(prof.spec.quick_med_tab)
+            if qm and qm >= 1 and qm <= total then
+                profile_med_idx = qm
+            end
+        end
+    end
+    local default_med_idx = profile_med_idx or ((total == 8) and 7 or 8)
     if default_med_idx <= total then
         local btn = g.sort_btn[default_med_idx]
         if btn and (btn.IsShown == nil or is_ui_shown_safe(btn)) then
@@ -5373,170 +6139,6 @@ function inv_find_medical_sort_tab(gui)
         end
     end
     return nil
-end
-
-local function inv_focus_first_filtered_item(gui)
-    if not gui or type(gui.CC) ~= "table" then
-        return "none", 0, 512.0, 384.0
-    end
-    ensure_fg2_cc_hooks(gui)
-
-    local mode = tostring(gui.mode or "inventory")
-    local candidate_bags = { "actor_bag" }
-    if mode == "trade" and gui.CC["actor_trade_bag"] and is_ui_shown_safe(gui.CC["actor_trade_bag"]) then
-        candidate_bags = { "actor_trade_bag", "actor_bag", "npc_trade_bag" }
-    elseif mode == "loot" then
-        candidate_bags = { "actor_bag", "npc_bag" }
-    end
-
-    local cur_bag = type(gui.hover) == "table" and gui.hover.bag or nil
-    if cur_bag and cur_bag ~= "actor_equ" and cur_bag ~= "upx" and gui.CC[cur_bag] and is_ui_shown_safe(gui.CC[cur_bag]) then
-        local reordered = { cur_bag }
-        for i = 1, #candidate_bags do
-            if candidate_bags[i] ~= cur_bag then
-                table.insert(reordered, candidate_bags[i])
-            end
-        end
-        candidate_bags = reordered
-    end
-
-    local target_bag = candidate_bags[1] or "actor_bag"
-    local target_cc = gui.CC[target_bag]
-    local target_idx = 0
-    local target_ci = nil
-
-    for b = 1, #candidate_bags do
-        local bname = candidate_bags[b]
-        local cc = gui.CC[bname]
-        if cc and is_ui_shown_safe(cc) then
-            target_bag = bname
-            target_cc = cc
-            if type(cc.cell) == "table" then
-                for idx, ci in ipairs(cc.cell) do
-                    local has_item = (ci and (ci.ID ~= nil and ci.ID ~= false or ci.section ~= nil and ci.section ~= false))
-                    if ci and has_item and (cc.manual == true or is_ui_shown_safe(ci)) then
-                        target_idx = idx
-                        target_ci = ci
-                        break
-                    end
-                end
-            end
-            if target_idx > 0 then
-                break
-            end
-        end
-    end
-
-    if target_cc and target_cc.scroll and type(target_cc.scroll.ScrollToBegin) == "function" then
-        pcall(target_cc.scroll.ScrollToBegin, target_cc.scroll)
-    end
-
-    local tx, ty = 512.0, 384.0
-    if target_ci and target_ci.cell then
-        local x1, _, _, _, mx, my = get_widget_rect_safe(target_ci.cell)
-        if x1 and mx and my then
-            tx, ty = mx, my
-        end
-    elseif target_cc and target_cc.scroll then
-        local x1, _, _, _, mx, my = get_widget_rect_safe(target_cc.scroll)
-        if x1 and mx and my then
-            tx, ty = mx, my
-        end
-    end
-
-    if type(gui.hover) == "table" and gui.hover.bag and gui.hover.bag ~= target_bag then
-        local prev_cc = gui.CC[gui.hover.bag]
-        if prev_cc and type(prev_cc.On_Hover) == "function" then
-            pcall(prev_cc.On_Hover, prev_cc, false)
-        end
-    end
-
-    gui.hover = gui.hover or {}
-    gui.hover.bag = target_bag
-    if target_idx > 0 then
-        gui.hover.idx = target_idx
-        if target_cc then
-            target_cc.selected = target_idx
-            if type(target_cc.hover) == "table" then
-                target_cc.hover.idx = target_idx
-            end
-            if type(target_cc.On_Hover) == "function" then
-                pcall(target_cc.On_Hover, target_cc, target_idx)
-            end
-        end
-        if type(gui.On_CC_Hover) == "function" then
-            pcall(gui.On_CC_Hover, gui, target_bag, target_idx)
-        end
-    else
-        gui.hover.idx = false
-        if target_cc and type(target_cc.hover) == "table" then
-            target_cc.hover.idx = false
-        end
-    end
-
-    if SetCursorPosition and vector2 then
-        pcall(function() SetCursorPosition(vector2():set(tx, ty)) end)
-    end
-
-    return target_bag, target_idx, tx, ty
-end
-
-function inv_exec_medicine_filter()
-    local gui = ui_inventory and ui_inventory.GUI
-    if not gui or not is_ui_shown_safe(gui) or type(gui.sort_btn) ~= "table" or type(gui.On_Sort) ~= "function" then
-        return "err:no_sort_tabs"
-    end
-
-    local total = #gui.sort_btn
-    if total <= 0 then
-        return "err:no_sort_tabs"
-    end
-
-    local med_idx = inv_find_medical_sort_tab(gui)
-    if not med_idx then
-        return "err:no_sort_tabs"
-    end
-
-    local cur_i = nil
-    for i = 1, total do
-        local btn = gui.sort_btn[i]
-        if btn and type(btn.GetCheck) == "function" and btn:GetCheck() then
-            cur_i = i
-            break
-        end
-    end
-    if not cur_i then
-        cur_i = math.max(1, math.min(total, tonumber(fg2_state.last_sort_idx) or 1))
-    end
-
-    local next_i = med_idx
-    local mode_tag = "med"
-    if cur_i == med_idx then
-        local restore_i = tonumber(fg2_state.rb_prev_sort_idx) or 1
-        if restore_i < 1 or restore_i > total or restore_i == med_idx then
-            restore_i = 1
-        end
-        local rbtn = gui.sort_btn[restore_i]
-        if not (rbtn and (rbtn.IsShown == nil or is_ui_shown_safe(rbtn))) then
-            restore_i = 1
-        end
-        next_i = restore_i
-        fg2_state.rb_prev_sort_idx = nil
-        mode_tag = "restore"
-    else
-        fg2_state.rb_prev_sort_idx = cur_i
-    end
-
-    -- Strictly 2-step sort switch matching UIInventory:OnKeyboard (ui_inventory.script:4029-4030)
-    gui:On_Sort(next_i, true)
-    gui:On_Sort(next_i)
-
-    fg2_state.last_sort_idx = next_i
-    fg2_state.rb_press_count = fg2_state.rb_press_count + 1
-    fg2_state.sort_switch_count = fg2_state.sort_switch_count + 1
-
-    local f_bag, f_idx, tx, ty = inv_focus_first_filtered_item(gui)
-    return string.format("ok:rb=%s;sort=%d;prev=%d;bag=%s;idx=%d;cx=%.1f;cy=%.1f", mode_tag, next_i, cur_i, tostring(f_bag), f_idx, tx, ty)
 end
 
 function inv_on_button_rb()
@@ -5641,9 +6243,7 @@ function inv_exec_switch_panel_view()
             gui.hover.bag = found_upx and "upx" or "npc_up_repair"
             gui.hover.idx = target_idx
         end
-        if SetCursorPosition and vector2 then
-            pcall(function() SetCursorPosition(vector2():set(tx, ty)) end)
-        end
+        safe_set_cursor_pos(tx, ty)
         local num_idx = tonumber(target_idx) or tonumber(tostring(target_idx):match("%d+")) or 0
         return string.format("panel:1;panel=upx;idx=%d;cx=%.1f;cy=%.1f", num_idx, tx, ty)
     end
@@ -5709,15 +6309,16 @@ function inv_exec_switch_panel_view()
         gui.hover.idx = false
     end
 
-    if SetCursorPosition and vector2 then
-        pcall(function() SetCursorPosition(vector2():set(tx, ty)) end)
-    end
+    safe_set_cursor_pos(tx, ty)
 
     return string.format("panel:1;panel=%s;idx=%d;cx=%.1f;cy=%.1f", tostring(next_panel), target_idx, tx, ty)
 end
 
 function inv_switch_panel_view()
     local res = dispatch_menu_trigger("button", "Back")
+    if not res or (type(res) == "string" and res:sub(1, 8) == "unbound:") then
+        return dispatch_menu_action("SwitchPanel")
+    end
     return res
 end
 
@@ -5745,7 +6346,6 @@ function inv_exec_lb_modifier(active)
                 gui.update_info = true
             end
         end
-        inv_sync_quick_slot_pills(gui)
     end
 
     return string.format("ok:lb=%d;ctrl=%d;full_stats=%d", b and 1 or 0, (gui and gui.holding_ctrl) and 1 or 0, b and 1 or 0)
@@ -5760,7 +6360,7 @@ end
 -- максимальном состоянии: родной флаг show_full_stats (ui_inventory, Ctrl у мыши; utils_ui.script:2720,
 -- zz_ui_inventory_better_stats_bars). Без holding_ctrl и без слоя LB (LB+X/LB+Y не включаются).
 function inv_set_full_stats(active)
-    local b = (active == true)
+    local b = (active == true or active == "fs:1")
     if _G.ui_inventory then _G.ui_inventory.show_full_stats = b end
     local bsb = _G.zz_ui_inventory_better_stats_bars
     if bsb then bsb.show_full_stats = b end
@@ -5840,8 +6440,9 @@ function inv_assign_quick_slot_dpad(dir_code)
             obj = o
         end
     end
-    if not obj and ci and ci.ID and level and type(level.object_by_id) == "function" then
-        local ok_l, o = pcall(level.object_by_id, ci.ID)
+    local cid = ci and valid_obj_id(ci.ID) or nil
+    if not obj and cid ~= nil and level and type(level.object_by_id) == "function" then
+        local ok_l, o = pcall(level.object_by_id, cid)
         if ok_l and o then
             obj = o
         end
@@ -5868,20 +6469,7 @@ function inv_assign_quick_slot_dpad(dir_code)
     if bag ~= "actor_bag" and bag ~= "picker" and bag ~= "actor_trade_bag" then
         return "noop:not_actor_bag"
     end
-    -- FIX-LIVE3 p.18: LB + D-pad on a hovered consumable / grenade pins it to the D-pad slot of the wheel
-    -- (gp_qaw_patch pins, used with LB + D-pad in the world). Falls back to native F1-F4 quick slots when the
-    -- wheel module is unavailable.
-    local ok_q, qp = pcall(function() return gp_qaw_patch end)
-    if ok_q and type(qp) == "table" and type(qp.pin_item) == "function" then
-        local ok_p, pres = pcall(qp.pin_item, sec, tonumber(dir_code))
-        if ok_p and type(pres) == "string" and pres ~= "not_pinnable" then
-            gui.update_info = true
-            return "pin:" .. pres
-        end
-        if ok_p and pres == "not_pinnable" then
-            return "noop:not_consumable"
-        end
-    end
+    -- P4 (5a): LB + D-pad writes directly to native F1-F4 quick slots (slot_0..slot_3, shared with KBM).
     if not is_item_consumable_for_quickslot(gui, obj, bag, sec) then
         return "noop:not_consumable"
     end
@@ -5955,52 +6543,6 @@ function inv_get_quick_slot_hint_specs(gui)
         }
     end
     return specs
-end
-
-function inv_sync_quick_slot_pills(gui)
-    local g = gui or (ui_inventory and ui_inventory.GUI)
-    if not g then
-        return false
-    end
-    local gp_ip = _G.gp_inv_pause
-    if type(gp_ip) ~= "table" or type(gp_ip.draw_hint_pill) ~= "function" then
-        return false
-    end
-    if type(gp_ip.update_hint) == "function" and is_ui_shown_safe(g) then
-        pcall(gp_ip.update_hint, g)
-    end
-    local h = type(g._gp_inline_hints) == "table" and g._gp_inline_hints or nil
-    local pills = (h and type(h.qslot_pills) == "table") and h.qslot_pills or g._gp_quick_slot_pills
-    local specs = inv_get_quick_slot_hint_specs(g)
-    if type(pills) ~= "table" or #pills < 4 then
-        pills = {}
-        for i = 1, 4 do
-            local qs = specs[i]
-            pills[i] = gp_ip.draw_hint_pill(g, qs.ux, qs.uy, qs.btn_name, qs.act_name, { w = qs.w, h = qs.h, icon_size = 12, pad_x = 2, gap = 2 })
-        end
-        g._gp_quick_slot_pills = pills
-        if h then
-            h.qslot_pills = pills
-            h.qslot_specs = specs
-        end
-    end
-    local visible = is_gamepad_active() and is_ui_shown_safe(g) and (fg2_state.lb_modifier_active == true or g.holding_ctrl == true)
-    for i = 1, 4 do
-        local p = pills[i]
-        local qs = specs[i]
-        if p and qs then
-            if type(gp_ip.update_hint_pill) == "function" then
-                pcall(gp_ip.update_hint_pill, p, qs.btn_name, qs.act_name)
-            end
-            if type(gp_ip.move_hint_pill) == "function" then
-                pcall(gp_ip.move_hint_pill, p, qs.ux, qs.uy)
-            end
-            if type(gp_ip.show_hint_pill) == "function" then
-                pcall(gp_ip.show_hint_pill, p, visible)
-            end
-        end
-    end
-    return visible
 end
 
 function get_fg2_status()
@@ -6315,28 +6857,6 @@ function selftest_fg2_fast_buttons(mode_arg)
         and (sort_calls[3].idx == 1 and sort_calls[3].ignore == true)
         and (sort_calls[4].idx == 1 and sort_calls[4].ignore == false)
 
-    for i = 5, 10 do
-        local tab_idx = i
-        mock_gui.sort_btn[i] = {
-            IsShown = always_shown,
-            GetCheck = function() return checked_tab == tab_idx end,
-            SetCheck = function(_, v) if v then checked_tab = tab_idx end end,
-        }
-    end
-    sort_calls = {}
-    mock_gui.hover = { bag = "actor_bag", idx = 2 }
-    -- INV-REWORK-15: RB больше не включает «Медицину»; сама функция фильтра проверяется напрямую
-    local rb_res_1 = inv_exec_medicine_filter()
-    local rb_res_2 = inv_exec_medicine_filter()
-    sort_ok = sort_ok
-        and (string.find(rb_res_1, "^ok:rb=med;sort=8;prev=1;bag=actor_bag;idx=1;") ~= nil)
-        and (string.find(rb_res_2, "^ok:rb=restore;sort=1;prev=8;bag=actor_bag;idx=1;") ~= nil)
-        and (#sort_calls == 4)
-        and (sort_calls[1].idx == 8 and sort_calls[1].ignore == true)
-        and (sort_calls[2].idx == 8 and sort_calls[2].ignore == false)
-        and (sort_calls[3].idx == 1 and sort_calls[3].ignore == true)
-        and (sort_calls[4].idx == 1 and sort_calls[4].ignore == false)
-
     -- Test 5: View panel switching & LB modifier (holding_ctrl + show_full_stats + LB+Y Move_All + LB+X TakeAll / Sell+Buy)
     mock_gui.mode = "inventory"
     mock_gui.hover = { bag = "actor_bag", idx = 1 }
@@ -6438,7 +6958,7 @@ end
 -- and StableItemID re-verification for deferred Category C actions.
 -- ============================================================================
 
-local txn_state = {
+txn_state = {
     next_id            = 1,
     records            = {},
     pending_b_by_id    = {},
@@ -6494,16 +7014,24 @@ function txn_clear()
     return true
 end
 
+local function txn_has_local_pending(id, stable)
+    local pending_rec = txn_state.pending_b_by_id[id]
+    return pending_rec ~= nil and pending_rec.state == "Pending"
+        and (not stable or not pending_rec.stable_id or pending_rec.stable_id.object_id == stable.object_id)
+end
+
+function txn_is_local_item_locked(item_or_ref)
+    local id, stable = extract_item_id_and_stable(item_or_ref)
+    return id >= 0 and txn_has_local_pending(id, stable)
+end
+
 function txn_is_item_locked(item_or_ref)
     local id, stable = extract_item_id_and_stable(item_or_ref)
     if id < 0 then
         return false
     end
-    local pending_rec = txn_state.pending_b_by_id[id]
-    if pending_rec and pending_rec.state == "Pending" then
-        if not stable or not pending_rec.stable_id or pending_rec.stable_id.object_id == stable.object_id then
-            return true
-        end
+    if txn_has_local_pending(id, stable) then
+        return true
     end
     if game and type(game.is_gamepad_item_txn_locked) == "function" then
         local ok_cpp, locked_cpp = pcall(game.is_gamepad_item_txn_locked, id)
@@ -6539,6 +7067,7 @@ function txn_begin(category, op_name, item_or_ref, expected_event, timeout_ms, s
             reason = "ok:sync_ui",
         }
         txn_state.records[tid] = rec
+        txn_state.records[tid - 64] = nil
         txn_state.started_a = txn_state.started_a + 1
         txn_state.confirmed = txn_state.confirmed + 1
         return true, tid, "Confirmed"
@@ -6570,6 +7099,7 @@ function txn_begin(category, op_name, item_or_ref, expected_event, timeout_ms, s
             reason = "pending:awaiting_ge",
         }
         txn_state.records[tid] = rec
+        txn_state.records[tid - 64] = nil
         txn_state.pending_b_by_id[id] = rec
         txn_state.started_b = txn_state.started_b + 1
         return true, tid, "Pending"
@@ -6601,6 +7131,7 @@ function txn_begin(category, op_name, item_or_ref, expected_event, timeout_ms, s
             reason = "pending:deferred_until_unpause",
         }
         txn_state.records[tid] = rec
+        txn_state.records[tid - 64] = nil
         txn_state.started_c = txn_state.started_c + 1
         return true, tid, "Pending"
     elseif cat == "D" then
@@ -6632,6 +7163,7 @@ function txn_begin(category, op_name, item_or_ref, expected_event, timeout_ms, s
             reason = "ok:context_changed_barrier_engaged",
         }
         txn_state.records[tid] = rec
+        txn_state.records[tid - 64] = nil
         txn_state.started_d = txn_state.started_d + 1
         txn_state.confirmed = txn_state.confirmed + 1
         return true, tid, "Confirmed"
@@ -6839,8 +7371,8 @@ function selftest_f41_transactions(mode_arg)
 end
 
 function gp_live_reload_inventory(opts)
-    if _G.gp_inv_pause and type(_G.gp_inv_pause.gp_live_reload_inventory) == "function" then
-        return _G.gp_inv_pause.gp_live_reload_inventory(opts)
+    if type(_G.gp_inv_pause) == "table" and type(rawget(_G.gp_inv_pause, "gp_live_reload_inventory")) == "function" then
+        return rawget(_G.gp_inv_pause, "gp_live_reload_inventory")(opts)
     end
     return "err:no_gp_inv_pause"
 end
@@ -6851,6 +7383,17 @@ if _G then
 end
 
 function on_game_start()
+    if _G and type(_G.gp_universal_bridge) == "table" and type(_G.gp_universal_bridge.ensure_started) == "function" then
+        if type(_G.gp_universal_bridge.get_mode) == "function" and _G.gp_universal_bridge.get_mode() == "uninitialized"
+            and type(_G.getFS) == "function" then
+            local ok_fs, fs = pcall(_G.getFS)
+            if ok_fs and fs and type(fs.exist) == "function" and fs:exist("$game_data$", "plugins\\win64\\gp_universal.dll") ~= nil then
+                pcall(_G.gp_universal_bridge.ensure_started)
+            end
+        elseif type(_G.gp_universal_bridge.is_universal_active) == "function" and _G.gp_universal_bridge.is_universal_active() then
+            pcall(_G.gp_universal_bridge.ensure_started)
+        end
+    end
     -- REL1 / I2.1: run startup self-diagnostics before registering runtime callbacks
     if _G and _G.gp_compat and type(_G.gp_compat.run_startup_diagnostics) == "function" then
         pcall(_G.gp_compat.run_startup_diagnostics)
@@ -6869,6 +7412,10 @@ function on_game_start()
         RegisterScriptCallback("GUI_on_hide", on_gui_change)
         RegisterScriptCallback("on_before_key_press", on_before_key_press_observer)
         RegisterScriptCallback("on_option_change", on_option_change_observer)
+        RegisterScriptCallback("actor_on_net_destroy", invalidate_cursor_query_cache)
+        RegisterScriptCallback("on_before_level_changing", invalidate_cursor_query_cache)
+        RegisterScriptCallback("on_game_load", invalidate_cursor_query_cache)
+        RegisterScriptCallback("main_menu_on_init", invalidate_cursor_query_cache)
     end
 end
 

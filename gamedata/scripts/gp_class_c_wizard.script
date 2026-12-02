@@ -1,0 +1,501 @@
+-- gp_class_c_wizard.script
+-- Stage 4 Universal Engine-Agnostic Class C Rare Gamepad Mapping Wizard (CUIScriptWnd).
+-- Drives gp_universal.dll 21-step low-level SDL3 joystick capture (buttons, hats, stick axes,
+-- trigger axes), neutral wait, Skip/Back/Cancel, and saves SDL3 mapping to user_mappings.txt.
+
+local GUI = nil
+local wiz_state = {
+    open = false,
+    shown = false,
+}
+local in_bridge_tick = false
+local last_state = {
+    active = false,
+    finished = false,
+    waiting_neutral = true,
+    step = 0,
+    total = 21,
+    key = "",
+    label = "",
+    optional = 0,
+    guid = "",
+    name = "",
+    last = "",
+    mapping = "",
+}
+
+local function bridge()
+    return rawget(_G, "gp_universal_bridge")
+end
+
+local function parse_wizard_json(js)
+    local st = {
+        active = false,
+        finished = false,
+        waiting_neutral = true,
+        step = 0,
+        total = 21,
+        key = "",
+        label = "",
+        optional = 0,
+        guid = "",
+        name = "",
+        last = "",
+        mapping = "",
+    }
+    if type(js) ~= "string" or js == "" then
+        return st
+    end
+    st.active = (string.find(js, '"active":true', 1, true) ~= nil)
+    st.finished = (string.find(js, '"finished":true', 1, true) ~= nil)
+    st.waiting_neutral = (string.find(js, '"waiting_neutral":true', 1, true) ~= nil)
+    st.step = tonumber(string.match(js, '"step":(%d+)')) or 0
+    st.total = tonumber(string.match(js, '"total":(%d+)')) or 21
+    st.optional = tonumber(string.match(js, '"optional":(%d+)')) or 0
+    st.key = string.match(js, '"key":"([^"]*)"') or ""
+    st.label = string.match(js, '"label":"([^"]*)"') or ""
+    st.guid = string.match(js, '"guid":"([^"]*)"') or ""
+    st.name = string.match(js, '"name":"([^"]*)"') or ""
+    st.last = string.match(js, '"last":"([^"]*)"') or ""
+    st.mapping = string.match(js, '"mapping":"([^"]*)"') or ""
+    return st
+end
+
+function get_state()
+    return last_state
+end
+
+function is_shown()
+    if not wiz_state.open or not GUI then
+        return false
+    end
+    if type(GUI.IsShown) == "function" then
+        local ok_s, shown = pcall(GUI.IsShown, GUI)
+        return ok_s and shown == true
+    end
+    return wiz_state.shown == true
+end
+
+function is_open()
+    return is_shown()
+end
+
+function is_capture_alive()
+    if not is_shown() then
+        return false
+    end
+    return last_state.active == true and last_state.finished ~= true
+end
+
+function get_gui()
+    return GUI
+end
+
+local function tr(id, fb)
+    if _G.game and type(_G.game.translate_string) == "function" then
+        local ok, s = pcall(_G.game.translate_string, id)
+        if ok and type(s) == "string" and s ~= "" and s ~= id then
+            return s
+        end
+    end
+    return fb
+end
+
+local function refresh_ui(wnd, st)
+    if not wnd then return end
+    local total = math.max(1, tonumber(st.total) or 21)
+    local step_num = math.min(total, (tonumber(st.step) or 0) + 1)
+    if wnd.lbl_title and wnd.lbl_title.TextControl then
+        wnd.lbl_title:TextControl():SetText(tr("ui_gp_eng_wiz_title", "Gamepad Class C Mapping Wizard"))
+    end
+    if wnd.lbl_dev and wnd.lbl_dev.TextControl then
+        if st.name ~= "" then
+            local fmt = tr("ui_gp_eng_wiz_lua_dev_fmt", "Device: %s")
+            local ok_f, txt = pcall(string.format, fmt, st.name)
+            wnd.lbl_dev:TextControl():SetText(ok_f and txt or ("Device: " .. st.name))
+        else
+            wnd.lbl_dev:TextControl():SetText(tr("ui_gp_eng_wiz_sub_no_device", "Device: Unknown"))
+        end
+    end
+    if wnd.lbl_step and wnd.lbl_step.TextControl then
+        if st.finished then
+            wnd.lbl_step:TextControl():SetText(tr("ui_gp_eng_wiz_done_bar", string.format("Complete (%d / %d) - Mapping saved!", total, total)))
+        else
+            local opt_tag = (st.optional == 1) and tr("ui_gp_eng_wiz_optional_suffix", " (optional)") or ""
+            local step_label = (st.label ~= "" and st.label) or tr(string.format("ui_gp_eng_wiz_step_%02d_title", step_num), "")
+            local fmt = tr("ui_gp_eng_wiz_lua_step_fmt", "Step %d / %d: %s")
+            local ok_f, txt = pcall(string.format, fmt, step_num, total, step_label)
+            wnd.lbl_step:TextControl():SetText((ok_f and txt or string.format("Step %d / %d: %s", step_num, total, step_label)) .. opt_tag)
+        end
+    end
+    if wnd.lbl_prompt and wnd.lbl_prompt.TextControl then
+        if st.finished then
+            wnd.lbl_prompt:TextControl():SetText(tr("ui_gp_eng_wiz_footer2", "Press Esc or Cancel to close."))
+        elseif st.waiting_neutral then
+            wnd.lbl_prompt:TextControl():SetText(tr("ui_gp_eng_wiz_state_release", "Release all buttons and center all sticks..."))
+        else
+            local step_pr = tr(string.format("ui_gp_eng_wiz_step_%02d_prompt", step_num), "")
+            if step_pr == "" then step_pr = st.label end
+            local pfmt = tr("ui_gp_eng_wiz_capture_prompt_fmt", "Press or deflect: %s  (Start=Save, Space=Skip, Backspace=Back, Esc=Cancel)")
+            local ok_p, ptxt = pcall(string.format, pfmt, step_pr)
+            wnd.lbl_prompt:TextControl():SetText(ok_p and ptxt or string.format("Press or deflect: %s", step_pr))
+        end
+    end
+    if wnd.lbl_last and wnd.lbl_last.TextControl then
+        local lfmt = tr("ui_gp_eng_wiz_last_captured_fmt", "Last captured: %s")
+        local lval = st.last ~= "" and st.last or "-"
+        local ok_l, ltxt = pcall(string.format, lfmt, lval)
+        wnd.lbl_last:TextControl():SetText(ok_l and ltxt or ("Last captured: " .. lval))
+    end
+    if wnd.btn_back and wnd.btn_back.TextControl then
+        wnd.btn_back:TextControl():SetText(tr("ui_gp_eng_wiz_btn_back", "Back"))
+    end
+    if wnd.btn_skip and wnd.btn_skip.TextControl then
+        wnd.btn_skip:TextControl():SetText(tr("ui_gp_eng_wiz_btn_skip", "Skip"))
+    end
+    if wnd.btn_cancel and wnd.btn_cancel.TextControl then
+        wnd.btn_cancel:TextControl():SetText(tr("ui_gp_eng_wiz_btn_cancel", "Cancel"))
+    end
+end
+
+local function kx()
+    if _G.utils_xml and type(_G.utils_xml.screen_ratio) == "function" then
+        local ok, r = pcall(_G.utils_xml.screen_ratio)
+        if ok and type(r) == "number" and r > 0 and r == r then
+            return r
+        end
+    end
+    if _G.device then
+        local ok, d = pcall(_G.device)
+        if ok and d and d.width and d.height and d.width > 0 and d.height > 0 then
+            return (d.height / d.width) / (768 / 1024)
+        end
+    end
+    return 1.0
+end
+
+local function scale_x(x, k)
+    return math.floor((tonumber(x) or 0) * (tonumber(k) or 1.0) + 0.5)
+end
+
+class "UIGpClassCWizardWnd" (CUIScriptWnd)
+
+function UIGpClassCWizardWnd:__init() super()
+    self:SetWndRect(Frect():set(0, 0, 1024, 768))
+    self:SetAutoDelete(false)
+    if self.AllowWorkInPause then self:AllowWorkInPause(true) end
+    if self.SetWindowName then self:SetWindowName("UIGpClassCWizardWnd") end
+
+    local k = kx()
+    local panel_w = scale_x(600, k)
+    local panel_h = 380
+    local panel_x = math.floor((1024 - panel_w) * 0.5 + 0.5)
+    local panel_y = math.floor((768 - panel_h) * 0.5 + 0.5)
+
+    self.panel = CUIStatic()
+    if self.panel.SetAutoDelete then self.panel:SetAutoDelete(true) end
+    self.panel:SetWndRect(Frect():set(panel_x, panel_y, panel_x + panel_w, panel_y + panel_h))
+    self.panel:InitTexture("ui_inGame2_hint_wnd_main_window")
+    self.panel:SetStretchTexture(true)
+    self:AttachChild(self.panel)
+
+    local function make_lbl(y, h, txt)
+        local st = CUIStatic()
+        if st.SetAutoDelete then st:SetAutoDelete(true) end
+        if type(y) == "number" and y == y and y ~= math.huge and y ~= -math.huge
+            and type(h) == "number" and h == h and h ~= math.huge and h ~= -math.huge then
+            local lx1 = tonumber(scale_x(24, k)) or 0
+            local lx2 = tonumber(scale_x(576, k)) or 0
+            st:SetWndRect(Frect():set(lx1, y, lx2, y + h))
+        end
+        if st.TextControl then
+            st:TextControl():SetText(txt)
+        end
+        self.panel:AttachChild(st)
+        return st
+    end
+
+    self.lbl_title  = make_lbl(18, 28, tr("ui_gp_eng_wiz_title", "Gamepad Class C Mapping Wizard"))
+    self.lbl_dev    = make_lbl(56, 24, tr("ui_gp_eng_wiz_sub_no_device", "Device: -"))
+    self.lbl_step   = make_lbl(96, 32, "")
+    self.lbl_prompt = make_lbl(140, 44, tr("ui_gp_eng_wiz_state_release", "Release all buttons and center all sticks..."))
+    self.lbl_last   = make_lbl(196, 24, "")
+
+    local function make_btn(name, x1, x2, label)
+        local btn = CUI3tButton()
+        if btn.SetAutoDelete then btn:SetAutoDelete(true) end
+        local bx1 = tonumber(scale_x(x1, k)) or 0
+        local bx2 = tonumber(scale_x(x2, k)) or 0
+        btn:SetWndRect(Frect():set(bx1, 296, bx2, 334))
+        if btn.InitTexture then btn:InitTexture("ui_inGame2_servers_list_button") end
+        if btn.SetStretchTexture then btn:SetStretchTexture(true) end
+        if btn.TextControl then btn:TextControl():SetText(label) end
+        self:Register(btn, name)
+        self.panel:AttachChild(btn)
+        return btn
+    end
+
+    self.btn_back   = make_btn("btn_back",   36,  186, tr("ui_gp_eng_wiz_btn_back", "Back"))
+    self.btn_skip   = make_btn("btn_skip",   225, 375, tr("ui_gp_eng_wiz_btn_skip", "Skip"))
+    self.btn_cancel = make_btn("btn_cancel", 414, 564, tr("ui_gp_eng_wiz_btn_cancel", "Cancel"))
+
+    self:AddCallback("btn_back", ui_events.BUTTON_CLICKED, self.OnBack, self)
+    self:AddCallback("btn_skip", ui_events.BUTTON_CLICKED, self.OnSkip, self)
+    self:AddCallback("btn_cancel", ui_events.BUTTON_CLICKED, self.OnCancel, self)
+end
+
+function UIGpClassCWizardWnd:OnBack()
+    back()
+end
+
+function UIGpClassCWizardWnd:OnSkip()
+    skip()
+end
+
+function UIGpClassCWizardWnd:OnCancel()
+    close()
+end
+
+function UIGpClassCWizardWnd:Update()
+    CUIScriptWnd.Update(self)
+    if not is_shown() then
+        return
+    end
+    local ub = bridge()
+    if ub and type(ub.tick) == "function" and not in_bridge_tick then
+        local mm_active = (_G.main_menu and type(_G.main_menu.get_main_menu) == "function" and _G.main_menu.get_main_menu() ~= nil)
+        if mm_active then
+            in_bridge_tick = true
+            pcall(ub.tick)
+            in_bridge_tick = false
+        end
+    end
+    tick()
+end
+
+function UIGpClassCWizardWnd:OnKeyboard(dik, keyboard_action)
+    local res = CUIScriptWnd.OnKeyboard(self, dik, keyboard_action)
+    if keyboard_action == ui_events.WINDOW_KEY_PRESSED then
+        if dik == DIK_keys.DIK_ESCAPE then
+            close()
+            return true
+        elseif dik == DIK_keys.DIK_SPACE then
+            skip()
+            return true
+        elseif dik == DIK_keys.DIK_BACK then
+            back()
+            return true
+        elseif dik == DIK_keys.DIK_RETURN or dik == DIK_keys.DIK_NUMPADENTER then
+            save_early_or_close()
+            return true
+        end
+    end
+    return res
+end
+
+function save_early_or_close()
+    local ub = bridge()
+    if ub and type(ub.wizard_save_early) == "function" then
+        local ok, saved = pcall(ub.wizard_save_early)
+        if ok and saved == true then
+            if type(ub.show_toast) == "function" then
+                ub.show_toast(tr("ui_gp_eng_remap_wiz_saved_ok", "Gamepad mapping saved!"), "ok", 2500)
+            end
+            close()
+            return true
+        end
+    end
+    if last_state.finished then
+        close()
+        return true
+    end
+    return false
+end
+
+local function resolve_main_menu_host()
+    if _G.main_menu and type(_G.main_menu.get_main_menu) == "function" then
+        local ok, mm = pcall(_G.main_menu.get_main_menu)
+        if ok and mm and mm.AttachChild then
+            if type(mm.IsShown) ~= "function" or mm:IsShown() == true then
+                return mm
+            end
+        end
+    end
+    return nil
+end
+
+function open(slot_index, host_dialog)
+    local ub = bridge()
+    if ub and type(ub.wizard_start) == "function" then
+        ub.wizard_start(slot_index or -1)
+    end
+    if _G.game and type(_G.game.consume_all_gamepad_buttons) == "function" then
+        pcall(_G.game.consume_all_gamepad_buttons)
+    end
+    if not GUI then
+        GUI = UIGpClassCWizardWnd()
+    end
+    local host = host_dialog or resolve_main_menu_host()
+    if host and host.AttachChild then
+        if not rawequal(GUI.host_dialog, host) then
+            if GUI.host_dialog and GUI.host_dialog.DetachChild then
+                pcall(GUI.host_dialog.DetachChild, GUI.host_dialog, GUI)
+            end
+            if GUI.SetAutoDelete then GUI:SetAutoDelete(false) end
+            host:AttachChild(GUI)
+            GUI.host_dialog = host
+        end
+        if GUI.Show then GUI:Show(true) end
+        if GUI.Enable then GUI:Enable(true) end
+    else
+        if GUI.host_dialog and GUI.host_dialog.DetachChild then
+            pcall(GUI.host_dialog.DetachChild, GUI.host_dialog, GUI)
+        end
+        GUI.host_dialog = nil
+        if GUI.ShowDialog then
+            GUI:ShowDialog(true)
+        elseif GUI.Show then
+            GUI:Show(true)
+        end
+        if _G.Register_UI then
+            pcall(_G.Register_UI, "UIGpClassCWizardWnd", "gp_class_c_wizard")
+        end
+    end
+    if ub and type(ub.install_menu_update_hooks) == "function" then
+        pcall(ub.install_menu_update_hooks)
+    end
+    wiz_state.open = true
+    if type(GUI.IsShown) == "function" then
+        local ok_s, shown = pcall(GUI.IsShown, GUI)
+        wiz_state.shown = (ok_s and shown == true)
+    else
+        wiz_state.shown = true
+    end
+    if not wiz_state.shown then
+        close()
+        return false
+    end
+    tick()
+    return true
+end
+
+function close()
+    wiz_state.open = false
+    wiz_state.shown = false
+    local ub = bridge()
+    if ub and type(ub.wizard_stop) == "function" then
+        ub.wizard_stop()
+    end
+    if _G.game and type(_G.game.consume_all_gamepad_buttons) == "function" then
+        pcall(_G.game.consume_all_gamepad_buttons)
+    end
+    if GUI then
+        if GUI.host_dialog then
+            local hd = GUI.host_dialog
+            GUI.host_dialog = nil
+            if hd.DetachChild then
+                pcall(hd.DetachChild, hd, GUI)
+            end
+            if GUI.Show then
+                pcall(GUI.Show, GUI, false)
+            end
+        else
+            if GUI.HideDialog then
+                pcall(GUI.HideDialog, GUI)
+            elseif GUI.Show then
+                pcall(GUI.Show, GUI, false)
+            end
+            if _G.Unregister_UI then
+                pcall(_G.Unregister_UI, "UIGpClassCWizardWnd")
+            end
+        end
+    end
+    last_state.active = false
+    return true
+end
+
+function skip()
+    local ub = bridge()
+    if ub and type(ub.wizard_skip) == "function" then
+        ub.wizard_skip()
+    end
+    tick()
+    return true
+end
+
+function back()
+    local ub = bridge()
+    if ub and type(ub.wizard_back) == "function" then
+        ub.wizard_back()
+    end
+    tick()
+    return true
+end
+
+function tick()
+    local ub = bridge()
+    local js = ""
+    if ub and type(ub.wizard_poll) == "function" then
+        local _, raw_js = ub.wizard_poll()
+        js = raw_js or ""
+    end
+    if js ~= "" then
+        last_state = parse_wizard_json(js)
+    end
+    if GUI then
+        refresh_ui(GUI, last_state)
+    end
+    if last_state.finished and is_open() then
+        if ub and type(ub.show_toast) == "function" then
+            ub.show_toast(tr("ui_gp_eng_remap_wiz_saved_ok", "Gamepad mapping saved!"), "ok", 2500)
+        end
+        close()
+    end
+    return last_state
+end
+
+function reset_for_test()
+    if GUI then
+        close()
+    end
+    GUI = nil
+    last_state = parse_wizard_json("")
+end
+
+function selftest()
+    local st = parse_wizard_json('{"active":true,"finished":false,"waiting_neutral":false,"step":3,"total":21,"key":"y","label":"Y / Triangle","optional":0,"guid":"abc","name":"TestPad","last":"b2","mapping":""}')
+    return st.active == true and st.step == 3 and st.key == "y" and st.last == "b2"
+end
+
+local callbacks_registered = false
+function cleanup_on_exit()
+    if GUI then
+        pcall(close)
+        GUI = nil
+    end
+    if type(_G.Unregister_UI) == "function" then
+        pcall(_G.Unregister_UI, "UIGpClassCWizardWnd")
+    end
+end
+
+function on_localization_change()
+    if GUI and not is_open() then
+        GUI = nil
+    end
+end
+
+function on_screen_resolution_changed()
+    if GUI and not is_open() then
+        GUI = nil
+    end
+end
+
+function on_game_start()
+    if not callbacks_registered and type(_G.RegisterScriptCallback) == "function" then
+        callbacks_registered = true
+        pcall(_G.RegisterScriptCallback, "actor_on_net_destroy", cleanup_on_exit)
+        pcall(_G.RegisterScriptCallback, "main_menu_on_quit", cleanup_on_exit)
+        pcall(_G.RegisterScriptCallback, "on_localization_change", on_localization_change)
+        pcall(_G.RegisterScriptCallback, "on_screen_resolution_changed", on_screen_resolution_changed)
+    end
+end

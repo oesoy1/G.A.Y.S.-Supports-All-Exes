@@ -18,7 +18,7 @@ local status = ""
 local SEL = { 0, 210, 200, 255 }    -- r, g, b, a (Р8: 255,0,210,200 в ARGB)
 local HOV = { 0, 210, 200, 128 }
 
-local T = gp_ui_tune
+local T = setmetatable({}, { __index = function(_, k) local t = rawget(_G, "gp_ui_tune"); return t and t[k] end })
 
 local function L(s) return T.u8(s) end
 local function has_imgui() return ImGui ~= nil end
@@ -122,7 +122,7 @@ function update_screen(sid, gui)
             local dpx, dpy = m.x - drag.x, m.y - drag.y
             if el and (dpx ~= 0 or dpy ~= 0) then
                 local ddx, ddy = T.px_delta_to_units(el.unit, dpx, dpy)
-                T.move_element(el, gui, ddx, ddy, 0, 0)
+                T.move_element(el, gui, ddx, ddy, 0, 0, drag)
                 T.apply_screen(sid, gui)
                 drag.x, drag.y = m.x, m.y
             end
@@ -312,7 +312,7 @@ function draw_menu_item()
     local clicked = ImGui.MenuItem(L_id("ui_gp_uidbg_title", "Редактор интерфейса"), "", is_open, allowed)
     if clicked then set_open(not is_open) end
     if not allowed and ImGui.IsItemHovered(0) then
-        ImGui.SetTooltip(L_id("ui_gp_uidbg_tip_enable", "Enable \"UI Editor\" in gamepad settings."))
+        ImGui.SetTooltip(L_id("ui_gp_uidbg_tip_enable", "Launch with -dbg or enable \"Detailed trace\" in gamepad settings."))
     end
     return clicked
 end

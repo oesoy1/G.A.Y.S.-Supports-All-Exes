@@ -226,6 +226,12 @@ local GLYPHS = {
 -- The footer atlas contains native-size category art, surface bevels and font glyphs.
 -- Button badges use Dot Marks atlases via gp_icons (ICONS-1, 2026-11-14).
 local ATLAS = "ui\\ui_gp_xbox_graphite_p12"
+local SHARED_RAIL_TEXTURE = "ui\\ui_gp_inv_equipment_wide_rail_v6_aligned"
+local SHARED_RAIL_LEFT, SHARED_RAIL_TOP, SHARED_RAIL_RIGHT, SHARED_RAIL_BOTTOM = 20, 1468, 660, 1526
+local SHARED_RAIL_WIDTH, SHARED_RAIL_CROP_TOP, SHARED_RAIL_HEIGHT = 684, 1456, 80
+local SHARED_TRIGGER_LEFT, SHARED_TRIGGER_RIGHT = 31 / 273, 241 / 273
+local SHARED_CATEGORY_LEFT, SHARED_CATEGORY_RIGHT = 52 / 273, 220 / 273
+
 local LABEL_IDS = { take = "ui_gp_inv_hint_select", remove = "ui_gp_inv_hint_unequip", description = "ui_gp_inv_hint_desc", menu = "ui_gp_inv_hint_menu", section = "ui_gp_inv_hint_section" }
 local LABEL_EN = { take = "Take", remove = "Remove", description = "Details", menu = "Menu", section = "Section" }
 local function tr_label(k)
@@ -236,9 +242,11 @@ local function tr_label(k)
     end
     return LABEL_EN[k] or k
 end
--- Видимая высота значков в базовых единицах футера (при 1080p u=1: кружок 25 px = прежним 28*0.914, плашка LT/RT 25x41 px = INV-REWORK-26)
+-- Command and filter badge heights in 1080p design pixels.
 local CMD_VIS_H = 25
-local TRIG_VIS_H = 25
+local TRIG_VIS_H = 17
+local TRIG_BOX_H = 27
+local TRIG_GAP = 5
 local COLORS = { normal = {216,216,210}, quiet = {168,171,165}, heavy = {240,106,66},
     available = {8,9,8}, selected = {241,241,235}, disabled = {112,115,109} }
 
@@ -265,12 +273,34 @@ local function badge_sprite(parent)
     return w
 end
 
+local function is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function safe_vec2(x, y)
+    if not (is_finite_num(x) and is_finite_num(y)) then return nil end
+    if vector2 == nil then return nil end
+    return vector2():set(x, y)
+end
+
+local function safe_frect(x1, y1, x2, y2)
+    if not (is_finite_num(x1) and is_finite_num(y1) and is_finite_num(x2) and is_finite_num(y2)) then return nil end
+    if Frect == nil then return nil end
+    return Frect():set(x1, y1, x2, y2)
+end
+
 local function draw(w, f, x, y, width, height, tx, ty, tw, th, color)
+    if not (w and f and is_finite_num(f.sx) and f.sx ~= 0 and is_finite_num(f.sy) and f.sy ~= 0) then return end
+    if not (is_finite_num(x) and is_finite_num(y) and is_finite_num(width) and is_finite_num(height)) then return end
     local left, top = px(x), px(y)
     local right, bottom = px(x + width), px(y + height)
-    w:SetWndPos(vector2():set(left / f.sx, top / f.sy))
-    w:SetWndSize(vector2():set((right-left) / f.sx, (bottom-top) / f.sy))
-    w:SetTextureRect(Frect():set(tx, ty, tx+tw, ty+th))
+    local vp = safe_vec2(left / f.sx, top / f.sy)
+    local vs = safe_vec2((right - left) / f.sx, (bottom - top) / f.sy)
+    local tr = (is_finite_num(tx) and is_finite_num(ty) and is_finite_num(tw) and is_finite_num(th))
+        and safe_frect(tx, ty, tx + tw, ty + th) or nil
+    if vp then w:SetWndPos(vp) end
+    if vs then w:SetWndSize(vs) end
+    if tr then w:SetTextureRect(tr) end
     w:SetTextureColor(GetARGB(255, color and color[1] or 255, color and color[2] or 255, color and color[3] or 255))
     w:Show(true)
 end
@@ -317,47 +347,155 @@ local function remember_native(f, gui)
     end
 end
 
+local VANILLA_8_ICON_MAP = { 1, 2, 3, 4, 5, 6, 8, 10 }
+local SORT_ICON_NAME_TO_IDX = {
+    all = 1, weapon = 2, outfit = 3, ammo = 4, arty = 5,
+    utility = 6, tool = 7, meds_consumable = 8, food_drink = 9, misc = 10,
+}
+
+local function resolve_footer_profile(gui)
+    local fp = rawget(_G, "gp_ui_fingerprint")
+    if type(fp) == "table" and type(fp.resolve_screen_profile) == "function" then
+        local ok_p, prof = pcall(fp.resolve_screen_profile, "inventory", gui)
+        if ok_p and type(prof) == "table" and type(prof.spec) == "table" then
+            return prof.spec, prof
+        end
+    end
+    return nil
+end
+
+local function parse_sort_icons_map(str)
+    if type(str) ~= "string" or str == "" then return nil end
+    local out = {}
+    for tok in str:gmatch("[^,%s]+") do
+        local idx = SORT_ICON_NAME_TO_IDX[tok] or tonumber(tok)
+        if idx then out[#out + 1] = idx end
+    end
+    return (#out > 0) and out or nil
+end
+
+local function menu_hints_visible()
+    local ic = _G.gp_icons
+    return (not ic or not ic.hints_visible) or ic.hints_visible("menu")
+end
+
+function shared_geometry(gui)
+    if not menu_hints_visible() then return nil end
+    if not gui or gui.mode ~= "inventory" or not gui.player_weight_cap
+        or not gui.player_weight or not gui.player_weight_max then return nil end
+    local count = type(gui.sort_btn) == "table" and #gui.sort_btn or 0
+    if count ~= 8 and count ~= 10 then return nil end
+
+    local spec, prof = resolve_footer_profile(gui)
+    if spec and (spec.allow_footer_arrange == false or spec.allow_footer_arrange == "false") then return nil end
+    local layout = spec and spec.footer_layout or nil
+    local layout_ok = (layout == "gamma_v6" or layout == "vanilla_8"
+        or (layout == "compact_3col" and (not prof or prof.profile_id == nil or prof.profile_id == "vanilla_anomaly_153")))
+    if prof and prof.has_evidence and ((prof.tier or 1) >= 2 or not layout_ok) then return nil end
+
+    local pause = gp_inv_pause
+    if not pause or type(pause.footer_geometry) ~= "function" then return nil end
+    local g = pause.footer_geometry(gui)
+    if not g or not (is_finite_num(g.x) and is_finite_num(g.y) and is_finite_num(g.w)
+        and is_finite_num(g.h) and is_finite_num(g.axis) and g.w > 0 and g.h > 0
+        and g.axis > g.y and g.axis < g.y + g.h) then return nil end
+    return g
+end
+
+local function tab_center(f, index)
+    if f.shared then return f.tab_first + (index - 1) * f.tab_pitch end
+    return f.base + (f.tab_start_x + 25 + (index - 1) * 50) * f.unit
+end
+
 local function set_buttons(f, enabled)
-    local u = f.unit
+    local u = f.tab_unit
+    local half_pitch = f.tab_pitch * 0.5
+    local n_tabs = f.n_tabs or 10
+    local valid_scale = is_finite_num(f.sx) and f.sx ~= 0 and is_finite_num(f.sy) and f.sy ~= 0
+        and is_finite_num(f.sort_x) and is_finite_num(f.sort_y)
+        and is_finite_num(f.base) and is_finite_num(f.axis) and is_finite_num(u)
     for i, b in ipairs(f.buttons) do
-        if enabled then
-            local left = px(f.base + (69 + (i-1)*50)*u)
-            local right = px(f.base + (69 + i*50)*u)
-            local top, bottom = px(f.axis-16*u), px(f.axis+16*u)
-            b.w:SetWndPos(vector2():set(left/f.sx-f.sort_x,top/f.sy-f.sort_y))
-            b.w:SetWndSize(vector2():set((right-left)/f.sx,(bottom-top)/f.sy))
+        if enabled and i <= n_tabs then
+            if valid_scale then
+                local cx = tab_center(f, i)
+                local left, right = px(cx - half_pitch), px(cx + half_pitch)
+                local top, bottom = px(f.axis-16*u), px(f.axis+16*u)
+                local vp = safe_vec2(left/f.sx-f.sort_x, top/f.sy-f.sort_y)
+                local vs = safe_vec2((right-left)/f.sx, (bottom-top)/f.sy)
+                if vp then b.w:SetWndPos(vp) end
+                if vs then b.w:SetWndSize(vs) end
+            end
         else
-            b.w:SetWndPos(vector2():set(b.x,b.y))
-            b.w:SetWndSize(vector2():set(b.width,b.height))
+            local vp = safe_vec2(b.x, b.y)
+            local vs = safe_vec2(b.width, b.height)
+            if vp then b.w:SetWndPos(vp) end
+            if vs then b.w:SetWndSize(vs) end
         end
     end
 end
 
-local function create(gui, rects, dev)
+local function create(gui, rects, dev, shared, geometry_key)
     local sx, sy = dev.width/1024, dev.height/768
     local left = px(rects.rail.left*sx)
     local right = px(rects.rail.right*sx)
     local top = px(rects.rail.top*sy)
+    local bottom = px(rects.rail.bottom*sy)
     local panel_left = px((rects.ply.x+12)*sx)
     local panel_right = px((rects.ply.x+rects.ply.w-7.8)*sx)
     local unit = math.min(dev.height/1080, (right-left)/639, (panel_right-panel_left)/893)
+    local spec = resolve_footer_profile(gui)
+    local footer_layout = spec and spec.footer_layout or nil
+    local icon_map = spec and parse_sort_icons_map(spec.sort_icons_map) or nil
+    local n_tabs = (type(gui.sort_btn) == "table" and #gui.sort_btn > 0) and math.min(#gui.sort_btn, 10)
+        or ((footer_layout == "vanilla_8" or (icon_map and #icon_map == 8)) and 8 or 10)
+    local tab_start_x = 69 + (10 - n_tabs) * 25
+    local axis = top + 20 * unit
+    local rail_left, rail_right = left, right
+    local rail_half_height = math.min(axis - top, bottom - axis)
+    local command_left = px((rects.ply.x + 8.4) * sx)
+    local command_right = px((rects.ply.x + rects.ply.w - 4.2) * sx)
+    local command_top, command_h = top, px(top + 40 * unit) - top
+    local tab_pitch, tab_first, tab_unit = 50 * unit, nil, unit
+    local trigger_left, trigger_right
+    if shared then
+        left, top, right, bottom = shared.x * sx, shared.y * sy, (shared.x + shared.w) * sx, (shared.y + shared.h) * sy
+        axis = shared.axis * sy
+        local rail_width, rail_height = right - left, bottom - top
+        rail_left = left + SHARED_RAIL_LEFT / SHARED_RAIL_WIDTH * rail_width
+        rail_right = left + SHARED_RAIL_RIGHT / SHARED_RAIL_WIDTH * rail_width
+        local opening_top = top + (SHARED_RAIL_TOP - SHARED_RAIL_CROP_TOP) / SHARED_RAIL_HEIGHT * rail_height
+        local opening_bottom = top + (SHARED_RAIL_BOTTOM - SHARED_RAIL_CROP_TOP) / SHARED_RAIL_HEIGHT * rail_height
+        rail_half_height = math.min(axis - opening_top, opening_bottom - axis)
+        command_top, command_h = axis - 12.6 * sy, 27.4 * sy
+        panel_left, panel_right = command_left, command_right
+        unit = math.min(dev.height / 1080, command_h / 38, (command_right - command_left) / 580)
+        tab_pitch = (SHARED_CATEGORY_RIGHT - SHARED_CATEGORY_LEFT) * rail_width / (n_tabs - 1)
+        tab_first = left + SHARED_CATEGORY_LEFT * rail_width
+        tab_unit = math.min(dev.height / 1080, tab_pitch / 38, rail_half_height / 16)
+        trigger_left, trigger_right = left + SHARED_TRIGGER_LEFT * rail_width, left + SHARED_TRIGGER_RIGHT * rail_width
+    end
     local root = CUIWindow()
     root:SetAutoDelete(true)
     root:Enable(false)
     gui:AttachChild(root)
     local f = { root=root, sx=sx, sy=sy, unit=unit, base=(left+right-639*unit)*0.5,
-        axis=top+20*unit, rail_left=left, rail_right=right, panel_left=panel_left, panel_right=panel_right,
+        n_tabs=n_tabs, tab_start_x=tab_start_x, footer_layout=footer_layout, icon_map=icon_map,
+        shared=shared ~= nil, geometry_key=geometry_key, tab_pitch=tab_pitch, tab_first=tab_first, tab_unit=tab_unit,
+        trigger_left=trigger_left, trigger_right=trigger_right,
+        axis=axis, rail_left=rail_left, rail_right=rail_right, rail_half_height=rail_half_height,
+        panel_left=panel_left, panel_right=panel_right,
         sort_x=rects.equ.x+rects.sort.x, sort_y=rects.equ.y+rects.sort.y,
         native={}, buttons={}, categories={}, digits={}, badges={}, text={}, cache={} }
     remember_native(f, gui)
-    local surface_height = px(top+40*unit) - top
     f.surface = sprite(root)
-    draw(f.surface, f, left, top, right-left, surface_height, 2,68,639,40)
+    if shared then
+        f.surface:InitTexture(SHARED_RAIL_TEXTURE)
+        draw(f.surface, f, left, top, right - left, bottom - top, 0, SHARED_RAIL_CROP_TOP, SHARED_RAIL_WIDTH, SHARED_RAIL_HEIGHT)
+    else
+        draw(f.surface, f, left, top, right - left, command_h, 2, 68, 639, 40)
+    end
     f.command_surface = sprite(root)
-    -- Cover the inner bevels up to the black frame. Keep the command and weight anchors inset.
-    local command_left = px((rects.ply.x+8.4)*sx)
-    local command_right = px((rects.ply.x+rects.ply.w-4.2)*sx)
-    draw(f.command_surface, f, command_left, top, command_right-command_left, surface_height, 2,258,893,40)
+    draw(f.command_surface, f, command_left, command_top, command_right - command_left, command_h, 2, 258, 893, 40)
     for i = 1, 10 do
         f.categories[i] = sprite(root)
         f.digits[i] = {}
@@ -376,11 +514,6 @@ end
 local function icon_scale_k()
     local ic = _G.gp_icons
     return (ic and ic.scale_k) and ic.scale_k() or 1.0
-end
-
-local function menu_hints_visible()
-    local ic = _G.gp_icons
-    return (not ic or not ic.hints_visible) or ic.hints_visible("menu")
 end
 
 local function icon_revision()
@@ -412,11 +545,19 @@ end
 
 local function place_badge(w, f, box_x, box_y, box_w, box_h, texture)
     if texture and texture ~= "" and w ~= nil then
+        if not (f and is_finite_num(f.sx) and f.sx ~= 0 and is_finite_num(f.sy) and f.sy ~= 0
+            and is_finite_num(box_x) and is_finite_num(box_y)
+            and is_finite_num(box_w) and is_finite_num(box_h)) then
+            w:Show(false)
+            return
+        end
         w:InitTexture(texture)
         local left, top = px(box_x), px(box_y)
         local right, bottom = px(box_x + box_w), px(box_y + box_h)
-        w:SetWndPos(vector2():set(left / f.sx, top / f.sy))
-        w:SetWndSize(vector2():set((right - left) / f.sx, (bottom - top) / f.sy))
+        local vp = safe_vec2(left / f.sx, top / f.sy)
+        local vs = safe_vec2((right - left) / f.sx, (bottom - top) / f.sy)
+        if vp then w:SetWndPos(vp) end
+        if vs then w:SetWndSize(vs) end
         w:SetTextureColor(GetARGB(255, 255, 255, 255))
         w:Show(true)
     elseif w ~= nil then
@@ -424,22 +565,54 @@ local function place_badge(w, f, box_x, box_y, box_w, box_h, texture)
     end
 end
 
+local function place_filter_badge(w, f, left, right, token, semantic, center)
+    local u = f.shared and (f.sy * 768 / 1080) or f.unit
+    local visible_w, _, width, height = badge_metrics(token, f.shared and 26 or TRIG_VIS_H)
+    center = center or (left + right) * 0.5
+    local half_width = math.min(center - left, right - center)
+    local max_width, max_height, fit_width
+    if f.shared then
+        -- Transparent horizontal padding may extend into the gap; the visible mark must clear the tab.
+        max_width = 2 * (half_width - 2 * u)
+        max_height = 2 * (f.rail_half_height - 1.5 * u)
+        fit_width = visible_w
+    else
+        max_width = 2 * (half_width - TRIG_GAP * u)
+        max_height = math.min(TRIG_BOX_H * u, 2 * (f.rail_half_height - TRIG_GAP * u))
+        fit_width = width
+    end
+    if max_width <= 1 or max_height <= 1 then
+        w:Show(false)
+        return
+    end
+    local scale = math.min(u, max_width / fit_width, max_height / height)
+    width, height = width * scale, height * scale
+    place_badge(w, f, center - width * 0.5, f.axis - height * 0.5, width, height, badge_tex(token, semantic))
+end
+
 local function refresh_categories(f, active)
-    local u = f.unit
+    local u = f.tab_unit
+    local n_tabs = f.n_tabs or 10
     for i, tab in ipairs(f.categories) do
-        local button = f.buttons[i] and f.buttons[i].w
-        local selected = button and button:GetCheck()
-        local color = selected and COLORS.selected or COLORS.available
-        if not selected and button and button.IsEnabled and not button:IsEnabled() then color = COLORS.disabled end
-        local x = f.base + (94+(i-1)*50)*u
-        draw(tab,f,x-16*u,f.axis-14*u,32*u,28*u,2+(i-1)*36,2,32,28,color)
-        if selected then draw(f.indicator,f,x-9*u,f.axis+15*u,18*u,2*u,652,72,18,2) end
-        if not active then
-            local digit = glyphs(tostring(i))
-            -- These are key labels, small and at the corner of their category.
-            draw_text(f,f.digits[i],digit,x+11*u,f.axis+14*u,COLORS.quiet,u*0.48)
-        else
+        if i > n_tabs then
+            tab:Show(false)
             for _, w in ipairs(f.digits[i]) do w:Show(false) end
+        else
+            local button = f.buttons[i] and f.buttons[i].w
+            local selected = button and button:GetCheck()
+            local color = selected and COLORS.selected or COLORS.available
+            if not selected and button and button.IsEnabled and not button:IsEnabled() then color = COLORS.disabled end
+            local x = tab_center(f, i)
+            local tex_idx = (f.icon_map and f.icon_map[i]) or ((n_tabs == 8) and (VANILLA_8_ICON_MAP[i] or i) or i)
+            draw(tab,f,x-16*u,f.axis-14*u,32*u,28*u,2+(tex_idx-1)*36,2,32,28,color)
+            if selected then draw(f.indicator,f,x-9*u,f.axis+15*u,18*u,2*u,652,72,18,2) end
+            if not active then
+                local digit = glyphs(tostring(i))
+                -- These are key labels, small and at the corner of their category.
+                draw_text(f,f.digits[i],digit,x+11*u,f.axis+14*u,COLORS.quiet,u*0.48)
+            else
+                for _, w in ipairs(f.digits[i]) do w:Show(false) end
+            end
         end
     end
 end
@@ -481,12 +654,25 @@ local function refresh_row(f, gui, active, glyph_set, bag, a_text)
     end
     -- Four commands; the gap shrinks before anything is hidden.
     local text_w = run[1].width+run[2].width+run[3].width+run[4].width
-    local gap = 40
-    local function needed_for(g) return (icons_adv+g*3+text_w)*u end
-    while gap > 20 and wx - (x + needed_for(gap)) < 32*u do gap = gap - 4 end
-    -- Weight is right-aligned and cannot move the commands. If exceptional
-    -- strings cannot fit, keep the weight readable rather than overlap it.
-    show_commands = show_commands and wx - (x + needed_for(gap)) >= 32*u
+    local gap, min_gap, clearance = 40, 20, 32
+    if f.shared then gap, min_gap, clearance = 28, 12, 18 end
+    local function needed_for(g, scale_u) return (icons_adv + g * 3 + text_w) * (scale_u or u) end
+    while gap > min_gap and wx - (x + needed_for(gap, u)) < clearance * u do gap = gap - 4 end
+    local cu = u
+    if f.shared and show_commands and wx - (x + needed_for(gap, cu)) < clearance * cu then
+        local avail = wx - x
+        local total_du = icons_adv + gap * 3 + text_w + clearance
+        local fit_u = total_du > 0 and (avail / total_du) or 0
+        if fit_u >= 0.35 then
+            cu = fit_u
+        end
+    end
+    -- Leave a gap before the weight, including with unusually long translated labels.
+    show_commands = show_commands and wx - (x + needed_for(gap, cu)) >= clearance * cu - 0.01
+    if f.shared and show_commands then
+        x = x + math.max(0, wx - x - needed_for(gap, cu) - clearance * cu) * 0.5
+    end
+    local cmd_baseline = f.axis + 8 * cu
     for i = 1,4 do
         local slot = slots[i]
         if show_commands then
@@ -494,13 +680,13 @@ local function refresh_row(f, gui, active, glyph_set, bag, a_text)
             local tex = badge_tex(tokens[i], button_names[i])
             place_badge(
                 f.badges[slot.b], f,
-                x + (1.5 - m.pad_x) * u,
-                f.axis - m.bh * 0.5 * u,
-                m.bw * u, m.bh * u, tex
+                x + (1.5 - m.pad_x) * cu,
+                f.axis - m.bh * 0.5 * cu,
+                m.bw * cu, m.bh * cu, tex
             )
-            x = x+m.adv*u
-            draw_text(f,f.text[slot.t],run[i],x,baseline,COLORS.normal)
-            x = x+(run[i].width+gap)*u
+            x = x+m.adv*cu
+            draw_text(f,f.text[slot.t],run[i],x,cmd_baseline,COLORS.normal,cu)
+            x = x+(run[i].width+gap)*cu
         else
             f.badges[slot.b]:Show(false)
             for _,w in ipairs(f.text[slot.t]) do w:Show(false) end
@@ -509,18 +695,23 @@ local function refresh_row(f, gui, active, glyph_set, bag, a_text)
 end
 
 function update(gui, hints, active, bag)
-    if not gui or gui.mode ~= "inventory" or not gui.player_weight_cap or not gui.player_weight or not gui.player_weight_max then
+    if not gui or gui.mode ~= "inventory" or not active or not menu_hints_visible()
+        or not gui.player_weight_cap or not gui.player_weight or not gui.player_weight_max then
         if hints and hints.pixel_footer then destroy(gui,hints) end
         return false
     end
     local dev = device()
     local f = hints.pixel_footer
-    if f and (f.sx ~= dev.width/1024 or f.sy ~= dev.height/768) then
+    local shared = active and shared_geometry(gui) or nil
+    local geometry_key = shared and table.concat({ shared.x, shared.y, shared.w, shared.h, shared.axis }, "|")
+    local cur_n_tabs = (type(gui.sort_btn) == "table" and #gui.sort_btn > 0) and math.min(#gui.sort_btn, 10) or 10
+    if f and (f.sx ~= dev.width/1024 or f.sy ~= dev.height/768 or f.n_tabs ~= cur_n_tabs
+        or f.geometry_key ~= geometry_key) then
         destroy(gui, hints)
         f = nil
     end
     if not f then
-        f = create(gui,hints.rects,dev)
+        f = create(gui, hints.rects, dev, shared, geometry_key)
         hints.pixel_footer = f
     end
     f.root:Show(true)
@@ -541,20 +732,14 @@ function update(gui, hints, active, bag)
         refresh_categories(f,active)
         f.cache.category = category_key
     end
-    local u = f.unit
-    local trigger_key = table.concat({ tostring(show_hints), glyph_set, tostring(rev), binding("LT"), binding("RT") }, "|")
+    local lt_tok, rt_tok = binding("LT"), binding("RT")
+    local trigger_key = table.concat({ tostring(show_hints), glyph_set, tostring(rev), lt_tok, rt_tok }, "|")
     if trigger_key ~= f.cache.triggers then
         if show_hints then
-            -- Center each hint in the visible gap from frame to category silhouette.
-            local first_edge = f.base + (94 - 16 + 4)*u
-            local last_edge = f.base + (544 - 16 + 29)*u
-            local lt_tok, rt_tok = binding("LT"), binding("RT")
-            local _, _, lt_bw, lt_bh = badge_metrics(lt_tok, TRIG_VIS_H)
-            local _, _, rt_bw, rt_bh = badge_metrics(rt_tok, TRIG_VIS_H)
-            local lt_cx = (f.rail_left + first_edge) * 0.5
-            local rt_cx = (f.rail_right + last_edge) * 0.5
-            place_badge(f.badges[4], f, lt_cx - lt_bw * 0.5 * u, f.axis - lt_bh * 0.5 * u, lt_bw * u, lt_bh * u, badge_tex(lt_tok, "LT"))
-            place_badge(f.badges[5], f, rt_cx - rt_bw * 0.5 * u, f.axis - rt_bh * 0.5 * u, rt_bw * u, rt_bh * u, badge_tex(rt_tok, "RT"))
+            local first_edge = tab_center(f, 1) - 16 * f.tab_unit
+            local last_edge = tab_center(f, f.n_tabs) + 16 * f.tab_unit
+            place_filter_badge(f.badges[4], f, f.rail_left, first_edge, lt_tok, "LT", f.trigger_left)
+            place_filter_badge(f.badges[5], f, last_edge, f.rail_right, rt_tok, "RT", f.trigger_right)
         else
             f.badges[4]:Show(false)
             f.badges[5]:Show(false)
@@ -583,10 +768,16 @@ end
 function destroy(gui,hints)
     local f = hints and hints.pixel_footer
     if not f then return end
-    f.root:Show(false)
-    set_buttons(f,false)
-    for _, entry in ipairs(f.native) do entry.w:Show(entry.shown) end
-    gui:DetachChild(f.root)
+    if f.root and type(f.root.Show) == "function" then pcall(f.root.Show, f.root, false) end
+    pcall(set_buttons, f, false)
+    for _, entry in ipairs(f.native or {}) do
+        if entry and entry.w and type(entry.w.Show) == "function" then
+            pcall(entry.w.Show, entry.w, entry.shown)
+        end
+    end
+    if gui and type(gui.DetachChild) == "function" and f.root then
+        pcall(gui.DetachChild, gui, f.root)
+    end
     hints.pixel_footer = nil
 end
 

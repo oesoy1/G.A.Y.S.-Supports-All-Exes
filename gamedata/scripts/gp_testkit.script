@@ -1,0 +1,1146 @@
+-- T0.1 / T0.1b / T0.1c: Инструментарий автотестов в игре (правило 21 docs/18-step-plan.md).
+-- Оконный раннер сценариев, проверки кодом и своё независимое окно вопросов (CUIScriptWnd, не окно мода C5.1).
+-- При копировании в стенд через tools/batch.ps1 перекодируется в Windows-1251 без BOM (правило 20).
+--
+-- T0.1c (R1): опция T.ask{allow_over_ui=true} (по умолчанию true):
+--   level.is_input_captured() в движке (level_script.cpp:790-797) возвращает g_bDisableAllInput || (CurrentGameUI()->TopInputReceiver() != NULL),
+--   поэтому из Lua нельзя отличить level.disable_input() (g_bDisableAllInput) от открытого окна (инвентарь, ПДА, торговля, окно мода).
+--   При allow_over_ui=true (по умолчанию) причина input_captured_or_disabled пропускается, чтобы вопрос можно было задать поверх открытого UI;
+--   если сценарию нужно явно дождаться закрытия всех окон и снятия g_bDisableAllInput — передать allow_over_ui=false.
+--   Поверх открытого окна UI (UIDialogWnd.cpp:58-62 -> UIDialogHolder.cpp:56-62, 203-245) ShowDialog(true) кладёт question_wnd
+--   на вершину m_input_receivers (TopInputReceiver), так что мышь и клавиши 1–4 идут в question_wnd (UIDialogHolder.cpp:308-328, 418-428);
+--   при открытом ActorMenu с b_sort_hotkeys клавиши 1–0 перехватываются до TopInputReceiver в Level_input.cpp:225-247 (остаются мышь, W/S/Up/Down+Enter/Space).
+
+local RESULTS_CSV_NAME = "gp_test_results.csv"
+
+local function tr(id, fb)
+	if game and type(game.translate_string) == "function" then
+		local ok, s = pcall(game.translate_string, id)
+		if ok and type(s) == "string" and s ~= "" and s ~= id then
+			return s
+		end
+	end
+	return fb
+end
+
+local csv_checked = false
+local csv_available = false
+local csv_path_resolved = ""
+
+-- Состояние текущего прогона
+local active_run = nil
+local ticker_wnd = nil
+local question_wnd = nil
+
+local function now_ms()
+	if device then
+		local ok_d, t = pcall(function()
+			local d = device()
+			return d and d.time_continual and d:time_continual() or nil
+		end)
+		if ok_d and type(t) == "number" then
+			return t
+		end
+	end
+	if time_continual then
+		return time_continual()
+	end
+	if time_global then
+		return time_global()
+	end
+	return 0
+end
+
+local function is_paused()
+	if device then
+		local ok_p, p = pcall(function()
+			local d = device()
+			return (d and d.is_paused and d:is_paused()) and true or false
+		end)
+		if ok_p then
+			return p and true or false
+		end
+	end
+	return false
+end
+
+local function sanitize_csv_field(v)
+	if v == nil then
+		return ""
+	end
+	local s = tostring(v)
+	s = string.gsub(s, "[\r\n]+", " ")
+	s = string.gsub(s, ",", ";")
+	return s
+end
+
+local function ensure_csv_ready(reset_file)
+	if not csv_checked then
+		csv_checked = true
+		local ok_fs, p = pcall(function()
+			return getFS():update_path("$logs$", RESULTS_CSV_NAME)
+		end)
+		if ok_fs and type(p) == "string" and p ~= "" then
+			csv_path_resolved = p
+			if io and io.open then
+				local ok_open, f, err = pcall(io.open, csv_path_resolved, "a+")
+				if ok_open and f then
+					f:close()
+					csv_available = true
+					printf("[T] IO_OPEN_CHECK,PASS,path=%s", sanitize_csv_field(csv_path_resolved))
+				else
+					csv_available = false
+					printf("[T] IO_OPEN_CHECK,FAIL,path=%s;err=%s",
+						sanitize_csv_field(csv_path_resolved), sanitize_csv_field(err or f))
+				end
+			else
+				csv_available = false
+				printf("[T] IO_OPEN_CHECK,FAIL,reason=no_io_open")
+			end
+		else
+			csv_available = false
+			printf("[T] IO_OPEN_CHECK,FAIL,reason=update_path_failed")
+		end
+	end
+
+	if reset_file and csv_available and csv_path_resolved ~= "" then
+		local ok_w, f = pcall(io.open, csv_path_resolved, "w")
+		if ok_w and f then
+			f:write("# ts_ms,id,status,data\n")
+			f:flush()
+			f:close()
+		end
+	end
+	return csv_available
+end
+
+local function record_result(id, status, data)
+	local clean_id = sanitize_csv_field(id or "unknown")
+	local clean_st = sanitize_csv_field(status or "INFO")
+	local clean_data = sanitize_csv_field(data or "")
+	local ts = now_ms()
+
+	printf("[T] %s,%s,%s", clean_id, clean_st, clean_data)
+
+	if ensure_csv_ready(false) and csv_path_resolved ~= "" then
+		local ok_a, f = pcall(io.open, csv_path_resolved, "a")
+		if ok_a and f then
+			f:write(string.format("%d,%s,%s,%s\n", ts, clean_id, clean_st, clean_data))
+			f:flush()
+			f:close()
+		end
+	end
+end
+
+local function show_progress_hud(text, duration_sec)
+	pcall(function()
+		if actor_menu and actor_menu.set_msg then
+			actor_menu.set_msg(1, text, duration_sec or 6)
+		end
+	end)
+end
+
+local function exec_cmd(cmd)
+	pcall(function()
+		if get_console and get_console() then
+			get_console():execute(cmd)
+		elseif exec_console_cmd then
+			exec_console_cmd(cmd)
+		end
+	end)
+end
+
+-- Очистка всех окон и токенов паузы мода (при Стоп теста и завершении)
+local function release_all_mod_pauses_and_windows()
+	pcall(function()
+		if question_wnd and question_wnd:IsShown() then
+			question_wnd:CloseWindow()
+		end
+	end)
+	-- Закрыть тестовое окно мода C5.1 и экран калибровки D2.2, если они были открыты сценарием
+	exec_cmd("gp_focus_test close")
+	exec_cmd("gp_calib close")
+	-- D3.3: сбросить Lua-подсказки диспетчера контекстов и вернуть ввод при аварийном Стоп теста
+	exec_cmd("gp_ctx lua reset")
+	exec_cmd("gp_ctx sync_lua")
+	pcall(function()
+		if level and level.enable_input then
+			level.enable_input()
+		end
+	end)
+	pcall(function()
+		if liz_fdda_input_manager then
+			liz_fdda_input_manager.is_input_disabled = false
+		end
+	end)
+	-- Снять все токены паузы C4.1 (в стек-менеджере разумный верхний предел 16)
+	for _ = 1, 16 do
+		exec_cmd("gp_pause_pop")
+	end
+	exec_cmd("gp_pause_state")
+end
+
+-- T0.1b (D6) / T0.1c (R1, R2): проверка блокировки ввода и анимаций рук/предметов из Lua.
+-- Причины, почему во время анимации рук/оружия/предмета окно вопросов не принимает клики/клавиши:
+-- 1) game.only_movekeys_allowed() (g_block_all_except_movement, Level_input.cpp:195-199): гасит MOUSE_1/2/3 и клавиши 1-4/Enter/End ДО передачи в UI, пропускает только движение и kQUIT (поэтому Esc работал).
+-- 2) liz_fdda_input_manager.is_input_disabled (liz_fdda_input_manager.script:202-214): через level_input.on_key_press (Level_input.cpp:188-193) гасит клавиши вне белого списка ДО UI.
+-- 3) level.is_input_captured() при закрытом question_wnd (level_script.cpp:790-797): возвращает g_bDisableAllInput || (CurrentGameUI()->TopInputReceiver() != NULL).
+--    T0.1c (R1): так как из Lua нельзя отличить g_bDisableAllInput (level.disable_input) от открытого окна UI (TopInputReceiver),
+--    при allow_over_ui=true (по умолчанию в T.ask) эта причина пропускается, чтобы вопрос открывался поверх инвентаря/ПДА/торговли/окна мода.
+-- 4) T0.1c (R2): когда игра НЕ на паузе И вопрос не ставит паузу сам (not is_paused() and not ask_pause;
+--    при активном gp_pause_push или ask{pause=true} мировые анимации не ждут):
+--    - lam2.is_running() (lam2.script:191-193): активна очередь анимаций FDDA/LAM2;
+--    - actor_effects.item_not_in_use == false: идёт эффект использования предмета;
+--    - not game.hud_motion_allowed() (level_script.cpp:1765-1768 -> g_player_hud->allow_script_anim()): играет скриптовая HUD-анимация рук;
+--    - активный предмет в руках или детектор в переходном состоянии (get_state() ~= 0 [eIdle] и ~= 4 [eBore]; eBore — периодическая idle-анимация, блокировкой не считается).
+local function get_input_or_anim_block_reason(allow_over_ui, ask_pause)
+	local reasons = {}
+
+	local ok_omk, omk = pcall(function()
+		return (game and game.only_movekeys_allowed and game.only_movekeys_allowed()) and true or false
+	end)
+	if ok_omk and omk then
+		table.insert(reasons, "only_movekeys_allowed")
+	end
+
+	local ok_fdda, fdda_dis = pcall(function()
+		return (liz_fdda_input_manager and liz_fdda_input_manager.is_input_disabled) and true or false
+	end)
+	if ok_fdda and fdda_dis then
+		table.insert(reasons, "liz_fdda_input_disabled")
+	end
+
+	if not allow_over_ui then
+		local ok_cap, cap = pcall(function()
+			if level and level.is_input_captured then
+				local qw_shown = (question_wnd ~= nil and question_wnd:IsShown())
+				if not qw_shown and level.is_input_captured() then
+					return true
+				end
+			end
+			return false
+		end)
+		if ok_cap and cap then
+			table.insert(reasons, "input_captured_or_disabled")
+		end
+	end
+
+	if not is_paused() and not ask_pause then
+		local ok_lam, lam_run = pcall(function()
+			return (lam2 and lam2.is_running and lam2.is_running()) and true or false
+		end)
+		if ok_lam and lam_run then
+			local tag = ""
+			pcall(function()
+				local ca = lam2.get_current_action and lam2.get_current_action()
+				if ca and (ca.tag or ca.name) then
+					tag = ":" .. tostring(ca.tag or ca.name)
+				end
+			end)
+			table.insert(reasons, "lam2_running" .. tag)
+		end
+
+		local ok_ae, ae_busy = pcall(function()
+			return (actor_effects and actor_effects.item_not_in_use == false) and true or false
+		end)
+		if ok_ae and ae_busy then
+			table.insert(reasons, "actor_effects_busy")
+		end
+
+		local ok_hma, hma = pcall(function()
+			if game and game.hud_motion_allowed then
+				return game.hud_motion_allowed() and true or false
+			end
+			return true
+		end)
+		if ok_hma and not hma then
+			table.insert(reasons, "script_hud_motion_active")
+		end
+
+		local ok_wpn, wpn_st = pcall(function()
+			if db and db.actor then
+				local itm = db.actor:active_item()
+				if itm and itm.get_state then
+					local st = itm:get_state()
+					if st and st ~= 0 and st ~= 4 then
+						return st
+					end
+				end
+			end
+			return nil
+		end)
+		if ok_wpn and wpn_st ~= nil then
+			table.insert(reasons, "active_item_state=" .. tostring(wpn_st))
+		end
+
+		local ok_det, det_st = pcall(function()
+			if db and db.actor and db.actor.active_detector then
+				local det = db.actor:active_detector()
+				if det and det.get_state then
+					local st = det:get_state()
+					if st and st ~= 0 and st ~= 4 then
+						return st
+					end
+				end
+			end
+			return nil
+		end)
+		if ok_det and det_st ~= nil then
+			table.insert(reasons, "detector_state=" .. tostring(det_st))
+		end
+	end
+
+	if #reasons == 0 then
+		return nil
+	end
+	return table.concat(reasons, "+")
+end
+
+--------------------------------------------------------------------------------
+-- Невидимый HUD-тикер (CUIScriptWnd в get_hud():AddDialogToRender),
+-- который получает Update() каждый кадр даже на паузе (UIDialogHolder.cpp:261-277).
+--------------------------------------------------------------------------------
+class "UIGpTestTicker" (CUIScriptWnd)
+
+function UIGpTestTicker:__init() super()
+	self:SetWndRect(Frect():set(0, 0, 1, 1))
+	self:SetAutoDelete(true)
+	if self.AllowWorkInPause then
+		self:AllowWorkInPause(true)
+	end
+	self.pause_ticks = 0
+	self.unpaused_ticks = 0
+	self.last_pause_tick_ms = 0
+end
+
+function UIGpTestTicker:__finalize()
+end
+
+function UIGpTestTicker:Update()
+	CUIScriptWnd.Update(self)
+	local t = now_ms()
+	if is_paused() then
+		self.pause_ticks = self.pause_ticks + 1
+		self.last_pause_tick_ms = t
+	else
+		self.unpaused_ticks = self.unpaused_ticks + 1
+	end
+	if gp_testkit and gp_testkit._on_tick then
+		gp_testkit._on_tick(t, true)
+	end
+end
+
+local function ensure_ticker_attached()
+	if ticker_wnd then
+		return ticker_wnd
+	end
+	local ok, wnd = pcall(function()
+		if not get_hud or not get_hud() then
+			return nil
+		end
+		local w = UIGpTestTicker()
+		get_hud():AddDialogToRender(w)
+		return w
+	end)
+	if ok and wnd then
+		ticker_wnd = wnd
+	end
+	return ticker_wnd
+end
+
+local function detach_ticker()
+	if ticker_wnd then
+		pcall(function()
+			if get_hud and get_hud() then
+				get_hud():RemoveDialogToRender(ticker_wnd)
+			end
+		end)
+		ticker_wnd = nil
+	end
+end
+
+--------------------------------------------------------------------------------
+-- Своё независимое окно вопросов в игре (CUIScriptWnd, правило 21).
+-- Выбор: мышь, клавиши 1–4, стрелки Вверх/Вниз или W/S + Enter/Space,
+-- кнопка «Стоп теста» (мышь, клавиша 0 / End / Backspace).
+--------------------------------------------------------------------------------
+class "UIGpTestQuestionWnd" (CUIScriptWnd)
+
+function UIGpTestQuestionWnd:__init() super()
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	self:SetAutoDelete(true)
+	if self.AllowWorkInPause then
+		self:AllowWorkInPause(true)
+	end
+	if self.AllowCursor then
+		self:AllowCursor(true)
+	end
+	if self.AllowCenterCursor then
+		self:AllowCenterCursor(true)
+	end
+	if self.AllowMovement then
+		self:AllowMovement(false)
+	end
+
+	self.selected_idx = 1
+	self.options_count = 0
+	self.options_list = {}
+	self.question_id = ""
+	self.holds_pause = false
+	self.pause_ticks_in_wnd = 0
+	self.opened_at_ms = 0
+
+	self:InitControls()
+	self:InitCallbacks()
+end
+
+function UIGpTestQuestionWnd:__finalize()
+end
+
+function UIGpTestQuestionWnd:InitControls()
+	local xml = CScriptXmlInit()
+	-- T0.2-D5: свой шаблон — рамки кнопок из ui_furniture_workshop (101x28) не растягивались под SetWndSize,
+	-- надписи уезжали вправо от рамок. В ui_gp_testkit.xml размеры кнопок уже нужные.
+	xml:ParseFile("ui_gp_testkit.xml")
+
+	-- Основная подложка по образцу ui_furniture_workshop.script:115-117
+	self.back = xml:InitFrame("background", self)
+	self.back:SetWndPos(vector2():set(212, 130))
+	self.back:SetWndSize(vector2():set(600, 480))
+
+	-- Шапка прогресса
+	self.lbl_header = CUITextWnd()
+	self.lbl_header:SetAutoDelete(true)
+	self.lbl_header:SetWndPos(vector2():set(24, 18))
+	self.lbl_header:SetWndSize(vector2():set(552, 26))
+	if GetFontLetterica18Russian then
+		self.lbl_header:SetFont(GetFontLetterica18Russian())
+	end
+	self.lbl_header:SetTextColor(GetARGB(255, 240, 210, 110))
+	self.lbl_header:SetTextAlignment(2) -- center
+	self.back:AttachChild(self.lbl_header)
+
+	-- Текст вопроса (крупно)
+	self.lbl_question = CUITextWnd()
+	self.lbl_question:SetAutoDelete(true)
+	self.lbl_question:SetWndPos(vector2():set(28, 52))
+	self.lbl_question:SetWndSize(vector2():set(544, 76))
+	if GetFontLetterica18Russian then
+		self.lbl_question:SetFont(GetFontLetterica18Russian())
+	end
+	self.lbl_question:SetTextColor(GetARGB(255, 245, 245, 245))
+	self.lbl_question:SetTextComplexMode(true)
+	self.lbl_question:SetTextAlignment(0)
+	self.back:AttachChild(self.lbl_question)
+
+	-- Пояснение «Зачем» (мелко, правило 13)
+	self.lbl_why = CUITextWnd()
+	self.lbl_why:SetAutoDelete(true)
+	self.lbl_why:SetWndPos(vector2():set(28, 132))
+	self.lbl_why:SetWndSize(vector2():set(544, 48))
+	if GetFontLetterica16Russian then
+		self.lbl_why:SetFont(GetFontLetterica16Russian())
+	end
+	self.lbl_why:SetTextColor(GetARGB(255, 180, 205, 230))
+	self.lbl_why:SetTextComplexMode(true)
+	self.lbl_why:SetTextAlignment(0)
+	self.back:AttachChild(self.lbl_why)
+
+	-- Кнопки вариантов (1..4) на базе проверенного шаблона btn_use_workshop
+	self.opt_btns = {}
+	for i = 1, 4 do
+		local btn = xml:Init3tButton("btn_opt", self.back)
+		btn:SetWndPos(vector2():set(60, 185 + (i - 1) * 44))
+		btn:SetWndSize(vector2():set(480, 36))
+		local name = "gp_test_opt_" .. tostring(i)
+		self:Register(btn, name)
+		self.opt_btns[i] = btn
+	end
+
+	-- Кнопка «Стоп теста» (всегда в окне по правилу 21)
+	self.btn_abort = xml:Init3tButton("btn_abort", self.back)
+	self.btn_abort:SetWndPos(vector2():set(180, 382))
+	self.btn_abort:SetWndSize(vector2():set(240, 36))
+	self.btn_abort:TextControl():SetText(tr("ui_gp_tk_abort_btn", "[End / 0] Stop test"))
+	self:Register(self.btn_abort, "gp_test_abort")
+
+	-- Подсказка управления внизу окна
+	self.lbl_hint = CUITextWnd()
+	self.lbl_hint:SetAutoDelete(true)
+	self.lbl_hint:SetWndPos(vector2():set(24, 430))
+	self.lbl_hint:SetWndSize(vector2():set(552, 34))
+	if GetFontLetterica16Russian then
+		self.lbl_hint:SetFont(GetFontLetterica16Russian())
+	end
+	self.lbl_hint:SetTextColor(GetARGB(255, 160, 165, 170))
+	self.lbl_hint:SetTextAlignment(2)
+	self.lbl_hint:SetText(tr("ui_gp_tk_hint", "Select: mouse | keys 1-4 | Up/Down + Enter/Space | End - Stop test"))
+	self.back:AttachChild(self.lbl_hint)
+end
+
+function UIGpTestQuestionWnd:InitCallbacks()
+	self:AddCallback("gp_test_opt_1", ui_events.BUTTON_CLICKED, self.OnOpt1, self)
+	self:AddCallback("gp_test_opt_2", ui_events.BUTTON_CLICKED, self.OnOpt2, self)
+	self:AddCallback("gp_test_opt_3", ui_events.BUTTON_CLICKED, self.OnOpt3, self)
+	self:AddCallback("gp_test_opt_4", ui_events.BUTTON_CLICKED, self.OnOpt4, self)
+	self:AddCallback("gp_test_abort", ui_events.BUTTON_CLICKED, self.OnAbortClicked, self)
+end
+
+function UIGpTestQuestionWnd:RefreshOptionLabels()
+	for i = 1, 4 do
+		local btn = self.opt_btns[i]
+		if i <= self.options_count then
+			btn:Show(true)
+			btn:Enable(true)
+			local prefix = (i == self.selected_idx) and (">> [" .. i .. "] ") or ("   [" .. i .. "] ")
+			btn:TextControl():SetText(prefix .. tostring(self.options_list[i].label))
+		else
+			btn:Show(false)
+			btn:Enable(false)
+		end
+	end
+end
+
+function UIGpTestQuestionWnd:OpenQuestion(q_spec, step_idx, total_steps, step_name)
+	self.question_id = tostring(q_spec.id or "question")
+	self.options_list = {}
+	local raw_opts = q_spec.options or { tr("ui_gp_tk_yes", "Yes"), tr("ui_gp_tk_no", "No") }
+	for i = 1, math.min(4, #raw_opts) do
+		local item = raw_opts[i]
+		if type(item) == "table" then
+			self.options_list[i] = {
+				value = tostring(item.value or item[1] or i),
+				label = tostring(item.label or item[2] or item.value or item[1] or i)
+			}
+		else
+			self.options_list[i] = {
+				value = tostring(item),
+				label = tostring(item)
+			}
+		end
+	end
+	if #self.options_list < 2 then
+		self.options_list = {
+			{ value = "ДА", label = tr("ui_gp_tk_yes", "Yes") },
+			{ value = "НЕТ", label = tr("ui_gp_tk_no", "No") }
+		}
+	end
+	self.options_count = #self.options_list
+	self.selected_idx = 1
+	self.pause_ticks_in_wnd = 0
+	self.opened_at_ms = now_ms()
+
+	local hdr = string.format(tr("ui_gp_tk_hdr_fmt", "Autotest - Step %d/%d: %s"), step_idx or 1, total_steps or 1, tostring(step_name or ""))
+	self.lbl_header:SetText(hdr)
+	self.lbl_question:SetText(tr("ui_gp_tk_question_pfx", "Question: ") .. tostring(q_spec.question or ""))
+	self.lbl_why:SetText(tr("ui_gp_tk_why_pfx", "Why: ") .. tostring(q_spec.why or tr("ui_gp_tk_why_default", "visual check by tester")))
+
+	self:RefreshOptionLabels()
+
+	self.holds_pause = q_spec.pause and true or false
+	if self.holds_pause then
+		exec_cmd("gp_pause_push testkit_ask")
+	end
+
+	if not self:IsShown() then
+		self:ShowDialog(true)
+	end
+end
+
+function UIGpTestQuestionWnd:CloseWindow()
+	pcall(function()
+		if self:IsShown() then
+			self:HideDialog()
+		end
+	end)
+	if self.holds_pause then
+		self.holds_pause = false
+		exec_cmd("gp_pause_pop")
+	end
+end
+
+function UIGpTestQuestionWnd:SelectOption(idx)
+	if idx < 1 or idx > self.options_count then
+		return
+	end
+	local chosen = self.options_list[idx]
+	local q_id = self.question_id
+	local elapsed = now_ms() - self.opened_at_ms
+	local pticks = self.pause_ticks_in_wnd
+	self:CloseWindow()
+	if gp_testkit and gp_testkit._on_question_answered then
+		gp_testkit._on_question_answered(q_id, chosen.value, chosen.label, idx, elapsed, pticks)
+	end
+end
+
+function UIGpTestQuestionWnd:OnOpt1() self:SelectOption(1) end
+function UIGpTestQuestionWnd:OnOpt2() self:SelectOption(2) end
+function UIGpTestQuestionWnd:OnOpt3() self:SelectOption(3) end
+function UIGpTestQuestionWnd:OnOpt4() self:SelectOption(4) end
+
+function UIGpTestQuestionWnd:OnAbortClicked()
+	self:CloseWindow()
+	-- T0.2-D1: API лежит в gp_testkit.T, а не в корне модуля (раньше кнопка не прерывала сценарий)
+	if gp_testkit and gp_testkit.T and gp_testkit.T.abort then
+		gp_testkit.T.abort("user_button_in_window")
+	end
+end
+
+function UIGpTestQuestionWnd:Update()
+	CUIScriptWnd.Update(self)
+	local t = now_ms()
+	if is_paused() then
+		self.pause_ticks_in_wnd = self.pause_ticks_in_wnd + 1
+	end
+	if gp_testkit and gp_testkit._on_tick then
+		gp_testkit._on_tick(t, true)
+	end
+end
+
+function UIGpTestQuestionWnd:OnKeyboard(dik, keyboard_action)
+	local res = CUIScriptWnd.OnKeyboard(self, dik, keyboard_action)
+	if keyboard_action == ui_events.WINDOW_KEY_PRESSED then
+		if dik == DIK_keys.DIK_1 or dik == DIK_keys.DIK_NUMPAD1 then
+			self:SelectOption(1)
+			return true
+		elseif dik == DIK_keys.DIK_2 or dik == DIK_keys.DIK_NUMPAD2 then
+			self:SelectOption(2)
+			return true
+		elseif dik == DIK_keys.DIK_3 or dik == DIK_keys.DIK_NUMPAD3 then
+			self:SelectOption(3)
+			return true
+		elseif dik == DIK_keys.DIK_4 or dik == DIK_keys.DIK_NUMPAD4 then
+			self:SelectOption(4)
+			return true
+		elseif dik == DIK_keys.DIK_UP or dik == DIK_keys.DIK_W then
+			self.selected_idx = self.selected_idx - 1
+			if self.selected_idx < 1 then
+				self.selected_idx = self.options_count
+			end
+			self:RefreshOptionLabels()
+			return true
+		elseif dik == DIK_keys.DIK_DOWN or dik == DIK_keys.DIK_S then
+			self.selected_idx = self.selected_idx + 1
+			if self.selected_idx > self.options_count then
+				self.selected_idx = 1
+			end
+			self:RefreshOptionLabels()
+			return true
+		elseif dik == DIK_keys.DIK_RETURN or dik == DIK_keys.DIK_NUMPADENTER or dik == DIK_keys.DIK_SPACE then
+			self:SelectOption(self.selected_idx)
+			return true
+		elseif dik == DIK_keys.DIK_END or dik == DIK_keys.DIK_0 or dik == DIK_keys.DIK_BACK then
+			self:OnAbortClicked()
+			return true
+		end
+	end
+	return res
+end
+
+local function get_question_window()
+	if not question_wnd then
+		question_wnd = UIGpTestQuestionWnd()
+	end
+	return question_wnd
+end
+
+--------------------------------------------------------------------------------
+-- Публичный API gp_testkit (T.*)
+--------------------------------------------------------------------------------
+T = {}
+
+-- Позволяет регистрировать шаги как внутри T.run(function() T.step(...) end),
+-- так и передавать таблицу шагов в T.run({ name = "...", steps = { ... } }).
+function T.step(name, fn, opts)
+	local step_obj = {
+		name = tostring(name or "step"),
+		fn = fn,
+		abort_on_error = opts and opts.abort_on_error and true or false
+	}
+	if active_run and active_run.collecting then
+		table.insert(active_run.steps, step_obj)
+	end
+	return step_obj
+end
+
+function T.check(id, cond, data)
+	local ok = cond and true or false
+	local status = ok and "PASS" or "FAIL"
+	record_result(id, status, data or "")
+	if active_run then
+		if ok then
+			active_run.pass_count = active_run.pass_count + 1
+		else
+			active_run.fail_count = active_run.fail_count + 1
+		end
+	end
+	return ok
+end
+
+function T.wait_ms(ms)
+	local duration = tonumber(ms) or 0
+	if duration <= 0 then
+		return true
+	end
+	if not active_run or not active_run.co then
+		return false
+	end
+	local start_t = now_ms()
+	local start_pause_ticks = ticker_wnd and ticker_wnd.pause_ticks or 0
+	active_run.wait_state = {
+		kind = "wait_ms",
+		deadline_ms = start_t + duration,
+		start_ms = start_t,
+		start_pause_ticks = start_pause_ticks
+	}
+	return coroutine.yield("wait_ms")
+end
+
+function T.wait_until(cond_fn, timeout_ms, check_id)
+	local timeout = tonumber(timeout_ms) or 5000
+	local start_t = now_ms()
+	local ok_now, res_now = pcall(cond_fn)
+	if ok_now and res_now then
+		if check_id then
+			T.check(check_id, true, "elapsed_ms=0")
+		end
+		return true, 0
+	end
+	if not active_run or not active_run.co then
+		if check_id then
+			T.check(check_id, false, "no_active_coroutine")
+		end
+		return false, 0
+	end
+	active_run.wait_state = {
+		kind = "wait_until",
+		cond_fn = cond_fn,
+		start_ms = start_t,
+		deadline_ms = start_t + timeout,
+		check_id = check_id
+	}
+	return coroutine.yield("wait_until")
+end
+
+-- T.ask(id, вопрос, зачем, {варианты}) или T.ask({ id=..., question=..., why=..., options={...}, pause=true/false, allow_over_ui=true/false })
+function T.ask(id_or_tbl, question, why, options, opts)
+	local spec = {}
+	if type(id_or_tbl) == "table" then
+		spec.id = id_or_tbl.id or "ask"
+		spec.question = id_or_tbl.question or id_or_tbl[1] or ""
+		spec.why = id_or_tbl.why or id_or_tbl[2] or ""
+		spec.options = id_or_tbl.options or id_or_tbl[3] or { tr("ui_gp_tk_yes", "Yes"), tr("ui_gp_tk_no", "No") }
+		spec.pause = (id_or_tbl.pause == true)
+		if id_or_tbl.allow_over_ui == nil then
+			spec.allow_over_ui = true
+		else
+			spec.allow_over_ui = (id_or_tbl.allow_over_ui == true)
+		end
+	else
+		spec.id = tostring(id_or_tbl or "ask")
+		spec.question = tostring(question or "")
+		spec.why = tostring(why or "")
+		if type(options) == "table" and options.options then
+			spec.options = options.options
+			spec.pause = (options.pause == true)
+			if options.allow_over_ui == nil then
+				spec.allow_over_ui = true
+			else
+				spec.allow_over_ui = (options.allow_over_ui == true)
+			end
+		else
+			spec.options = options or { tr("ui_gp_tk_yes", "Yes"), tr("ui_gp_tk_no", "No") }
+			spec.pause = (opts ~= nil and opts.pause == true)
+			if opts == nil or opts.allow_over_ui == nil then
+				spec.allow_over_ui = true
+			else
+				spec.allow_over_ui = (opts.allow_over_ui == true)
+			end
+		end
+	end
+
+	if not active_run or not active_run.co then
+		record_result(spec.id, "FAIL", "ask_outside_scenario")
+		return nil
+	end
+
+	-- T0.1b (D6) / T0.1c (R1, R2): если в момент вызова T.ask идёт анимация рук/предмета или заблокирован ввод,
+	-- ждём до 10 с через T.wait_until, пока ввод не разблокируется.
+	local last_block_reason = get_input_or_anim_block_reason(spec.allow_over_ui, spec.pause)
+	if last_block_reason ~= nil then
+		printf("[T] ASK_WAIT_INPUT_UNLOCK,%s,reason=%s",
+			sanitize_csv_field(spec.id), sanitize_csv_field(last_block_reason))
+		show_progress_hud(tr("ui_gp_tk_wait_ask", "[T] Waiting for hand animation before opening question window..."), 4)
+		local unlocked, wait_elapsed = T.wait_until(function()
+			local r = get_input_or_anim_block_reason(spec.allow_over_ui, spec.pause)
+			if r ~= nil then
+				last_block_reason = r
+				return false
+			end
+			return true
+		end, 10000)
+		if not active_run or active_run.aborted then
+			return nil
+		end
+		if not unlocked then
+			T.check(spec.id, false,
+				string.format("input_blocked_timeout_ms=%d;reason=%s",
+					wait_elapsed or 10000, tostring(last_block_reason or "unknown")))
+			return nil
+		end
+	end
+
+	active_run.wait_state = {
+		kind = "ask",
+		spec = spec,
+		opened = false
+	}
+	local wnd = get_question_window()
+	active_run.wait_state.opened = true
+	wnd:OpenQuestion(spec, active_run.current_step_idx, #active_run.steps, active_run.current_step_name)
+	return coroutine.yield("ask")
+end
+
+function T.abort(reason)
+	local r = tostring(reason or "manual_abort")
+	local step_info = "none"
+	if active_run then
+		step_info = string.format("step=%d/%d:%s;reason=%s",
+			active_run.current_step_idx or 0,
+			#(active_run.steps or {}),
+			tostring(active_run.current_step_name or "init"),
+			r)
+		active_run.aborted = true
+		active_run.wait_state = nil
+		active_run.co = nil
+	else
+		step_info = "step=0/0:idle;reason=" .. r
+	end
+
+	release_all_mod_pauses_and_windows()
+	detach_ticker()
+	record_result("SCENARIO_ABORT", "ABORTED", step_info)
+	show_progress_hud(string.format(tr("ui_gp_tk_aborted_fmt", "[T] TEST STOPPED: scenario aborted (%s)"), r), 7)
+end
+
+local function scenario_worker(run_ctx)
+	local total = #run_ctx.steps
+	record_result("SCENARIO_START", "PASS",
+		string.format("name=%s;steps=%d;csv=%s",
+			sanitize_csv_field(run_ctx.name), total, tostring(csv_available)))
+
+	-- T0.1b (D6) / T0.1c (R1): если F6 нажата прямо во время анимации рук/предмета, дождаться её завершения
+	-- до старта шага 1 (allow_over_ui=true, чтобы старт сценария при открытом окне не висел).
+	local start_block = get_input_or_anim_block_reason(true, false)
+	if start_block ~= nil then
+		printf("[T] START_WAIT_INPUT_UNLOCK,%s,reason=%s",
+			sanitize_csv_field(run_ctx.name), sanitize_csv_field(start_block))
+		show_progress_hud(tr("ui_gp_tk_wait_start", "[T] Waiting for hand animation before starting scenario..."), 4)
+		T.wait_until(function()
+			return get_input_or_anim_block_reason(true, false) == nil
+		end, 10000)
+		if run_ctx.aborted then
+			return
+		end
+	end
+
+	for idx, st in ipairs(run_ctx.steps) do
+		if run_ctx.aborted then
+			return
+		end
+		run_ctx.current_step_idx = idx
+		run_ctx.current_step_name = st.name
+		local progress_msg = string.format(tr("ui_gp_tk_step_fmt", "Step %d/%d: %s"), idx, total, st.name)
+		-- T0.2-D4: printf движка подставляет только %s, числа форматируем заранее
+		printf("%s", string.format("[T] STEP_START,%d/%d,%s", idx, total, sanitize_csv_field(st.name)))
+		show_progress_hud(progress_msg, 5)
+
+		local step_t0 = now_ms()
+		local ok, err = pcall(st.fn, T)
+		if run_ctx.aborted then
+			return
+		end
+		local step_dt = now_ms() - step_t0
+		if not ok then
+			run_ctx.fail_count = run_ctx.fail_count + 1
+			record_result("STEP_" .. tostring(idx) .. "_" .. st.name, "FAIL",
+				string.format("lua_error=%s;elapsed_ms=%d", sanitize_csv_field(err), step_dt))
+			if st.abort_on_error then
+				T.abort("step_error:" .. tostring(st.name))
+				return
+			end
+		else
+			printf("%s", string.format("[T] STEP_DONE,%d/%d,%s;elapsed_ms=%d", idx, total, sanitize_csv_field(st.name), step_dt))
+		end
+	end
+
+	if not run_ctx.aborted then
+		local total_dt = now_ms() - run_ctx.started_at_ms
+		local pause_ticks = ticker_wnd and ticker_wnd.pause_ticks or 0
+		local final_status = (run_ctx.fail_count == 0) and "PASS" or "FAIL"
+		record_result("SCENARIO_SUMMARY", final_status,
+			string.format("name=%s;steps=%d;pass=%d;fail=%d;answers=%d;pause_ticks=%d;elapsed_ms=%d",
+				sanitize_csv_field(run_ctx.name),
+				total,
+				run_ctx.pass_count,
+				run_ctx.fail_count,
+				run_ctx.answer_count,
+				pause_ticks,
+				total_dt))
+		show_progress_hud(
+			string.format(tr("ui_gp_tk_done_fmt", "Test complete (%s): Steps %d, PASS %d, FAIL %d. Safe to exit game."),
+				final_status, total, run_ctx.pass_count, run_ctx.fail_count),
+			10)
+	end
+end
+
+local function resume_active_run(...)
+	if not active_run or not active_run.co or active_run.aborted then
+		return
+	end
+	local ok, res = coroutine.resume(active_run.co, ...)
+	if not ok then
+		record_result("COROUTINE_ERROR", "FAIL", tostring(res))
+		T.abort("coroutine_crash")
+		return
+	end
+	if active_run and active_run.co and coroutine.status(active_run.co) == "dead" then
+		active_run = nil
+		detach_ticker()
+	end
+end
+
+function _on_question_answered(q_id, val, label, idx, elapsed_ms, pause_ticks_in_wnd)
+	if active_run then
+		active_run.answer_count = active_run.answer_count + 1
+	end
+	record_result(q_id, "ANSWER",
+		string.format("value=%s;label=%s;option=%d;elapsed_ms=%d;pause_ticks=%d",
+			sanitize_csv_field(val), sanitize_csv_field(label), idx or 0, elapsed_ms or 0, pause_ticks_in_wnd or 0))
+	-- T0.2-D3: не возобновлять корутину из колбэка окна ("cannot resume running coroutine"),
+	-- а отдать ответ тикеру — он возобновит её в ближайшем кадре из главного потока Lua
+	if active_run and active_run.wait_state and active_run.wait_state.kind == "ask" then
+		active_run.wait_state.answer = { val, idx, label }
+	end
+end
+
+function _on_tick(cur_ms, from_ui_update)
+	if not active_run or not active_run.co or active_run.aborted then
+		return
+	end
+	-- Защита от двойного тика в один и тот же кадр (например, actor_on_update + UIGpTestTicker:Update)
+	local ok_f, dev_frame = pcall(function() local d = device and device() return d and d.frame or nil end)
+	local frame_id = (ok_f and dev_frame) or cur_ms
+	if active_run.last_tick_frame == frame_id and from_ui_update then
+		return
+	end
+	active_run.last_tick_frame = frame_id
+
+	local ws = active_run.wait_state
+	if not ws then
+		return
+	end
+
+	-- T0.2-D2: окно вопроса закрыто без ответа (Esc/kQUIT прячет верхнее окно движком) -> не висеть, а прервать
+	if ws.kind == "ask" and ws.answer then
+		local a = ws.answer
+		active_run.wait_state = nil
+		resume_active_run(a[1], a[2], a[3])
+		return
+	end
+	if ws.kind == "ask" and ws.opened and not (question_wnd and question_wnd:IsShown()) then
+		if question_wnd then
+			question_wnd.holds_pause = false -- токен окна уже снят обработчиком kQUIT (level_input.cpp:272-283)
+		end
+		T.abort("question_closed_without_answer")
+		return
+	end
+
+	if ws.kind == "wait_ms" then
+		if cur_ms >= ws.deadline_ms then
+			local elapsed = cur_ms - ws.start_ms
+			local pticks = (ticker_wnd and ticker_wnd.pause_ticks or 0) - (ws.start_pause_ticks or 0)
+			active_run.wait_state = nil
+			resume_active_run(true, elapsed, pticks)
+		end
+	elseif ws.kind == "wait_until" then
+		local ok_c, cond_res = pcall(ws.cond_fn)
+		if ok_c and cond_res then
+			local elapsed = cur_ms - ws.start_ms
+			local cid = ws.check_id
+			active_run.wait_state = nil
+			if cid then
+				T.check(cid, true, string.format("elapsed_ms=%d", elapsed))
+			end
+			resume_active_run(true, elapsed)
+		elseif cur_ms >= ws.deadline_ms then
+			local elapsed = cur_ms - ws.start_ms
+			local cid = ws.check_id
+			active_run.wait_state = nil
+			if cid then
+				T.check(cid, false, string.format("timeout_ms=%d", elapsed))
+			end
+			resume_active_run(false, elapsed)
+		end
+	end
+end
+
+local function is_qa_enabled()
+	local cmd = (type(_G.command_line) == "function" and tostring(_G.command_line() or "")) or ""
+	if cmd:find("-gpqa", 1, true) then
+		return true
+	end
+	if type(_G.getFS) == "function" then
+		local ok, exists = pcall(function()
+			local fs = _G.getFS()
+			return fs and fs.exist and fs:exist("$app_data_root$", "gpqa_enable.flag") ~= nil
+		end)
+		if ok and exists then
+			return true
+		end
+	end
+	return false
+end
+
+local register_callbacks
+
+function T.run(scenario)
+	if active_run and active_run.co and not active_run.aborted then
+		show_progress_hud(tr("ui_gp_tk_already_running", "[T] Scenario already running (End - Stop test)."), 4)
+		return false
+	end
+
+	ensure_csv_ready(true)
+	ensure_ticker_attached()
+	register_callbacks()
+	-- T0.2-D3: окно вопросов создаётся здесь, в главном потоке Lua, и заново на каждый прогон.
+	-- Созданное внутри корутины, оно привязывалось к её потоку: колбэки шли «изнутри» корутины,
+	-- а после смерти корутины (стоп/конец прогона) повторный показ ронял игру (повтор F6).
+	if question_wnd then
+		pcall(function()
+			if question_wnd:IsShown() then
+				question_wnd:HideDialog()
+			end
+		end)
+	end
+	question_wnd = UIGpTestQuestionWnd()
+	exec_cmd("gp_telemetry 1")
+
+	local run_ctx = {
+		name = "scenario",
+		steps = {},
+		collecting = true,
+		current_step_idx = 0,
+		current_step_name = "init",
+		started_at_ms = now_ms(),
+		pass_count = 0,
+		fail_count = 0,
+		answer_count = 0,
+		aborted = false,
+		wait_state = nil,
+		co = nil,
+		last_tick_frame = -1
+	}
+	active_run = run_ctx
+
+	if type(scenario) == "function" then
+		local ok_def, err_def = pcall(scenario, T)
+		run_ctx.collecting = false
+		if not ok_def then
+			record_result("SCENARIO_DEFINE", "FAIL", tostring(err_def))
+			active_run = nil
+			return false
+		end
+	elseif type(scenario) == "table" then
+		run_ctx.name = tostring(scenario.name or "scenario")
+		if type(scenario.build) == "function" then
+			local ok_b, err_b = pcall(scenario.build, T)
+			if not ok_b then
+				run_ctx.collecting = false
+				record_result("SCENARIO_DEFINE", "FAIL", tostring(err_b))
+				active_run = nil
+				return false
+			end
+		elseif type(scenario.steps) == "table" then
+			for _, s in ipairs(scenario.steps) do
+				if type(s) == "table" and type(s.fn) == "function" then
+					table.insert(run_ctx.steps, {
+						name = tostring(s.name or "step"),
+						fn = s.fn,
+						abort_on_error = s.abort_on_error and true or false
+					})
+				end
+			end
+		end
+		run_ctx.collecting = false
+	else
+		run_ctx.collecting = false
+		record_result("SCENARIO_DEFINE", "FAIL", "invalid_scenario_type")
+		active_run = nil
+		return false
+	end
+
+	if #run_ctx.steps == 0 then
+		record_result("SCENARIO_DEFINE", "FAIL", "empty_steps")
+		active_run = nil
+		return false
+	end
+
+	run_ctx.co = coroutine.create(function()
+		scenario_worker(run_ctx)
+	end)
+	resume_active_run()
+	return true
+end
+
+function T.is_running()
+	return (active_run ~= nil and active_run.co ~= nil and not active_run.aborted)
+end
+
+function T.get_ticker_stats()
+	if not ticker_wnd then
+		return { pause_ticks = 0, unpaused_ticks = 0 }
+	end
+	return {
+		pause_ticks = ticker_wnd.pause_ticks or 0,
+		unpaused_ticks = ticker_wnd.unpaused_ticks or 0,
+		last_pause_tick_ms = ticker_wnd.last_pause_tick_ms or 0
+	}
+end
+
+-- Горячая клавиша аварийного «Стоп теста» (END — проверена по appdata\user.ltx, правило 13)
+local function on_key_press(key)
+	if DIK_keys and key == DIK_keys.DIK_END then
+		if T.is_running() or (question_wnd and question_wnd:IsShown()) then
+			T.abort("hotkey_DIK_END")
+		end
+	end
+end
+
+local function actor_on_update()
+	if active_run and active_run.co and not active_run.aborted then
+		_on_tick(now_ms(), false)
+	end
+end
+
+local function actor_on_net_destroy()
+	if active_run and active_run.co and not active_run.aborted then
+		T.abort("actor_on_net_destroy")
+	else
+		detach_ticker()
+	end
+end
+
+register_callbacks = function()
+	RegisterScriptCallback("on_key_press", on_key_press)
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
+end
+
+function on_game_start()
+	if not is_qa_enabled() then
+		return
+	end
+	register_callbacks()
+	printf("[T] gp_testkit loaded (hotkey Stop = END)")
+end

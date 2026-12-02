@@ -29,7 +29,6 @@ local user_layer = {}
 local session = {}
 local undo_stack = {}
 local dirty = false
-local native_view = false     -- «родной вид»: правки не применяются (для сравнения А/Б, этап Э3)
 local generation = 0          -- растёт при любой правке, слои мода по нему понимают, что пора перерисоваться
 local u8_cache = {}
 local loaded = false
@@ -104,7 +103,9 @@ end
 
 -- cp1251 -> UTF-8 для подписей ImGui (§5.4): ImGui ждёт UTF-8, а Lua-строки игры в cp1251.
 local CP_EXTRA = { [0xA8] = 0x0401, [0xB8] = 0x0451, [0xB9] = 0x2116, [0x96] = 0x2013, [0x97] = 0x2014,
-    [0xAB] = 0x00AB, [0xBB] = 0x00BB, [0xA0] = 0x00A0 }
+    [0xAB] = 0x00AB, [0xBB] = 0x00BB, [0xA0] = 0x00A0,
+    [0xA5] = 0x0490, [0xB4] = 0x0491, [0xAA] = 0x0404, [0xBA] = 0x0454,
+    [0xAF] = 0x0407, [0xBF] = 0x0457, [0xB2] = 0x0406, [0xB3] = 0x0456 }
 local function utf8_char(cp)
     if cp < 0x800 then
         return string.char(0xC0 + math.floor(cp / 64), 0x80 + cp % 64)
@@ -126,7 +127,7 @@ function u8(s)
 end
 
 -- ---------------------------------------------------------------------------------------------
--- Доступ к редактору (Р3): галочка «Редактор интерфейса» в настройках геймпада или запуск с -dbg.
+-- Доступ к редактору (Р3): запуск с -dbg или «Подробная запись» (diag_trace) в настройках геймпада.
 -- ---------------------------------------------------------------------------------------------
 function is_debug_build()
     if rawget(_G, "DEV_DEBUG") == true then return true end
@@ -138,9 +139,23 @@ function is_debug_build()
 end
 
 function is_editor_option_on()
-    if ui_options and type(ui_options.get) == "function" then
-        local ok, v = pcall(ui_options.get, "control/gamepad/gp_ui_editor")
-        if ok and v ~= nil then return v == true or v == "true" or v == 1 end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" then
+        if type(ub.get_diag_trace_enabled) == "function" then
+            local ok, v = pcall(ub.get_diag_trace_enabled)
+            if ok and v == true then return true end
+        end
+        if type(ub.profile_get_value) == "function" then
+            local ok, v = pcall(ub.profile_get_value, "other", "diag_trace")
+            if ok and (v == "1" or v == "true" or v == "on") then return true end
+        end
+    end
+    if get_console then
+        local ok_c, con = pcall(get_console)
+        if ok_c and con and type(con.get_bool) == "function" then
+            local ok_b, b = pcall(con.get_bool, con, "gp_diag_trace")
+            if ok_b and b == true then return true end
+        end
     end
     return false
 end
@@ -210,8 +225,9 @@ end
 
 -- Окно элемента: для ui_window — из экземпляра экрана, для tracked — последнее, что рисовал слой мода.
 function element_window(el, gui)
+    if not el or not gui then return nil end
     if el.kind == "tracked" then return tracked[el.id] end
-    if el.get and gui then
+    if el.get then
         local ok, w = pcall(el.get, gui)
         if ok then return w end
     end
@@ -291,7 +307,6 @@ end
 
 -- Итоговые значения элемента: базовый -> базовый@корзина -> сеанс -> сеанс@корзина.
 function get_override(id)
-    if native_view then return {} end
     ensure_loaded()
     local out = {}
     local b = aspect_bucket()
@@ -328,18 +343,32 @@ function set_override(id, key, value, scope, no_undo)
 end
 
 -- Несколько ключей одним шагом отмены (перетаскивание, стрелки).
-function set_overrides(id, kv, scope)
-    local group = {}
+function set_overrides(id, kv, scope, coalesce)
+    local top = (coalesce ~= nil) and undo_stack[#undo_stack] or nil
+    local can_merge = (top ~= nil and top.group ~= nil and rawequal(top.coalesce_tag, coalesce))
+    local group = can_merge and top.group or {}
+    local seen_keys = nil
+    if can_merge then
+        seen_keys = {}
+        for i = 1, #group do
+            seen_keys[group[i].sec .. "\0" .. group[i].key] = true
+        end
+    end
     local changed = false
     for k, v in pairs(kv) do
         local sec = (scope == "bucket") and (id .. "@" .. aspect_bucket()) or id
         local old = session[sec] and session[sec][k]
         if set_override(id, k, v, scope, true) then
-            group[#group + 1] = { sec = sec, key = k, old = old }
+            if not seen_keys or not seen_keys[sec .. "\0" .. k] then
+                group[#group + 1] = { sec = sec, key = k, old = old }
+                if seen_keys then seen_keys[sec .. "\0" .. k] = true end
+            end
             changed = true
         end
     end
-    if changed then undo_stack[#undo_stack + 1] = { group = group } end
+    if changed and not can_merge then
+        undo_stack[#undo_stack + 1] = { group = group, coalesce_tag = coalesce }
+    end
     return changed
 end
 
@@ -389,11 +418,6 @@ function reset_screen(screen_id)
     return any
 end
 
-function set_native_view(flag)
-    native_view = flag and true or false
-    bump()
-end
-function is_native_view() return native_view end
 
 -- ---------------------------------------------------------------------------------------------
 -- Пределы значений (Р3б)
@@ -438,7 +462,7 @@ function clamp_delta(el, base, dx, dy, dw, dh)
 end
 
 -- Сдвинуть/растянуть элемент (одним шагом отмены, с пределами).
-function move_element(el, gui, ddx, ddy, ddw, ddh)
+function move_element(el, gui, ddx, ddy, ddw, ddh, coalesce)
     local o = get_override(el.id)
     local dx = (tonumber(o.dx) or 0) + (ddx or 0)
     local dy = (tonumber(o.dy) or 0) + (ddy or 0)
@@ -446,7 +470,7 @@ function move_element(el, gui, ddx, ddy, ddw, ddh)
     local dh = (tonumber(o.dh) or 0) + (ddh or 0)
     local base = native_rect(el, gui)
     dx, dy, dw, dh = clamp_delta(el, base, dx, dy, dw, dh)
-    return set_overrides(el.id, { dx = round3(dx), dy = round3(dy), dw = round3(dw), dh = round3(dh) })
+    return set_overrides(el.id, { dx = round3(dx), dy = round3(dy), dw = round3(dw), dh = round3(dh) }, nil, coalesce)
 end
 
 function round3(v)
@@ -522,8 +546,19 @@ function apply_window(el, wnd)
     local o = get_override(el.id)
     local ox, oy = units_to_ui(el.unit, o.dx, o.dy)
     local ow, oh = units_to_ui(el.unit, o.dw, o.dh)
-    wnd:SetWndPos(vector2():set(s.x + ox, s.y + oy))
-    wnd:SetWndSize(vector2():set(s.w + ow, s.h + oh))
+    local sx, sy, sw, sh = s.x, s.y, s.w, s.h
+    if type(sx) == "number" and sx == sx and sx ~= math.huge and sx ~= -math.huge
+        and type(sy) == "number" and sy == sy and sy ~= math.huge and sy ~= -math.huge
+        and type(ox) == "number" and ox == ox and ox ~= math.huge and ox ~= -math.huge
+        and type(oy) == "number" and oy == oy and oy ~= math.huge and oy ~= -math.huge then
+        wnd:SetWndPos(vector2():set(sx + ox, sy + oy))
+    end
+    if type(sw) == "number" and sw == sw and sw ~= math.huge and sw ~= -math.huge
+        and type(sh) == "number" and sh == sh and sh ~= math.huge and sh ~= -math.huge
+        and type(ow) == "number" and ow == ow and ow ~= math.huge and ow ~= -math.huge
+        and type(oh) == "number" and oh == oh and oh ~= math.huge and oh ~= -math.huge then
+        wnd:SetWndSize(vector2():set(sw + ow, sh + oh))
+    end
     for _, key in ipairs(KEYS_CLR) do
         if el.caps[key] and s[key] ~= nil then
             local a, r, g, b = parse_color(o[key])
@@ -748,6 +783,21 @@ function on_gui_show(name)
     end
 end
 
+function on_gui_hide(name)
+    if tostring(name) == "UIOptions" then
+        for k in pairs(tracked) do
+            if type(k) == "string" and k:sub(1, 8) == "options." then
+                tracked[k] = nil
+            end
+        end
+        for k in pairs(snap) do
+            if type(k) == "string" and k:sub(1, 8) == "options." then
+                snap[k] = nil
+            end
+        end
+    end
+end
+
 -- ---------------------------------------------------------------------------------------------
 -- Экран «Настройки» (этап Э1): родные окна UIOptions + страницы геймпада ui_gp_native.
 -- ---------------------------------------------------------------------------------------------
@@ -838,7 +888,7 @@ end
 function reset_state()
     screens, screen_order, tracked, snap = {}, {}, {}, {}
     base_layer, user_layer, session, undo_stack = {}, {}, {}, {}
-    dirty, native_view, loaded, generation, custom_paths = false, false, false, 0, nil
+    dirty, loaded, generation, custom_paths = false, false, 0, nil
     register_builtin_screens()
 end
 
@@ -846,6 +896,7 @@ function on_game_start()
     register_builtin_screens()
     ensure_loaded()
     RegisterScriptCallback("GUI_on_show", on_gui_show)
+    RegisterScriptCallback("GUI_on_hide", on_gui_hide)
 end
 
 register_builtin_screens()

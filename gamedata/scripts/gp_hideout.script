@@ -24,7 +24,7 @@ _GP_FILE_MARKER = "GAYS_REL1_20261114"
 ENABLED = true
 
 HOLD_PAUSE_MS = 300
-HOLD_FILL_MS  = 700
+HOLD_FILL_MS  = 400
 SCROLL_SPEED  = 520
 
 ADV_MOVE_SPEED   = 1.20 -- м/с при полном отклонении LS
@@ -56,9 +56,9 @@ local TEXT_RU = {
     prev_page   = "Пред. карта",
     next_page   = "След. карта",
     adjust      = "Изменить",
-    hud_hold    = "[A] Поставить  [B] Отмена  [LB/RB] Поворот  [LT] Точно x10  [X] Столкновения  [Y] Ось  [View] Точный режим",
-    hud_preview = "[A] Поставить  [B] Отмена  [RS/LB/RB] Поворот  [LT] Точно x10  [X] Столкновения  [Y] Ось  [View] Обычный вид",
-    hud_adv     = "[LS] Сдвиг XZ  [RS] Поворот / Высота  [LT] Точно x10  [A] Поставить  [X] Столкновения  [Y] Ось  [View] Предпросмотр  [B] Назад",
+    hud_hold    = "[A] Поставить  [B] Отмена  [LB/RB] Поворот  [LT] Точно x10  [RT] Привязка 15°/XZ  [X] Столкновения  [Y] Ось  [View] Точный режим",
+    hud_preview = "[A] Поставить  [B] Отмена  [RS/LB/RB] Поворот  [LT] Точно x10  [RT] Привязка 15°/XZ  [X] Столкновения  [Y] Ось  [View] Обычный вид",
+    hud_adv     = "[LS] Сдвиг XZ  [RS] Поворот / Высота  [LT] Точно x10  [RT] Привязка 15°/XZ  [A] Поставить  [X] Столкновения  [Y] Ось  [View] Предпросмотр  [B] Назад",
 }
 
 local TEXT_EN = {
@@ -71,9 +71,9 @@ local TEXT_EN = {
     prev_page   = "Prev map",
     next_page   = "Next map",
     adjust      = "Adjust",
-    hud_hold    = "[A] Place  [B] Cancel  [LB/RB] Rotate  [LT] Fine x10  [X] Collision  [Y] Align  [View] Precision mode",
-    hud_preview = "[A] Place  [B] Cancel  [RS/LB/RB] Rotate  [LT] Fine x10  [X] Collision  [Y] Align  [View] Normal view",
-    hud_adv     = "[LS] Move XZ  [RS] Rotate / Height  [LT] Fine x10  [A] Place  [X] Collision  [Y] Align  [View] Preview  [B] Back",
+    hud_hold    = "[A] Place  [B] Cancel  [LB/RB] Rotate  [LT] Fine x10  [RT] Snap 15°/XZ  [X] Collision  [Y] Align  [View] Precision mode",
+    hud_preview = "[A] Place  [B] Cancel  [RS/LB/RB] Rotate  [LT] Fine x10  [RT] Snap 15°/XZ  [X] Collision  [Y] Align  [View] Normal view",
+    hud_adv     = "[LS] Move XZ  [RS] Rotate / Height  [LT] Fine x10  [RT] Snap 15°/XZ  [A] Place  [X] Collision  [Y] Align  [View] Preview  [B] Back",
 }
 
 local PIANO_SLIDERS = {
@@ -88,6 +88,10 @@ state = {
     active_adv_ctrl      = nil,
     denies               = 0,
     rot_accum_holding    = 0,
+    adv_rot_raw          = nil,
+    adv_rot_gui          = nil,
+    hold_rot_raw         = nil,
+    hold_rot_snapped     = nil,
     in_start_placing     = false,
     placement_bbox_ready = false,
     placement_cam_ready  = false,
@@ -234,10 +238,10 @@ end
 -- 2. Значки Dot Marks (gp_icons) и выравнивание по заглавным (gp_hint_align S1–S5)
 -- -----------------------------------------------------------------------------
 
-function icon_metrics(button, font)
+function icon_metrics(button, font, is_hold)
     local ic = rawget(_G, "gp_icons")
     local al = rawget(_G, "gp_hint_align")
-    local tex = ic and type(ic.tex) == "function" and ic.tex(button, "round") or ("ui_gp_white_xbox_" .. tostring(button):lower())
+    local tex = ic and type(ic.tex) == "function" and ic.tex(button, "round", is_hold == true) or ("ui_gp_white_xbox_" .. tostring(button):lower())
     local vis_w, vis_h, tex_w, tex_h = 22, 22, 28, 28
     if ic and type(ic.dims) == "function" then
         vis_w, vis_h, tex_w, tex_h = ic.dims(button, "round")
@@ -252,10 +256,10 @@ function icon_metrics(button, font)
     return tex, iw, ih, px_w_total, px_h_total
 end
 
-function place_badge(st, button, x, cy, font, alpha)
+function place_badge(st, button, x, cy, font, alpha, is_hold)
     if not st then return 0 end
     local al = rawget(_G, "gp_hint_align")
-    local tex, iw, ih = icon_metrics(button, font)
+    local tex, iw, ih = icon_metrics(button, font, is_hold == true)
     local ix = al and al.snap_x(x) or x
     local iy = al and al.snap_y(cy - ih * 0.5) or (cy - ih * 0.5)
     if st._gp_tex ~= tex then
@@ -280,7 +284,7 @@ function ring_suffix(st)
     return string.format(":%.1f,%.1f,%.1f,%.1f", r.x1, r.y1, r.x2, r.y2)
 end
 
-function paint_btn_with_badge(holder, slot_key, parent, btn, glyph, font)
+function paint_btn_with_badge(holder, slot_key, parent, btn, glyph, font, is_hold)
     if not btn or not parent then return nil end
     local entry = holder[slot_key]
     local show = is_gamepad() and hints_visible("menu") and shown(btn)
@@ -318,7 +322,7 @@ function paint_btn_with_badge(holder, slot_key, parent, btn, glyph, font)
     local al = rawget(_G, "gp_hint_align")
     local gap = al and al.px_w(6) or (6 * 1024 / 1920)
     local alpha = enabled(btn) and 255 or DIM_ALPHA
-    local iw = place_badge(entry.icon, glyph, p.x + gap, cy, font or "letterica16", alpha)
+    local iw = place_badge(entry.icon, glyph, p.x + gap, cy, font or "letterica16", alpha, is_hold == true)
     local v2 = rawget(_G, "vector2")
     if entry.label and v2 then
         pcall(entry.label.SetText, entry.label, entry.orig_text or "")
@@ -375,7 +379,7 @@ function paint_strip(holder, key, parent, x, y, w, items, show)
     local measured = {}
     for i, it in ipairs(items) do
         local sl = strip.slots[i]
-        local _, iw = icon_metrics(it.glyph, "letterica18")
+        local _, iw = icon_metrics(it.glyph, "letterica18", it.hold == true)
         local tw = 48
         if sl.label then
             pcall(sl.label.SetText, sl.label, it.text or "")
@@ -393,7 +397,7 @@ function paint_strip(holder, key, parent, x, y, w, items, show)
         local it = items[i]
         if it then
             local m = measured[i]
-            local iw = place_badge(sl.icon, it.glyph, cx, cy, "letterica18", it.dim and DIM_ALPHA or 255)
+            local iw = place_badge(sl.icon, it.glyph, cx, cy, "letterica18", it.dim and DIM_ALPHA or 255, it.hold == true)
             local ly = al and al.label_y(cy, 24, "letterica18") or (cy - 12)
             if sl.label and v2 then
                 pcall(sl.label.SetWndPos, sl.label, v2():set(cx + iw + gap, ly))
@@ -644,7 +648,13 @@ function apply_adv_offsets(gui)
     return true
 end
 
-function placement_tick(lx, ly, rx, ry, lt_held, btn_mask, dt_ms)
+local SNAP_ROT_DEG = 15
+
+local function snap_angle_15(deg)
+    return math.floor(deg / SNAP_ROT_DEG + 0.5) * SNAP_ROT_DEG
+end
+
+function placement_tick(lx, ly, rx, ry, lt_held, btn_mask, dt_ms, rt_held)
     if not ENABLED then return false end
     local pf = rawget(_G, "placeable_furniture")
     if type(pf) ~= "table" or type(pf.get_state) ~= "function" or type(pf.states) ~= "table" then
@@ -652,11 +662,16 @@ function placement_tick(lx, ly, rx, ry, lt_held, btn_mask, dt_ms)
     end
     local ok_st, st = pcall(pf.get_state)
     if not ok_st or not st or st == pf.states.IDLE then
+        state.adv_rot_raw = nil
+        state.adv_rot_gui = nil
+        state.hold_rot_raw = nil
+        state.hold_rot_snapped = nil
         return false
     end
 
     local dt = math.max(0, math.min(0.1, (tonumber(dt_ms) or 16) / 1000.0))
     local mult = lt_held and ADV_FINE_MULT or 1.0
+    local snap_on = rt_held == true
     local lb = bit_set(btn_mask, GP_BIT_LB)
     local rb = bit_set(btn_mask, GP_BIT_RB)
     local dp_up = bit_set(btn_mask, GP_BIT_DPAD_UP)
@@ -669,8 +684,21 @@ function placement_tick(lx, ly, rx, ry, lt_held, btn_mask, dt_ms)
 
     local gui = pf.GUI or state.active_adv_ctrl
     if st == pf.states.ADV_CTRL and gui then
+        state.hold_rot_raw = nil
+        state.hold_rot_snapped = nil
         -- В UIAdvancedControls первое нажатие съедается, если init == false (placeable_furniture.script:702)
         gui.init = true
+        if snap_on then
+            -- Привязка LS к осям XZ: зануляем меньшую ось
+            if math.abs(lx) >= math.abs(ly) then
+                ly = 0
+            else
+                lx = 0
+            end
+        else
+            state.adv_rot_raw = nil
+            state.adv_rot_gui = nil
+        end
         local rot_in = rx + (rb and 1.0 or 0.0) - (lb and 1.0 or 0.0)
         local y_in   = ry + (dp_up and 1.0 or 0.0) - (dp_dn and 1.0 or 0.0)
         if math.abs(lx) > 0.001 or math.abs(ly) > 0.001 or math.abs(rot_in) > 0.001 or math.abs(y_in) > 0.001 then
@@ -680,31 +708,71 @@ function placement_tick(lx, ly, rx, ry, lt_held, btn_mask, dt_ms)
                 off.z = (tonumber(off.z) or 0) + ly * ADV_MOVE_SPEED * mult * dt
                 off.y = (tonumber(off.y) or 0) + y_in * ADV_HEIGHT_SPEED * mult * dt
             end
-            gui.prev_rot = (tonumber(gui.prev_rot) or 0) + rot_in * ADV_ROT_SPEED * mult * dt
+            local deg_delta = rot_in * ADV_ROT_SPEED * mult * dt
+            if snap_on then
+                if state.adv_rot_raw == nil or not rawequal(state.adv_rot_gui, gui) then
+                    state.adv_rot_raw = tonumber(gui.prev_rot) or 0
+                    state.adv_rot_gui = gui
+                end
+                if math.abs(rot_in) > 0.001 then
+                    state.adv_rot_raw = state.adv_rot_raw + deg_delta
+                    gui.prev_rot = snap_angle_15(state.adv_rot_raw)
+                end
+            else
+                gui.prev_rot = (tonumber(gui.prev_rot) or 0) + deg_delta
+            end
             gui._gp_dirty = true
             apply_adv_offsets(gui)
         end
         return true
     end
 
+    state.adv_rot_raw = nil
+    state.adv_rot_gui = nil
+
     -- Состояния HOLDING (2) и PREVIEW (4): поворот бамперами LB/RB (а в PREVIEW — и правым стиком RS.x)
     local rot_world = (rb and 1.0 or 0.0) - (lb and 1.0 or 0.0)
     if st == pf.states.PREVIEW then
         rot_world = rot_world + rx
     end
+    if not snap_on then
+        state.hold_rot_raw = nil
+        state.hold_rot_snapped = nil
+    end
     if math.abs(rot_world) > 0.001 then
         local deg_delta = rot_world * ADV_ROT_SPEED * mult * dt
+        local apply_delta = deg_delta
+        if snap_on then
+            if state.hold_rot_raw == nil then
+                local cur_rot = nil
+                if type(pf.reset_offsets) == "function" then
+                    local ok_u, val = get_upvalue_by_name(pf.reset_offsets, "rotation_offset")
+                    if ok_u and tonumber(val) then cur_rot = tonumber(val) end
+                end
+                if cur_rot == nil and gui then cur_rot = tonumber(gui.prev_rot) or 0 end
+                cur_rot = cur_rot or 0
+                state.hold_rot_raw = cur_rot
+                state.hold_rot_snapped = cur_rot
+            end
+            state.hold_rot_raw = state.hold_rot_raw + deg_delta
+            local target = snap_angle_15(state.hold_rot_raw)
+            apply_delta = target - state.hold_rot_snapped
+            if apply_delta == 0 then
+                return true
+            end
+            state.hold_rot_snapped = target
+        end
         local applied = false
         if type(pf.reset_offsets) == "function" then
             applied = update_upvalue_by_name(pf.reset_offsets, "rotation_offset", function(old)
-                return (tonumber(old) or 0) + deg_delta
+                return (tonumber(old) or 0) + apply_delta
             end)
         end
         if not applied and gui and gui._gp_orig_update then
-            gui.prev_rot = (tonumber(gui.prev_rot) or 0) + deg_delta
+            gui.prev_rot = (tonumber(gui.prev_rot) or 0) + apply_delta
             applied = apply_adv_offsets(gui)
         end
-        state.rot_accum_holding = state.rot_accum_holding + deg_delta
+        state.rot_accum_holding = state.rot_accum_holding + apply_delta
         return applied or true
     end
     return true
@@ -798,15 +866,6 @@ function collect_trading(g)
             end
         end
     end
-    if shown(g.btn_open) then
-        add_target(list, "btn:open", "footer", g.btn_open, abs_rect(g.btn_open), "btn", { action = "open" })
-    end
-    if shown(g.btn_refresh) then
-        add_target(list, "btn:refresh", "footer", g.btn_refresh, abs_rect(g.btn_refresh), "btn", { action = "refresh" })
-    end
-    if shown(g.btn_close) then
-        add_target(list, "btn:close", "footer", g.btn_close, abs_rect(g.btn_close), "btn", { action = "close" })
-    end
     return list
 end
 
@@ -823,7 +882,16 @@ function step_trading_button(g, s, name)
     if name == "A" then
         local list = collect_trading(g)
         local cur = by_id(list, s.cur_id) or reading_first(list)
-        if not cur then return deny() end
+        if not cur then
+            if not shown(g.list_box) then
+                return defer(s, function()
+                    if g.OnButtonClose then g:OnButtonClose()
+                    elseif g.Close then g:Close()
+                    elseif g.HideDialog then g:HideDialog() end
+                end)
+            end
+            return deny()
+        end
         if cur.row_idx ~= nil then
             -- В35: A прямо на строке торговца выбирает строку и открывает торговлю
             return defer(s, function()
@@ -840,8 +908,6 @@ function step_trading_button(g, s, name)
             end
             if not ok_sel or not sel or sel < 0 or sel >= 65000 then return deny() end
             return defer(s, function() if g.OpenSelected then g:OpenSelected() end end)
-        elseif cur.action == "refresh" then
-            return defer(s, function() if g.RefreshList then g:RefreshList() end end)
         elseif cur.action == "close" then
             return defer(s, function() if g.Close then g:Close() end end)
         end
@@ -888,7 +954,11 @@ local function combo_expanded(cb)
         local ok, ex = pcall(cb.GamepadIsExpanded, cb)
         if ok then return ex == true end
     end
-    if cb.list_frame and shown(cb.list_frame) then return true end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.combo_is_expanded) == "function" and ub.combo_is_expanded(cb) then
+        return true
+    end
+    if type(cb) == "table" and cb.list_frame and shown(cb.list_frame) then return true end
     return false
 end
 
@@ -905,12 +975,18 @@ function collect_piano(g, s, layer)
     local list = {}
     if layer == "combo" and s.combo then
         local cb = s.combo
-        local lb = type(cb.GamepadList) == "function" and cb:GamepadList() or cb.list
+        local ub = rawget(_G, "gp_universal_bridge")
+        local lb = (type(cb.GamepadList) == "function" and cb:GamepadList())
+            or (type(ub) == "table" and type(ub.combo_list) == "function" and ub.combo_list(cb))
+            or (type(cb) == "table" and cb.list or nil)
         local view = abs_rect(lb)
         for i = 0, 128 do
             local row = nil
             if type(cb.GamepadListItem) == "function" then
                 local ok_r, r_it = pcall(cb.GamepadListItem, cb, i)
+                if ok_r then row = r_it end
+            elseif type(ub) == "table" and type(ub.combo_list_item) == "function" then
+                local ok_r, r_it = pcall(ub.combo_list_item, cb, i)
                 if ok_r then row = r_it end
             elseif lb and type(lb.GetItemByIndex) == "function" then
                 local ok_r, r_it = pcall(lb.GetItemByIndex, lb, i)
@@ -939,10 +1015,13 @@ function collect_piano(g, s, layer)
         return list
     end
     if layer == "config" then
+        if shown(g.instrument_select) then
+            add_target(list, "config:instrument", "config", g.instrument_select, abs_rect(g.instrument_select), "btn", { action = "combo", combo = g.instrument_select })
+        end
         for _, sl in ipairs(PIANO_SLIDERS) do
             local ctrl = g[sl.field]
             if shown(ctrl) then
-                add_target(list, sl.id, "config", ctrl, abs_rect(ctrl), "slider", { slider = sl })
+                add_target(list, sl.id, "config", ctrl, abs_rect(ctrl), "trk", { slider = sl })
             end
         end
         return list
@@ -957,17 +1036,8 @@ function collect_piano(g, s, layer)
     if shown(g.autoplay_btn) then
         add_target(list, "main:autoplay", "main", g.autoplay_btn, abs_rect(g.autoplay_btn), "btn", { action = "autoplay" })
     end
-    if shown(g.instrument_select) then
-        add_target(list, "main:instrument", "main", g.instrument_select, abs_rect(g.instrument_select), "btn", { action = "combo", combo = g.instrument_select })
-    end
     if shown(g.piano_config_btn) then
         add_target(list, "main:config", "main", g.piano_config_btn, abs_rect(g.piano_config_btn), "btn", { action = "toggle_config" })
-    end
-    if shown(g.btn_pickup) then
-        add_target(list, "main:pickup", "main", g.btn_pickup, abs_rect(g.btn_pickup), "btn", { action = "pickup_hold" })
-    end
-    if shown(g.btn_close) then
-        add_target(list, "main:close", "main", g.btn_close, abs_rect(g.btn_close), "btn", { action = "close" })
     end
     return list
 end
@@ -980,7 +1050,13 @@ function step_piano_slider(g, target, delta)
     end
     local ok_v, cur = pcall(ctrl.GetFValue, ctrl)
     cur = ok_v and tonumber(cur) or 0
-    local next_v = math.max(sl.min, math.min(sl.max, cur + delta * sl.step))
+    local smin, smax, sstep = sl.min, sl.max, sl.step
+    if sl.field == "tempo_trackbar" and (g.tempo_value ~= nil or (cur >= 0 and cur <= 1.0001)) then
+        smin, smax, sstep = 0.0, 1.0, 0.025
+    elseif sl.field == "transpose_trackbar" and g.transpose_value ~= nil then
+        smin, smax, sstep = 0.0, 1.0, 1.0 / 24.0
+    end
+    local next_v = math.max(smin, math.min(smax, cur + delta * sstep))
     if math.abs(next_v - cur) < 1e-6 then
         deny()
         return true
@@ -1015,20 +1091,28 @@ function step_piano_button(g, s, name, phase)
         s.hold = nil
         if layer == "combo" and s.combo then
             return defer(s, function()
-                if s.combo and s.combo.GamepadShowList then pcall(s.combo.GamepadShowList, s.combo, false)
-                elseif s.combo and s.combo.ShowList then pcall(s.combo.ShowList, s.combo, false) end
+                local ub = rawget(_G, "gp_universal_bridge")
+                if s.combo and type(s.combo.GamepadShowList) == "function" then
+                    pcall(s.combo.GamepadShowList, s.combo, false)
+                elseif s.combo and type(ub) == "table" and type(ub.combo_show_list) == "function" then
+                    ub.combo_show_list(s.combo, false, g)
+                elseif type(s.combo) == "table" and type(s.combo.ShowList) == "function" then
+                    pcall(s.combo.ShowList, s.combo, false)
+                end
                 s.combo = nil
             end)
         elseif layer == "tags" then
             return defer(s, function()
-                if g.tag_select_btn and g.tag_select_btn.SetCheck then pcall(g.tag_select_btn.SetCheck, g.tag_select_btn, false) end
-                if g.OnTagMenuToggle then pcall(g.OnTagMenuToggle, g)
+                if g.tag_select_btn and type(g.tag_select_btn.SetCheck) == "function" then pcall(g.tag_select_btn.SetCheck, g.tag_select_btn, false) end
+                if type(g.OnTagMenuToggle) == "function" then pcall(g.OnTagMenuToggle, g)
+                elseif type(g.ToggleTags) == "function" and shown(g.tag_select_bg) then pcall(g.ToggleTags, g)
                 elseif g.tag_select_bg then pcall(g.tag_select_bg.Show, g.tag_select_bg, false) end
             end)
         elseif layer == "config" then
             return defer(s, function()
-                if g.piano_config_btn and g.piano_config_btn.SetCheck then pcall(g.piano_config_btn.SetCheck, g.piano_config_btn, false) end
-                if g.OnConfigToggle then pcall(g.OnConfigToggle, g)
+                if g.piano_config_btn and type(g.piano_config_btn.SetCheck) == "function" then pcall(g.piano_config_btn.SetCheck, g.piano_config_btn, false) end
+                if type(g.OnConfigToggle) == "function" then pcall(g.OnConfigToggle, g)
+                elseif type(g.TogglePianoConfig) == "function" and shown(g.piano_config_bg) then pcall(g.TogglePianoConfig, g)
                 elseif g.piano_config_bg then pcall(g.piano_config_bg.Show, g.piano_config_bg, false) end
             end)
         end
@@ -1048,44 +1132,62 @@ function step_piano_button(g, s, name, phase)
         if layer == "combo" and s.combo then
             return defer(s, function()
                 local cb = s.combo
+                local ub = rawget(_G, "gp_universal_bridge")
                 s.combo = nil
-                if cb and cb.GamepadSelect then pcall(cb.GamepadSelect, cb, cur.combo_idx) end
+                if cb and type(cb.GamepadSelect) == "function" then
+                    pcall(cb.GamepadSelect, cb, cur.combo_idx)
+                elseif cb and type(ub) == "table" and type(ub.combo_select) == "function" then
+                    local fn_name = (rawequal(cb, g.sheet_select) and "OnSheetSelect")
+                        or (rawequal(cb, g.instrument_select) and "OnInstrumentSelect") or nil
+                    ub.combo_select(cb, cur.combo_idx, g, function()
+                        if fn_name and type(g[fn_name]) == "function" then
+                            g[fn_name](g)
+                        end
+                    end)
+                end
             end)
         elseif layer == "tags" and cur.w then
             return defer(s, function()
-                if cur.w.GetCheck and cur.w.SetCheck then
+                if type(cur.w.GetCheck) == "function" and type(cur.w.SetCheck) == "function" then
                     pcall(cur.w.SetCheck, cur.w, not cur.w:GetCheck())
                 end
-                if g.OnTagFilterChanged then pcall(g.OnTagFilterChanged, g)
-                elseif g.PopulateSheetSelect then pcall(g.PopulateSheetSelect, g) end
+                if type(g.OnTagFilterChanged) == "function" then pcall(g.OnTagFilterChanged, g)
+                elseif type(g.OnTagSelect) == "function" then pcall(g.OnTagSelect, g)
+                elseif type(g.PopulateSheetSelect) == "function" then pcall(g.PopulateSheetSelect, g) end
             end)
         elseif cur.action == "combo" and cur.combo then
             return defer(s, function()
-                if cur.combo.GamepadShowList then
+                local ub = rawget(_G, "gp_universal_bridge")
+                if type(cur.combo.GamepadShowList) == "function" then
                     s.combo = cur.combo
                     pcall(cur.combo.GamepadShowList, cur.combo, true)
+                elseif type(ub) == "table" and type(ub.combo_show_list) == "function" and ub.combo_show_list(cur.combo, true, g) then
+                    s.combo = cur.combo
                 end
             end)
         elseif cur.action == "toggle_tags" then
             return defer(s, function()
-                if g.tag_select_btn and g.tag_select_btn.GetCheck and g.tag_select_btn.SetCheck then
+                if g.tag_select_btn and type(g.tag_select_btn.GetCheck) == "function" and type(g.tag_select_btn.SetCheck) == "function" then
                     pcall(g.tag_select_btn.SetCheck, g.tag_select_btn, not g.tag_select_btn:GetCheck())
                 end
-                if g.OnTagMenuToggle then pcall(g.OnTagMenuToggle, g) end
+                if type(g.OnTagMenuToggle) == "function" then pcall(g.OnTagMenuToggle, g)
+                elseif type(g.ToggleTags) == "function" then pcall(g.ToggleTags, g) end
             end)
         elseif cur.action == "autoplay" then
             return defer(s, function()
-                if g.autoplay_btn and g.autoplay_btn.GetCheck and g.autoplay_btn.SetCheck then
+                if g.autoplay_btn and type(g.autoplay_btn.GetCheck) == "function" and type(g.autoplay_btn.SetCheck) == "function" then
                     pcall(g.autoplay_btn.SetCheck, g.autoplay_btn, not g.autoplay_btn:GetCheck())
                 end
-                if g.OnAutoplayToggle then pcall(g.OnAutoplayToggle, g) end
+                if type(g.OnAutoplayToggle) == "function" then pcall(g.OnAutoplayToggle, g)
+                elseif type(g.ToggleAutoplay) == "function" then pcall(g.ToggleAutoplay, g) end
             end)
         elseif cur.action == "toggle_config" then
             return defer(s, function()
-                if g.piano_config_btn and g.piano_config_btn.GetCheck and g.piano_config_btn.SetCheck then
+                if g.piano_config_btn and type(g.piano_config_btn.GetCheck) == "function" and type(g.piano_config_btn.SetCheck) == "function" then
                     pcall(g.piano_config_btn.SetCheck, g.piano_config_btn, not g.piano_config_btn:GetCheck())
                 end
-                if g.OnConfigToggle then pcall(g.OnConfigToggle, g) end
+                if type(g.OnConfigToggle) == "function" then pcall(g.OnConfigToggle, g)
+                elseif type(g.TogglePianoConfig) == "function" then pcall(g.TogglePianoConfig, g) end
             end)
         elseif cur.action == "pickup_hold" then
             -- В4: «Забрать мебель» срабатывает только через удержание X (нажатие A даёт отказ)
@@ -1099,13 +1201,12 @@ end
 
 function paint_piano(g, s)
     local parent = g.dialog or g.bg or g
-    s.ui.pickup_icon = paint_btn_with_badge(s.ui, "btn_pickup", parent, g.btn_pickup, "X", "letterica16")
+    s.ui.pickup_icon = paint_btn_with_badge(s.ui, "btn_pickup", parent, g.btn_pickup, "X", "letterica16", true)
     paint_btn_with_badge(s.ui, "btn_close", parent, g.btn_close, "B", "letterica16")
 
     local layer = piano_layer(g, s)
     local items = {}
     if layer == "config" then
-        items[#items + 1] = { glyph = "LB", text = txt("adjust") }
         items[#items + 1] = { glyph = "B",  text = txt("back") }
     elseif layer == "tags" or layer == "combo" then
         items[#items + 1] = { glyph = "A", text = txt("select") }
@@ -1113,7 +1214,7 @@ function paint_piano(g, s)
     else
         items[#items + 1] = { glyph = "A", text = txt("select") }
         if shown(g.btn_pickup) then
-            items[#items + 1] = { glyph = "X", text = txt("pickup_hold") }
+            items[#items + 1] = { glyph = "X", text = txt("pickup_hold"), hold = true }
         end
         items[#items + 1] = { glyph = "B", text = txt("close") }
     end
@@ -1136,46 +1237,25 @@ function get_map_kit()
     return nil
 end
 
-function collect_map_kit(g)
-    local list = {}
-    if shown(g.btn_previous) then
-        add_target(list, "map:prev", "footer", g.btn_previous, abs_rect(g.btn_previous), "btn", { action = "prev" })
+function map_kit_step_page(g, s, delta)
+    local multi = type(g.indexes) == "table" and #g.indexes > 1
+    if delta < 0 then
+        if not multi or not shown(g.btn_previous) or type(g.OnPrevious) ~= "function" then return deny() end
+        return defer(s, function() g:OnPrevious() end)
     end
-    if shown(g.btn_ok) then
-        add_target(list, "map:ok", "footer", g.btn_ok, abs_rect(g.btn_ok), "btn", { action = "close" })
-    end
-    if shown(g.btn_next) then
-        add_target(list, "map:next", "footer", g.btn_next, abs_rect(g.btn_next), "btn", { action = "next" })
-    end
-    return list
+    if not multi or not shown(g.btn_next) or type(g.OnNext) ~= "function" then return deny() end
+    return defer(s, function() g:OnNext() end)
 end
 
 function step_map_kit_button(g, s, name)
     if name == "B" then
         return defer(s, function() if g.Close then g:Close() end end)
     end
-    local multi = type(g.indexes) == "table" and #g.indexes > 1
     if name == "LB" then
-        if not multi or not shown(g.btn_previous) or type(g.OnPrevious) ~= "function" then return deny() end
-        return defer(s, function() g:OnPrevious() end)
+        return map_kit_step_page(g, s, -1)
     end
     if name == "RB" then
-        if not multi or not shown(g.btn_next) or type(g.OnNext) ~= "function" then return deny() end
-        return defer(s, function() g:OnNext() end)
-    end
-    if name == "A" then
-        local list = collect_map_kit(g)
-        local cur = by_id(list, s.cur_id) or reading_first(list)
-        if not cur then return deny() end
-        if cur.action == "prev" then
-            if not multi or type(g.OnPrevious) ~= "function" then return deny() end
-            return defer(s, function() g:OnPrevious() end)
-        elseif cur.action == "next" then
-            if not multi or type(g.OnNext) ~= "function" then return deny() end
-            return defer(s, function() g:OnNext() end)
-        else
-            return defer(s, function() if g.Close then g:Close() end end)
-        end
+        return map_kit_step_page(g, s, 1)
     end
     return "used"
 end
@@ -1225,7 +1305,7 @@ local function collect_for(kind, g, s)
         local layer = piano_layer(g, s)
         return collect_piano(g, s, layer), layer
     end
-    if kind == "map_kit" then return collect_map_kit(g), "main" end
+    if kind == "map_kit" then return {}, "main" end
     return {}, "main"
 end
 
@@ -1234,6 +1314,12 @@ local function resolve_focus(kind, g, s, x, y)
     if s.last_layer ~= layer then
         s.last_layer = layer
         s.cur_id = s.mem[layer]
+        local prev_t = by_id(list, s.cur_id)
+        if prev_t and prev_t.r then
+            local rx, ry = center(prev_t.r)
+            move_cursor(rx, ry)
+            x, y = rx, ry
+        end
     end
     local hit = (x and y) and target_at(list, x, y) or nil
     local cur = hit or by_id(list, s.cur_id) or by_id(list, s.mem[layer]) or reading_first(list)
@@ -1263,12 +1349,26 @@ function query(x, y)
         cx, cy, cur.r.x2 - cur.r.x1, cur.r.y2 - cur.r.y1, cur.kind)
 end
 
+function focused_widget(x, y)
+    local kind, g = current()
+    if not kind then return nil end
+    local s = wnd_state(g, kind)
+    local cur = resolve_focus(kind, g, s, tonumber(x) or 0, tonumber(y) or 0)
+    if not cur or cur.vis == false then return nil end
+    return cur.w, cur.kind
+end
+
 function snap(x, y, dir)
     local kind, g = current()
     if not kind then return nil end
     x, y, dir = tonumber(x) or 0, tonumber(y) or 0, tonumber(dir) or 0
     local s = wnd_state(g, kind)
     local cur, list, layer = resolve_focus(kind, g, s, x, y)
+
+    if kind == "map_kit" and (dir == DIR_LEFT or dir == DIR_RIGHT) then
+        map_kit_step_page(g, s, dir == DIR_LEFT and -1 or 1)
+        return string.format("snap:1;cx=%.1f;cy=%.1f;kind=none", x, y)
+    end
 
     if kind == "piano" and layer == "config" and cur and cur.slider and (dir == DIR_LEFT or dir == DIR_RIGHT) then
         step_piano_slider(g, cur, dir == DIR_LEFT and -1 or 1)
@@ -1377,6 +1477,11 @@ local function hook_trading_computer()
     local orig_upd = cls.Update
     if type(orig_upd) == "function" then
         cls.Update = function(self, ...)
+            if shown(self) then
+                state.active_trading_pc = self
+            elseif rawequal(state.active_trading_pc, self) then
+                state.active_trading_pc = nil
+            end
             local r = orig_upd(self, ...)
             tick_window("trading", self)
             return r
@@ -1403,6 +1508,11 @@ local function hook_piano()
         cls.__init = function(self, ...)
             orig_init(self, ...)
             if self.SetWindowName then pcall(self.SetWindowName, self, "UIFurniturePiano") end
+            local ub = rawget(_G, "gp_universal_bridge")
+            if type(ub) == "table" and type(ub.combo_track_instance) == "function" then
+                if self.sheet_select ~= nil then ub.combo_track_instance(self.sheet_select) end
+                if self.instrument_select ~= nil then ub.combo_track_instance(self.instrument_select) end
+            end
         end
     end
     local orig_upd = cls.Update
@@ -1692,6 +1802,26 @@ function install_bridge_wrap()
     return true
 end
 
+function on_net_destroy()
+    state.active_trading_pc    = nil
+    state.active_adv_ctrl      = nil
+    state.adv_rot_raw          = nil
+    state.adv_rot_gui          = nil
+    state.hold_rot_raw         = nil
+    state.hold_rot_snapped     = nil
+    state.in_start_placing     = false
+    state.placement_bbox_ready = false
+    state.placement_cam_ready  = false
+    state.active_bbox_drawer   = nil
+    XML = nil
+end
+
+function on_gui_hide()
+    if state.active_trading_pc and not shown(state.active_trading_pc) then
+        state.active_trading_pc = nil
+    end
+end
+
 function on_game_start()
     if gp_compat and gp_compat.is_engine_compatible and not gp_compat.is_engine_compatible() then return end
     install_hooks()
@@ -1702,5 +1832,8 @@ function on_game_start()
             install_hooks()
             install_bridge_wrap()
         end)
+        reg("GUI_on_hide", on_gui_hide)
+        reg("actor_on_net_destroy", on_net_destroy)
+        reg("on_game_load", on_net_destroy)
     end
 end

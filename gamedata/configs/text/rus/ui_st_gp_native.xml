@@ -12,6 +12,18 @@
 	<string id="ui_gp_n_tab_other">
 		<text>Другие настройки</text>
 	</string>
+	<string id="ui_gp_n_subtab_world">
+		<text>Мир</text>
+	</string>
+	<string id="ui_gp_n_subtab_menu">
+		<text>Меню</text>
+	</string>
+	<string id="ui_gp_n_subtab_aim">
+		<text>Прицел</text>
+	</string>
+	<string id="ui_gp_n_subtab_other">
+		<text>Прочее</text>
+	</string>
 	<string id="ui_gp_n_cap">
 		<text>Настройки геймпада</text>
 	</string>
@@ -84,6 +96,9 @@
 	<string id="ui_gp_n_locked_why">
 		<text>Стик управляет движением и обзором напрямую, поэтому не переназначается.</text>
 	</string>
+	<string id="ui_gp_n_help_lt">
+		<text>Оптика: LT + крестовина (зум, марка/ПНВ, режим).</text>
+	</string>
 	<string id="ui_gp_n_help_slot">
 		<text>A - назначить другую кнопку. Влево и вправо или X - выбрать нажатие или удержание. Сочетание задаётся двумя кнопками сразу. View - вернуть стандартную раскладку вкладки.</text>
 	</string>
@@ -141,6 +156,15 @@
 	<string id="ui_gp_n_aim_scope">
 		<text>Отключать с оптикой</text>
 	</string>
+	<string id="ui_gp_n_aim_cover_peek">
+		<text>Выглядывание из укрытия</text>
+	</string>
+	<string id="ui_gp_n_aim_dark_filter">
+		<text>Не наводиться в темноте</text>
+	</string>
+	<string id="ui_gp_n_aim_micro_tracking">
+		<text>Микродоводка</text>
+	</string>
 	<string id="ui_gp_n_graph_title">
 		<text>Отклик правого стика</text>
 	</string>
@@ -185,4 +209,287 @@
 		<text>Своя (из раскладки)</text>
 	</string>
 	<!-- CURSOR1_END -->
+
+	<string id="ui_gp_n_tab_buttons">
+		<text>Кнопки</text>
+	</string>
+	<string id="ui_gp_n_tab_camera">
+		<text>Камера и прицел</text>
+	</string>
+	<string id="ui_gp_n_tab_gameplay">
+		<text>Управление</text>
+	</string>
+	<string id="ui_gp_n_tab_debug">
+		<text>Дебаг</text>
+	</string>
+	<string id="ui_gp_n_hdr_buttons">
+		<text>Назначение кнопок</text>
+	</string>
+	<string id="ui_gp_n_hdr_camera">
+		<text>Камера и прицел</text>
+	</string>
+	<string id="ui_gp_n_hdr_gameplay">
+		<text>Управление</text>
+	</string>
+	<string id="ui_gp_n_hdr_debug">
+		<text>Дебаг</text>
+	</string>
+	<string id="ui_gp_n_scheme">
+		<text>Схема:</text>
+	</string>
+	<string id="ui_gp_n_preset_gamma">
+		<text>Стандарт G.A.M.M.A.</text>
+	</string>
+	<string id="ui_gp_n_preset_shooter">
+		<text>Шутерная</text>
+	</string>
+	<string id="ui_gp_n_preset_custom">
+		<text>Своя</text>
+	</string>
+	<string id="ui_gp_n_ctx_world">
+		<text>В мире</text>
+	</string>
+	<string id="ui_gp_n_ctx_menu">
+		<text>В меню</text>
+	</string>
+	<string id="ui_gp_n_col_action">
+		<text>Действие</text>
+	</string>
+	<string id="ui_gp_n_col_bind">
+		<text>Кнопка</text>
+	</string>
+	<string id="ui_gp_n_col_tool">
+		<text>Режим</text>
+	</string>
+	<string id="ui_gp_n_col_state">
+		<text>Состояние</text>
+	</string>
+	<string id="ui_gp_n_on_this_btn">
+		<text>На этой кнопке</text>
+	</string>
+	<string id="ui_gp_n_tag_hold">
+		<text>Удержание</text>
+	</string>
+	<string id="ui_gp_n_tag_locked">
+		<text>Закреплено</text>
+	</string>
+	<string id="ui_gp_n_tag_ls_lock">
+		<text>Левый стик закреплён за движением</text>
+	</string>
+	<string id="ui_gp_n_tag_rs_lock">
+		<text>Правый стик закреплён за обзором</text>
+	</string>
+	<string id="ui_gp_n_tag_dpad_lock">
+		<text>Крестовина: быстрые слоты</text>
+	</string>
+	<string id="ui_gp_n_grp_gear_pda">
+		<text>Снаряжение и КПК</text>
+	</string>
+	<string id="ui_gp_n_grp_combat_assist">
+		<text>Помощь в бою</text>
+	</string>
+	<string id="ui_gp_n_grp_btn_behavior">
+		<text>Поведение кнопок</text>
+	</string>
+	<string id="ui_gp_n_grp_wheel">
+		<text>Колесо быстрого доступа</text>
+	</string>
+	<string id="ui_gp_n_grp_device">
+		<text>Устройство</text>
+	</string>
+	<string id="ui_gp_n_grp_calib_check">
+		<text>Калибровка и проверка</text>
+	</string>
+	<string id="ui_gp_n_grp_report">
+		<text>Отчёт</text>
+	</string>
+	<string id="ui_gp_n_wheel_sectors">
+		<text>Настройка секторов колеса</text>
+	</string>
+	<string id="ui_gp_n_wheel_slowmo">
+		<text>Замедление времени</text>
+	</string>
+	<string id="ui_gp_n_wheel_slowmo_power">
+		<text>Сила замедления времени</text>
+	</string>
+	<string id="ui_gp_n_wheel_open_mode">
+		<text>Способ открытия колеса</text>
+	</string>
+	<string id="ui_gp_n_open_hold">
+		<text>Удержание</text>
+	</string>
+	<string id="ui_gp_n_open_toggle">
+		<text>Нажатие</text>
+	</string>
+	<string id="ui_gp_n_rumble_power">
+		<text>Сила вибрации</text>
+	</string>
+	<string id="ui_gp_n_rumble_off">
+		<text>Выкл</text>
+	</string>
+	<string id="ui_gp_n_rumble_low">
+		<text>Слабо</text>
+	</string>
+	<string id="ui_gp_n_rumble_mid">
+		<text>Средне</text>
+	</string>
+	<string id="ui_gp_n_rumble_high">
+		<text>Сильно</text>
+	</string>
+	<string id="ui_gp_n_rumble_shoot_jam">
+		<text>Стрельба, отдача и клин</text>
+	</string>
+	<string id="ui_gp_n_test_rumble">
+		<text>Проверить вибрацию</text>
+	</string>
+	<string id="ui_gp_n_dbg_device_power">
+		<text>Геймпад и заряд</text>
+	</string>
+	<string id="ui_gp_n_dbg_start_calib">
+		<text>Пройти стартовую калибровку заново</text>
+	</string>
+	<string id="ui_gp_n_dbg_wizard">
+		<text>Мастер неизвестного геймпада</text>
+	</string>
+	<string id="ui_gp_n_btn_open">
+		<text>Открыть...</text>
+	</string>
+	<string id="ui_gp_n_btn_launch">
+		<text>Запустить...</text>
+	</string>
+	<string id="ui_gp_n_btn_collect">
+		<text>Собрать...</text>
+	</string>
+	<string id="ui_gp_n_connected_short">
+		<text>Подключён</text>
+	</string>
+	<string id="ui_gp_n_disconnected_short">
+		<text>Не подключён</text>
+	</string>
+	<string id="ui_gp_n_desc_sx">
+		<text>Скорость поворота камеры влево и вправо.</text>
+	</string>
+	<string id="ui_gp_n_desc_sy">
+		<text>Скорость взгляда вверх и вниз.</text>
+	</string>
+	<string id="ui_gp_n_desc_ads">
+		<text>Скорость камеры при прицеливании через мушку и оптику, в процентах от обычной.</text>
+	</string>
+	<string id="ui_gp_n_desc_inv">
+		<text>Стик вверх опускает взгляд, стик вниз поднимает.</text>
+	</string>
+	<string id="ui_gp_n_desc_acc">
+		<text>Разгон разворота, когда правый стик отведён до упора.</text>
+	</string>
+	<string id="ui_gp_n_desc_dzi">
+		<text>Игнорирует мелкое отклонение в центре стика. Увеличьте, если камеру ведёт в сторону.</text>
+	</string>
+	<string id="ui_gp_n_desc_dzo">
+		<text>Граница у края стика, с которой поворот выходит на максимум.</text>
+	</string>
+	<string id="ui_gp_n_desc_curve">
+		<text>Линейная поворачивает равномерно. Плавная точнее у центра, S-кривая мягче в начале и быстрее у края.</text>
+	</string>
+	<string id="ui_gp_n_desc_easy_aim">
+		<text>Снижает отдачу на 15%, пока стреляете через прицел с геймпада.</text>
+	</string>
+	<string id="ui_gp_n_desc_assist">
+		<text>Притормаживает прицел на враге и слегка подводит ствол при вскидывании.</text>
+	</string>
+	<string id="ui_gp_n_desc_crouch">
+		<text>Держать кнопку для приседа или переключать одним нажатием. Удержание переводит в низкий присед.</text>
+	</string>
+	<string id="ui_gp_n_desc_sprint">
+		<text>При переключении достаточно нажать стик один раз, при удержании — держать на бегу.</text>
+	</string>
+	<string id="ui_gp_n_desc_smart_lb">
+		<text>Умный режим по нажатию LB сам подставляет бинт, аптечку или антирад. В ручном работает выбранный слот.</text>
+	</string>
+	<string id="ui_gp_n_desc_smart_x">
+		<text>X перезаряжает при клине и пустом магазине, а рядом с предметами и дверями взаимодействует с ними. Принудительная перезарядка — LT + X.</text>
+	</string>
+	<string id="ui_gp_n_desc_wheel_sectors">
+		<text>Назначение предметов, медицины и приборов по восьми секторам колеса.</text>
+	</string>
+	<string id="ui_gp_n_desc_wheel_slowmo">
+		<text>Замедляет игру, пока открыто колесо быстрого доступа.</text>
+	</string>
+	<string id="ui_gp_n_desc_wheel_slowmo_power">
+		<text>Во сколько раз замедляется время при открытом колесе.</text>
+	</string>
+	<string id="ui_gp_n_desc_wheel_open_mode">
+		<text>При удержании колесо закрывается, когда отпускаете LB. При нажатии — по повторному клику.</text>
+	</string>
+	<string id="ui_gp_n_desc_pad_family">
+		<text>Набор значков кнопок для подсказок и меню. В режиме «Авто» выбирается по подключённому геймпаду.</text>
+	</string>
+	<string id="ui_gp_n_desc_glyph_style">
+		<text>Светлые, тёмные или цветные значки кнопок в интерфейсе.</text>
+	</string>
+	<string id="ui_gp_n_desc_hud_hints">
+		<text>Когда показывать нижнюю полосу с кнопками: всегда, только в меню или никогда.</text>
+	</string>
+	<string id="ui_gp_n_desc_rumble_power">
+		<text>Общая сила отдачи моторов. При выборе «Выкл» вибрация отключается полностью.</text>
+	</string>
+	<string id="ui_gp_n_desc_rumble_shoot">
+		<text>Отдача при выстрелах и отдельный резкий толчок при осечке или клине.</text>
+	</string>
+	<string id="ui_gp_n_desc_rumble_hit">
+		<text>Вибрация при попаданиях, ударах мутантов и падении. Зависит от урона.</text>
+	</string>
+	<string id="ui_gp_n_desc_rumble_anomaly">
+		<text>Мелкая дрожь рядом с аномалией, усиливается при сближении.</text>
+	</string>
+	<string id="ui_gp_n_desc_rumble_explosion">
+		<text>Вибрация от взрывов гранат, бочек и выброса.</text>
+	</string>
+	<string id="ui_gp_n_desc_dbg_device">
+		<text>Подключённый сейчас геймпад и остаток заряда.</text>
+	</string>
+	<string id="ui_gp_n_desc_dbg_calib">
+		<text>Запускает стартовую калибровку стиков и курков заново.</text>
+	</string>
+	<string id="ui_gp_n_desc_dbg_tester">
+		<text>Показывает, какие кнопки и оси игра видит при нажатии.</text>
+	</string>
+	<string id="ui_gp_n_desc_dbg_wizard">
+		<text>Настройка кнопок для нестандартного геймпада, который игра не узнала сама.</text>
+	</string>
+	<string id="ui_gp_n_desc_dbg_report">
+		<text>Собирает состояние геймпада, настройки и логи в один файл и копирует путь к нему.</text>
+	</string>
+	<string id="ui_gp_sc_title">
+		<text>Настройка геймпада — Калибровка</text>
+	</string>
+	<string id="ui_gp_sc_detected">
+		<text>Обнаружен:</text>
+	</string>
+	<string id="ui_gp_sc_ls">
+		<text>Левый стик</text>
+	</string>
+	<string id="ui_gp_sc_rs">
+		<text>Правый стик</text>
+	</string>
+	<string id="ui_gp_sc_lt">
+		<text>LT</text>
+	</string>
+	<string id="ui_gp_sc_rt">
+		<text>RT</text>
+	</string>
+	<string id="ui_gp_sc_trig_hint">
+		<text>Нажмите LT / RT до 100%</text>
+	</string>
+	<string id="ui_gp_sc_hint">
+		<text>Покрутите оба стика по кругу и выжмите курки до упора.</text>
+	</string>
+	<string id="ui_gp_sc_done">
+		<text>Готово</text>
+	</string>
+	<string id="ui_gp_sc_skip">
+		<text>Пропустить</text>
+	</string>
+	<string id="ui_gp_sc_no_device">
+		<text>Геймпад не обнаружен</text>
+	</string>
 </string_table>

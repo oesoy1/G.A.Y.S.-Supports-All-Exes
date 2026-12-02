@@ -1,79 +1,392 @@
--- Gamepad overlay for locally installed Haru QAW / GAMMA Balance.
+_GP_FILE_MARKER = "GAYS_REL1_20261114"
+-- Gamepad overlay for Haru QAW / GAMMA Balance / bundled gp_qaw_fallback.
+-- Stage 3: 3 tabs (Consumables, hybrid Devices & Grenades, 8-sector Companions rose + Squad panel),
+-- right-side X picker (gp_qaw_picker), two-level anti-snapback, post-A & just_edited guards, v2 migration.
+
 local qaw, arm, manager
-local layouts, quick, held, moving = {{}, {}}, nil, {}, nil
+local layouts, quick = { {}, {} }, nil
 local profile_schema = 0
 local window, ammo, ammo_index, ammo_options, selected
 local keep_open, hold_button, ammo_button
 local ammo_classes = {}
 local pause_token
+local slowmo_active = false
 local edited_tabs = {}
+local just_edited = false
+local a_toggled_slot = nil
 local laid_out_options
-local stick_was_active, rebound_until
-local REBOUND_MS = 70
-local REBOUND_ANGLE = math.rad(135)
+local stick_was_active, rebound_until, rebound_cand
+local comp_target_idx = 0
+local dpad_hold = nil
+
+local REBOUND_MS = 170
+local REBOUND_ANGLE = math.rad(115)
+local REBOUND_CONFIRM_MS = 75
+local REBOUND_FORCE_MAG = 0.78
 local CENTER_ITEM_OFFSET = 24
-local labels = {"st_gp_qaw_meds", "st_gp_qaw_grenades", "st_gp_qaw_devices", "st_gp_qaw_companions"}
-local categories = {"ui_gp_qaw_category_meds", "ui_gp_qaw_category_grenades", "ui_gp_qaw_category_devices", "ui_gp_qaw_category_companions"}
-local defaults = {
-    {"act:mask_wipe", "act:laser", "act:binocular", "act:nvg_brightness"},
-    {"comp:1", "comp:2", "comp:3", "comp:4", "comp:5", "act:comp_move_to_point", "act:comp_idiots_ui", "act:comp_inventory"}
+local WEDGE_MS, TAB_MS = 95, 60
+local ICON_SCALE, ICON_MS = 1.30, 100
+local SQUAD_VISIBLE_ROWS = 6
+local MAX_STRIP_HINTS = 6
+local DPAD_HOLD_PAUSE_MS = 300
+local DPAD_HOLD_FILL_MS = 400
+local DPAD_HOLD_TOTAL_MS = DPAD_HOLD_PAUSE_MS + DPAD_HOLD_FILL_MS
+local DPAD_DIR_TO_SLOT = { up = 1, right = 2, down = 3, left = 4 }
+
+local labels = { "st_gp_qaw_meds", "st_gp_qaw_devices_grenades", "st_gp_qaw_companions" }
+local categories = { "ui_gp_qaw_category_meds", "ui_gp_qaw_category_devices", "ui_gp_qaw_category_companions" }
+local category_bounds = { { 12, 16, 116, 112 }, { 0, 0, 117, 127 }, { 35, 32, 94, 127 } }
+
+local defaults_tab2 = {
+    "act:laser",          -- 1. Laser sight (12:00)
+    "act:weapon_inspect", -- 2. Inspect weapon (1:30)
+    "act:weapon_lower",   -- 3. Lower weapon (3:00)
+    "act:haruka_skills",  -- 4. Character skills (4:30)
+    "act:mask_wipe",      -- 5. Wipe mask (6:00)
+    "act:helmet_toggle",  -- 6. Toggle helmet (7:30)
+    "act:patch_toggle",   -- 7. Faction patch (9:00)
+    "act:laser_settings", -- 8. Laser sight settings (10:30)
 }
-local allowed = {
-    {"act:mask_wipe", "act:laser", "act:binocular", "act:nvg_brightness", "act:torch", "act:nvg_toggle", "act:qdet", "act:pda_3d", "act:fast_reload"},
-    {"comp:1", "comp:2", "comp:3", "comp:4", "comp:5", "act:comp_move_to_point", "act:comp_idiots_ui", "act:comp_inventory"}
+local allowed_tab2 = {
+    "act:laser", "act:weapon_inspect", "act:weapon_lower", "act:haruka_skills",
+    "act:mask_wipe", "act:helmet_toggle", "act:patch_toggle", "act:laser_settings",
+    "act:dosimeter_check", "act:dosimeter_mode", "act:backpack_drop",
+    "act:binocular", "act:nvg_brightness", "act:bhs_hud_toggle",
 }
-local actions = {{}, {}}
-local devices = {}
-local order, enabled = {1, 2, 3, 4}, {true, true, true, true}
+local OLD_V2_DEFAULT_SET = {
+    ["act:mask_wipe"] = true,
+    ["act:laser"] = true,
+    ["act:binocular"] = true,
+    ["act:nvg_brightness"] = true,
+    ["act:weapon_lower"] = true,
+}
+local tab2_profile_actions = {}
+local order, enabled = { 1, 2, 3 }, { true, true, true }
 local art = "ui_gp_qaw_addon_"
 local class_tabs = {
-    QConsumableWheelOption = 1, QGrenadeWheelOption = 2, QGrenadeLauncherWheelOption = 2,
-    QSilencerWheelOption = 2, QScopeWheelOption = 2,
+    QConsumableWheelOption = 1,
+    QGrenadeWheelOption = 2,
+    QGrenadeLauncherWheelOption = 2,
+    QSilencerWheelOption = 2,
+    QScopeWheelOption = 2,
 }
+
 local function clock()
-    return game.get_time_continual and game.get_time_continual() or time_global()
+    return game.get_time_continual and game.get_time_continual()
+        or (time_continual and time_continual() or time_global())
 end
-local function tr(key)
-    return game.translate_string(key)
+
+local function tr(key, fallback)
+    local ok, val = pcall(game.translate_string, key)
+    return ok and val and val ~= "" and val ~= key and val or (fallback or key)
 end
+
+local function is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function safe_set_pos(wnd, x, y)
+    if wnd and vector2 and is_finite_num(x) and is_finite_num(y) then
+        wnd:SetWndPos(vector2():set(x, y))
+    end
+end
+
+local function safe_set_size(wnd, w, h)
+    if wnd and vector2 and is_finite_num(w) and is_finite_num(h) then
+        wnd:SetWndSize(vector2():set(w, h))
+    end
+end
+
+local function safe_set_tex_rect(wnd, x1, y1, x2, y2)
+    if wnd and Frect and is_finite_num(x1) and is_finite_num(y1) and is_finite_num(x2) and is_finite_num(y2) then
+        wnd:SetTextureRect(Frect():set(x1, y1, x2, y2))
+    end
+end
+
+local function safe_actor_object(actor, sec)
+    if not (actor and type(actor.object) == "function" and type(sec) == "string" and sec ~= "") then
+        return nil
+    end
+    return actor:object(sec)
+end
+
 local function notify(key)
     if actor_menu and actor_menu.set_msg then actor_menu.set_msg(1, tr(key), 2) end
 end
+
+local function deny()
+    if gp_inv_rework and type(gp_inv_rework.deny) == "function" then
+        gp_inv_rework.deny()
+    elseif game and type(game.trigger_gamepad_haptics) == "function" then
+        pcall(game.trigger_gamepad_haptics, "deny", 0.20)
+    end
+end
+local function release_stuck_combat_actions()
+    local kb = rawget(_G, "key_bindings")
+    if type(kb) ~= "table" then return end
+    local ub = rawget(_G, "gp_universal_bridge")
+    local actions = {
+        { key = kb.kWPN_FIRE, fallback_dik = 337 },
+        { key = kb.kWPN_ZOOM, fallback_dik = 338 },
+    }
+    for _, a in ipairs(actions) do
+        if a.key ~= nil then
+            if type(ub) == "table" and type(ub.release_game_action) == "function" then
+                pcall(ub.release_game_action, a.key)
+            elseif level and type(level.present) == "function" and level.present() == true and type(level.release_action) == "function" then
+                local dik = nil
+                if type(bind_to_dik) == "function" then
+                    local ok_d, d = pcall(bind_to_dik, a.key)
+                    if ok_d and type(d) == "number" and d > 0 then dik = d end
+                end
+                if not dik then dik = a.fallback_dik end
+                if dik and dik > 0 then pcall(level.release_action, dik) end
+            end
+        end
+    end
+end
+
+local function sync_context_now()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.sync_context_hints) == "function" then
+        pcall(ub.sync_context_hints, true)
+    elseif gp_bridge and type(gp_bridge.sync_context_hints) == "function" then
+        pcall(gp_bridge.sync_context_hints, true)
+    end
+end
+
+local function suppress_wheel_cursor(reason, wnd, disable_cursor)
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.prepare_wheel_dialog_cursor) == "function" then
+        pcall(ub.prepare_wheel_dialog_cursor, wnd, disable_cursor ~= false, reason or "qaw_wheel")
+        return
+    end
+    local tw = type(wnd)
+    if (tw == "table" or tw == "userdata") and disable_cursor ~= nil then
+        local allow = not disable_cursor
+        if type(wnd.AllowCursor) == "function" then pcall(wnd.AllowCursor, wnd, allow) end
+        if type(wnd.AllowCenterCursor) == "function" then pcall(wnd.AllowCenterCursor, wnd, allow) end
+    end
+    if type(ub) == "table" then
+        if type(ub.gp_suppress_synth_mouse) == "function" then
+            pcall(ub.gp_suppress_synth_mouse, 350)
+        elseif type(ub.suppress_synth_mouse) == "function" then
+            pcall(ub.suppress_synth_mouse, 350)
+        end
+        if type(ub.set_mouse_mode) == "function" then
+            pcall(ub.set_mouse_mode, false, reason or "qaw_wheel")
+        end
+    end
+    local guc = rawget(_G, "GetUICursor")
+    if type(guc) == "function" then
+        local ok_c, cur = pcall(guc)
+        if ok_c and cur ~= nil and type(cur.Hide) == "function" then
+            pcall(cur.Hide, cur)
+        end
+    end
+end
+
 local function shown(gui)
     return gui and gui:IsShown()
 end
+
+local function is_special_spec(spec)
+    return type(spec) == "string" and (spec:match("^act:") ~= nil or spec:match("^device:") ~= nil)
+end
+
+local function is_allowed_tab2_action(spec)
+    for _, ok_spec in ipairs(allowed_tab2) do
+        if spec == ok_spec then return true end
+    end
+    return false
+end
+
+local function clone_plain(v)
+    if type(v) ~= "table" then return v end
+    local out = {}
+    for k, sv in pairs(v) do out[clone_plain(k)] = clone_plain(sv) end
+    return out
+end
+
 local function find(tab, section)
+    if not manager or not manager.tabs or not manager.tabs[tab] then return nil end
     for i, entry in ipairs(manager.tabs[tab]) do
         if entry.section == section then return i, entry end
     end
 end
+
+local function get_quick_slot_section(slot_idx)
+    if type(slot_idx) ~= "number" or slot_idx < 1 or slot_idx > 4 then return nil end
+    local getter = rawget(_G, "get_console_cmd")
+    if type(getter) ~= "function" then return nil end
+    local ok, sec = pcall(getter, 0, "slot_" .. tostring(slot_idx - 1))
+    if not ok or type(sec) ~= "string" then return nil end
+    sec = sec:match("^%s*(.-)%s*$")
+    if sec == "" or sec == "nil" or sec == "none" then return nil end
+    return sec
+end
+
+local function get_quick_slots_tag(sec)
+    if type(sec) ~= "string" or sec == "" then return "" end
+    local parts = {}
+    for i = 1, 4 do
+        if get_quick_slot_section(i) == sec then
+            parts[#parts + 1] = "F" .. tostring(i)
+        end
+    end
+    if #parts == 0 then return "" end
+    return "[" .. table.concat(parts, "/") .. "]"
+end
+
+local function get_hovered_consumable_section()
+    if not (manager and manager.current_tab == 1 and selected) then return nil end
+    local sec = layouts[1] and layouts[1][selected]
+    if type(sec) ~= "string" or sec == "" then return nil end
+    local _, entry = find(1, sec)
+    if not (entry and entry.class == "QConsumableWheelOption") then return nil end
+    local is_item = rawget(_G, "IsItem")
+    if type(is_item) == "function" then
+        local ok, res = pcall(is_item, "consumable", sec)
+        if ok and res == false then return nil end
+    end
+    return sec
+end
+
+local function get_dpad_hold_sub_text(now)
+    if not dpad_hold or dpad_hold.fired then return "" end
+    local elapsed = now - dpad_hold.start_ms
+    if elapsed < DPAD_HOLD_PAUSE_MS then return "" end
+    if not get_hovered_consumable_section() then return "" end
+    local pct = math.floor(math.min(1, math.max(0, (elapsed - DPAD_HOLD_PAUSE_MS) / DPAD_HOLD_FILL_MS)) * 100 + 0.5)
+    return string.format("F%d  %d%%", dpad_hold.slot_idx, pct)
+end
+
+local function assign_quick_slot(slot_idx, sec)
+    local exec = rawget(_G, "exec_console_cmd")
+    if type(exec) == "function" then
+        pcall(exec, "slot_" .. tostring(slot_idx - 1) .. " " .. tostring(sec))
+    end
+    local ui_inv = rawget(_G, "ui_inventory")
+    if type(ui_inv) == "table" and ui_inv.GUI and type(ui_inv.GUI.UpdateQuick) == "function" then
+        pcall(ui_inv.GUI.UpdateQuick, ui_inv.GUI)
+    end
+end
+
+local function is_fdda_hands_busy_for_quick_slot()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.is_fdda_hands_busy) == "function" then
+        local ok, busy = pcall(ub.is_fdda_hands_busy)
+        if ok and busy == true then return true end
+    end
+    local l2 = rawget(_G, "lam2")
+    if type(l2) == "table" and type(l2.is_running) == "function" then
+        local ok, running = pcall(l2.is_running)
+        if ok and running == true then return true end
+    end
+    local fdda_im = rawget(_G, "liz_fdda_input_manager")
+    if type(fdda_im) == "table" and fdda_im.is_input_disabled == true then return true end
+    if _G.game and type(_G.game.only_movekeys_allowed) == "function" then
+        local ok, locked = pcall(_G.game.only_movekeys_allowed)
+        if ok and locked == true then return true end
+    end
+    return false
+end
+
+local function pick_lowest_uses_obj(actor, sec, default_obj)
+    if not actor or type(actor.iterate_inventory) ~= "function" then return default_obj end
+    local min_uses, min_obj = nil, nil
+    pcall(actor.iterate_inventory, actor, function(_, item)
+        if not item or type(item.section) ~= "function" then return end
+        local ok_s, isec = pcall(item.section, item)
+        if not ok_s or isec ~= sec then return end
+        if type(item.get_remaining_uses) == "function" then
+            local ok_u, u = pcall(item.get_remaining_uses, item)
+            if ok_u and type(u) == "number" and u > 0 and (min_uses == nil or u < min_uses) then
+                min_uses, min_obj = u, item
+            end
+        end
+    end, actor)
+    return min_obj or default_obj
+end
+
 local function first_empty(slots)
     for i = 1, 8 do if not slots[i] then return i end end
 end
-local function reconcile(tab)
-    local slots = layouts[tab]
+
+local function sync_tab2_profile_from_layout()
+    tab2_profile_actions = {}
+    local slots = layouts[2] or {}
     for i = 1, 8 do
-        if slots[i] and not find(tab, slots[i]) then slots[i] = nil end
-    end
-    for _, entry in ipairs(manager.tabs[tab]) do
-        local used = false
-        for i = 1, 8 do used = used or slots[i] == entry.section end
-        if not used then
-            local free = first_empty(slots)
-            if free then slots[free] = entry.section end
+        local s = slots[i]
+        if type(s) == "string" and s:match("^act:") then
+            tab2_profile_actions[i] = s
         end
     end
 end
-local function clear_time()
+
+local function apply_tab2_profile_defaults_to_layout()
+    local slots = layouts[2]
+    local present = {}
+    for i = 1, 8 do
+        if slots[i] then present[slots[i]] = true end
+    end
+    for i = 1, 8 do
+        local spec = tab2_profile_actions[i]
+        if spec and not present[spec] then
+            if not slots[i] then
+                slots[i] = spec
+                present[spec] = true
+            else
+                local free = first_empty(slots)
+                if free then
+                    slots[free] = spec
+                    present[spec] = true
+                end
+            end
+        end
+    end
+end
+
+-- Hybrid reconcile: Tab 1 holds inventory items; Tab 2 holds inventory items + device:* + act:*.
+-- reconcile(2) NEVER removes act:* or device:* entries!
+local function reconcile(tab)
+    if tab ~= 1 and tab ~= 2 then return end
+    local slots = layouts[tab]
+    for i = 1, 8 do
+        local v = slots[i]
+        if v then
+            if tab == 2 and is_special_spec(v) then
+                -- Keep act:* and device:* intact on hybrid Tab 2
+            elseif not find(tab, v) then
+                slots[i] = nil
+            end
+        end
+    end
+    if manager and manager.tabs and manager.tabs[tab] then
+        for _, entry in ipairs(manager.tabs[tab]) do
+            local used = false
+            for i = 1, 8 do used = used or slots[i] == entry.section end
+            if not used then
+                local free = first_empty(slots)
+                if free then slots[free] = entry.section end
+            end
+        end
+    end
+end
+
+local function release_wheel_pause()
     if pause_token then
         if game and game.release_pause_token then game.release_pause_token(pause_token) end
         pause_token = nil
     end
+    slowmo_active = false
     if game and game.release_time_factor then game.release_time_factor("gp_qaw") end
 end
+
 local function refresh(gui)
     if shown(gui) then gui:UpdateItems() end
 end
+
 local function cursor_at(gui, angle)
     local r = gui.cursor:GetHeight() / 2
     local d = device()
@@ -82,7 +395,7 @@ local function cursor_at(gui, angle)
     arm.move_and_center_element(gui.cursor, x, y)
     gui.cursor:SetHeading(2 * math.pi - angle)
 end
-local WEDGE_MS, TAB_MS = 95, 60
+
 local function update_wedge(gui, now, frame_ms)
     if not selected then
         gui.gp_wedge = nil
@@ -92,28 +405,33 @@ local function update_wedge(gui, now, frame_ms)
     local motion = gui.gp_wedge
     if motion and target == motion.target and now >= motion.start + WEDGE_MS and motion.angle == target then return end
     if not motion then
-        motion = {angle = target, from = target, target = target, start = now - WEDGE_MS}
+        motion = { angle = target, from = target, target = target, start = now - WEDGE_MS }
         gui.gp_wedge = motion
     elseif target ~= motion.target then
         motion.from, motion.target, motion.start = motion.angle, target, now - frame_ms
     end
     local t = math.min(1, (now - motion.start) / WEDGE_MS)
     local delta = (motion.target - motion.from + math.pi) % (2 * math.pi) - math.pi
-    motion.angle = t == 1 and target or motion.from + delta * (1 - (1 - t)^2)
+    motion.angle = t == 1 and target or motion.from + delta * (1 - (1 - t) ^ 2)
     cursor_at(gui, motion.angle % (2 * math.pi))
 end
-local ICON_SCALE, ICON_MS = 1.30, 100
+
 local function update_item_scale(option, hovered, now, frame_ms)
     local motion = option.gp_icon_motion
     if not motion then
         if not hovered then return end
-        local cell = option.gp_entry and option:GetCellItem()
-            or (option.gp_cell and option.gp_cell.cell[1])
-        local icon = cell and cell.cell
+        local icon = option.gp_flat_icon
+        if not icon then
+            local cell = option.gp_entry and option:GetCellItem()
+                or (option.gp_cell and option.gp_cell.cell[1])
+            icon = cell and cell.cell or nil
+        end
         if not icon then return end
         local pos = icon:GetWndPos()
-        motion = {icon = icon, x = pos.x, y = pos.y, w = icon:GetWidth(), h = icon:GetHeight(),
-            scale = 1, from = 1, target = 1}
+        motion = {
+            icon = icon, x = pos.x, y = pos.y, w = icon:GetWidth(), h = icon:GetHeight(),
+            scale = 1, from = 1, target = 1,
+        }
         option.gp_icon_motion = motion
     end
     local target = hovered and ICON_SCALE or 1
@@ -123,30 +441,87 @@ local function update_item_scale(option, hovered, now, frame_ms)
         return
     end
     local t = math.min(1, (now - motion.start) / ICON_MS)
-    motion.scale = t == 1 and target or motion.from + (target - motion.from) * (1 - (1 - t)^2)
+    motion.scale = t == 1 and target or motion.from + (target - motion.from) * (1 - (1 - t) ^ 2)
     local w, h = motion.w * motion.scale, motion.h * motion.scale
-    motion.icon:SetWndSize(vector2():set(w, h))
-    motion.icon:SetWndPos(vector2():set(motion.x + (motion.w - w) / 2, motion.y + (motion.h - h) / 2))
+    safe_set_size(motion.icon, w, h)
+    safe_set_pos(motion.icon, motion.x + (motion.w - w) / 2, motion.y + (motion.h - h) / 2)
     if t == 1 and not hovered then option.gp_icon_motion = nil end
 end
+
 local function update_tab_transition(gui, now)
     local start = gui.gp_tab_transition
     if not start then return end
     local t = math.min(1, (now - start) / TAB_MS)
-    local opacity = 0.48 + 0.52 * (1 - (1 - t)^3)
+    local opacity = 0.48 + 0.52 * (1 - (1 - t) ^ 3)
     gui.tab_category:SetTextureColor(GetARGB(math.floor(255 * opacity), 255, 255, 255))
     gui.title:SetTextColor(GetARGB(math.floor(255 * opacity), 240, 240, 240))
     if t == 1 then gui.gp_tab_transition = nil end
 end
+
+-- Companion target selection helper for Tab 3
+local function get_selected_companion()
+    local comps = gp_qaw_tabs and gp_qaw_tabs.get_companions and gp_qaw_tabs.get_companions() or {}
+    if comp_target_idx > #comps then comp_target_idx = 0 end
+    if comp_target_idx <= 0 then return nil, comps end
+    return comps[comp_target_idx], comps
+end
+
+local function resolve_action_icon_tex(action)
+    if not action then return nil end
+    local tex = (type(action.get_icon_tex) == "function" and action:get_icon_tex()) or action.icon_tex
+    if type(tex) == "string" and tex ~= "" then return tex end
+    return nil
+end
+
 local function make_action(xml, gui, spec)
     local action = spec and gp_wheel.make_qaw_action(spec)
     local option = arm.WheelOption(xml, gui)
     option.gp_action = action
-    option.gp_spec = spec -- FIX-LIVE3 p.18: pinnable action spec ("act:laser", "device:wpn_binoc", ...)
+    option.gp_spec = spec
     option.gp_empty = not action
+    local is_flat = resolve_action_icon_tex(action) ~= nil
+    function option:SyncFlatIcon(is_hov)
+        if not self.gp_flat_icon or not action then return end
+        local tex = resolve_action_icon_tex(action)
+        if not tex then return end
+        if self.gp_flat_tex ~= tex then
+            self.gp_flat_tex = tex
+            self.gp_flat_icon:InitTexture(tex)
+        end
+        local alpha = is_hov and 250 or 224
+        if not action:is_enabled() then
+            alpha = math.floor(alpha * 0.45)
+        end
+        self.gp_flat_icon:SetTextureColor(GetARGB(alpha, 255, 255, 255))
+    end
     function option:Draw(x, y)
+        if self.gp_flat_icon then
+            if self.container and type(self.container.DetachChild) == "function" then
+                pcall(self.container.DetachChild, self.container, self.gp_flat_icon)
+            end
+            self.gp_flat_icon = nil
+        end
         arm.WheelOption.Draw(self, x, y)
         if not action then return end
+        if is_flat then
+            local icon = CUIStatic()
+            if type(icon.SetAutoDelete) == "function" then icon:SetAutoDelete(true) end
+            icon:SetStretchTexture(true)
+            local base_h = 44
+            local ratio = (utils_xml and utils_xml.screen_ratio and utils_xml.screen_ratio()) or 0.75
+            local w, h = base_h * ratio, base_h
+            safe_set_size(icon, w, h)
+            local cw = (self.container and self.container.GetWidth and self.container:GetWidth()) or 50
+            local ch = (self.container and self.container.GetHeight and self.container:GetHeight()) or 50
+            safe_set_pos(icon, (cw - w) / 2, (ch - h) / 2)
+            if self.container and type(self.container.AttachChild) == "function" then
+                self.container:AttachChild(icon)
+            end
+            self.gp_flat_icon = icon
+            self.gp_flat_tex = nil
+            self:SyncFlatIcon(self.idx == selected)
+            return
+        end
         local section = action.section or action.icon_sec or "device_pda_1"
         self.gp_cell = utils_ui.UICellContainer("gp_qaw_action_" .. self.idx, self, "cont_item", "cont_item", self.container, true)
         self.gp_cell.disable_drag = true
@@ -155,30 +530,102 @@ local function make_action(xml, gui, spec)
         self.gp_cell:AddItemManual(nil, section, 1)
         local cell = self.gp_cell.cell[1]
         if cell then
-            cell.cell:SetWndSize(vector2():set(cell.W * utils_xml.screen_ratio() * 1.25, cell.H * 1.25))
-            cell.cell:SetWndPos(vector2():set((self.gp_cell.prof:GetWidth() - cell.cell:GetWidth()) / 2,
-                (self.gp_cell.prof:GetHeight() - cell.cell:GetHeight()) / 2))
+            safe_set_size(cell.cell, cell.W * utils_xml.screen_ratio() * 1.25, cell.H * 1.25)
+            safe_set_pos(cell.cell, (self.gp_cell.prof:GetWidth() - cell.cell:GetWidth()) / 2,
+                (self.gp_cell.prof:GetHeight() - cell.cell:GetHeight()) / 2)
         end
         self:CenterElement(self.gp_cell.prof)
     end
     function option:Update()
         if not action then return end
         action:update()
-        local cell = self.gp_cell.cell[1]
+        if self.gp_flat_icon then
+            self:SyncFlatIcon(self.idx == selected)
+            return
+        end
+        local cell = self.gp_cell and self.gp_cell.cell[1]
         if cell then cell:Colorize(action:is_enabled() and "def" or "hide") end
     end
     function option:OnClick()
         if not action then return end
         if action:is_enabled() then
             action:execute()
-        elseif gp_inv_rework and gp_inv_rework.deny then
-            gp_inv_rework.deny()
-        elseif game and game.trigger_gamepad_haptics then
-            pcall(game.trigger_gamepad_haptics, "deny", 0.20)
+        else
+            deny()
         end
     end
     return option
 end
+
+local sync_comp_visuals
+local function make_comp_option(xml, gui, slot_idx, slot_id)
+    local action = gp_qaw_tabs.make_comp_rose(slot_id, function()
+        local npc = get_selected_companion()
+        return npc
+    end)
+    local option = arm.WheelOption(xml, gui)
+    option.gp_action = action
+    option.gp_comp_slot = slot_id
+    option.gp_empty = false
+    option.gp_is_axis = (slot_idx % 2 == 1)
+
+    function option:SyncFlatIcon(is_hov)
+        action:update()
+        if not self.gp_flat_icon then return end
+        local tex = action:get_flat_texture()
+        if self.gp_flat_tex ~= tex then
+            self.gp_flat_tex = tex
+            self.gp_flat_icon:InitTexture(tex)
+        end
+        local alpha = is_hov and 250 or (self.gp_is_axis and 230 or 196)
+        if not action:is_enabled() or action:is_dim() then
+            alpha = math.floor(alpha * 0.54)
+        end
+        self.gp_flat_icon:SetTextureColor(GetARGB(alpha, 255, 255, 255))
+    end
+
+    function option:Draw(x, y)
+        if self.gp_flat_icon then
+            if self.container and type(self.container.DetachChild) == "function" then
+                pcall(self.container.DetachChild, self.container, self.gp_flat_icon)
+            end
+            self.gp_flat_icon = nil
+        end
+        arm.WheelOption.Draw(self, x, y)
+        local icon = CUIStatic()
+        if type(icon.SetAutoDelete) == "function" then icon:SetAutoDelete(true) end
+        icon:SetStretchTexture(true)
+        local base_h = self.gp_is_axis and 46 or 38
+        local ratio = (utils_xml and utils_xml.screen_ratio and utils_xml.screen_ratio()) or 0.75
+        local w, h = base_h * ratio, base_h
+        safe_set_size(icon, w, h)
+        local cw = (self.container and self.container.GetWidth and self.container:GetWidth()) or 50
+        local ch = (self.container and self.container.GetHeight and self.container:GetHeight()) or 50
+        safe_set_pos(icon, (cw - w) / 2, (ch - h) / 2)
+        if self.container and type(self.container.AttachChild) == "function" then
+            self.container:AttachChild(icon)
+        end
+        self.gp_flat_icon = icon
+        self.gp_flat_tex = nil
+        self:SyncFlatIcon(self.idx == selected)
+    end
+
+    function option:Update()
+        self:SyncFlatIcon(self.idx == selected)
+    end
+
+    function option:OnClick()
+        if not action:is_enabled() then
+            deny()
+            return
+        end
+        action:execute()
+        if sync_comp_visuals then sync_comp_visuals(gui) end
+    end
+
+    return option
+end
+
 local function wrap_item(option, tab, slot, entry)
     option.gp_entry = entry
     local update = option.Update
@@ -191,11 +638,11 @@ local function wrap_item(option, tab, slot, entry)
             local ci = self:GetCellItem()
             local cell = ci and ci.cell
             if not cell then return end
-            cell:SetWndSize(vector2():set(cell:GetWidth() * 1.25, cell:GetHeight() * 1.25))
+            safe_set_size(cell, cell:GetWidth() * 1.25, cell:GetHeight() * 1.25)
             local parent = self.item_cont and self.item_cont.prof
             if not parent then return end
-            cell:SetWndPos(vector2():set((parent:GetWidth() - cell:GetWidth()) / 2,
-                (parent:GetHeight() - cell:GetHeight()) / 2))
+            safe_set_pos(cell, (parent:GetWidth() - cell:GetWidth()) / 2,
+                (parent:GetHeight() - cell:GetHeight()) / 2)
         end
     end
     if option.UpdateCounter then
@@ -210,6 +657,7 @@ local function wrap_item(option, tab, slot, entry)
         local result = update(self)
         if db.actor and self.count_itr and not self.parent.gp_opened and (not self.gp_next_count or clock() >= self.gp_next_count) then
             self.gp_next_count = clock() + 125
+            self.next_count = self.gp_next_count
             self.count = 0
             db.actor:iterate_inventory(self.count_itr, db.actor)
             self:UpdateCounter()
@@ -231,6 +679,7 @@ local function wrap_item(option, tab, slot, entry)
         refresh(self.parent)
     end
 end
+
 local function refresh_counts(gui, now)
     if not db.actor then return end
     local groups = {}
@@ -241,6 +690,7 @@ local function refresh_counts(gui, now)
             group[#group + 1] = option
             option.count = 0
             option.gp_next_count = now + 125
+            option.next_count = option.gp_next_count
         end
     end
     if not next(groups) then return end
@@ -254,48 +704,265 @@ local function refresh_counts(gui, now)
         for _, option in ipairs(group) do option:UpdateCounter() end
     end
 end
+
+-- Left Squad Panel (Tab 3 only, 6 mini state icons per row, ZERO status text)
+local SQUAD_MINI_KEYS = { "follow_wait", "combat", "stealth", "loot", "light", "distance" }
+
+local function init_squad_panel(gui, xml)
+    local sq = {}
+    sq.bg = xml:InitStatic("squad_bg", gui)
+    sq.title = xml:InitTextWnd("squad_title", gui)
+    sq.title:SetText(tr("st_gp_qaw_squad", "Squad"))
+    sq.rows = {}
+    for i = 1, SQUAD_VISIBLE_ROWS do
+        local r = {}
+        r.bg = xml:InitStatic("squad_row_bg", gui)
+        r.name = xml:InitTextWnd("squad_row_name", gui)
+        r.hp_bg = xml:InitStatic("squad_hp_bg", gui)
+        r.hp_bg:SetTextureColor(GetARGB(150, 0, 0, 0))
+        r.hp_fill = xml:InitStatic("squad_hp_fill", gui)
+        r.icons = {}
+        r.icon_tex = {}
+        for k = 1, 6 do
+            local ic = xml:InitStatic("squad_mini_icon", gui)
+            r.icons[k] = ic
+            r.icon_tex[k] = nil
+        end
+        sq.rows[i] = r
+    end
+    sq.measure = xml:InitTextWnd("squad_row_name", gui)
+    sq.measure:Show(false)
+    gui.gp_squad = sq
+end
+
+local function hide_squad_panel(gui)
+    local sq = gui and gui.gp_squad
+    if not sq then return end
+    sq.bg:Show(false)
+    sq.title:Show(false)
+    for _, r in ipairs(sq.rows) do
+        r.bg:Show(false)
+        r.name:Show(false)
+        r.hp_bg:Show(false)
+        r.hp_fill:Show(false)
+        for k = 1, 6 do r.icons[k]:Show(false) end
+    end
+end
+
+local function update_squad_panel(gui)
+    local sq = gui and gui.gp_squad
+    if not sq then return end
+    if not (gui.gp_opened and manager and manager.current_tab == 3) then
+        hide_squad_panel(gui)
+        return
+    end
+    local _, comps = get_selected_companion()
+    local total_entries = 1 + #comps -- row 1 = Whole squad (idx 0), rows 2.. = comps[1..N]
+    local cur_entry = comp_target_idx + 1
+    local first = 1
+    if total_entries > SQUAD_VISIBLE_ROWS then
+        first = math.max(1, math.min(cur_entry - 2, total_entries - SQUAD_VISIBLE_ROWS + 1))
+    end
+
+    local vis_cnt = math.min(SQUAD_VISIBLE_ROWS, total_entries)
+    local panel_h = 40 + vis_cnt * 52
+    safe_set_size(sq.bg, 234, panel_h)
+    sq.bg:Show(true)
+    sq.title:SetText(tr("st_gp_qaw_squad", "Squad"))
+    sq.title:Show(true)
+
+    local d = device and device() or { width = 1920, height = 1080 }
+    local ratio = (d.height / d.width) / 0.75
+    local mini_h = 16
+    local mini_w = mini_h * ratio
+
+    for i = 1, SQUAD_VISIBLE_ROWS do
+        local r = sq.rows[i]
+        local e_idx = first + i - 1
+        if e_idx > total_entries then
+            r.bg:Show(false)
+            r.name:Show(false)
+            r.hp_bg:Show(false)
+            r.hp_fill:Show(false)
+            for k = 1, 6 do r.icons[k]:Show(false) end
+        else
+            local ry = 236 + (i - 1) * 52
+            local is_sel = (e_idx == cur_entry)
+            local npc = (e_idx == 1) and nil or comps[e_idx - 1]
+            safe_set_pos(r.bg, 52, ry)
+            r.bg:SetTextureColor(is_sel and GetARGB(95, 135, 105, 31) or GetARGB(12, 255, 255, 255))
+            r.bg:Show(true)
+
+            local label
+            if not npc then
+                label = tr("st_gp_qaw_squad_all", "Whole squad") .. " (" .. tostring(#comps) .. ")"
+            else
+                local ok_n, nm = pcall(function() return npc.character_name and npc:character_name() end)
+                label = (ok_n and nm and nm ~= "") and nm or ("#" .. tostring(e_idx - 1))
+            end
+            local max_name_w = npc and 140 or 198
+            if gp_qaw_picker and gp_qaw_picker.fit_text then
+                label = gp_qaw_picker.fit_text(sq.measure or r.name, label, max_name_w)
+            end
+            safe_set_pos(r.name, 60, ry + 3)
+            r.name:SetText(label)
+            r.name:SetTextColor(is_sel and GetARGB(255, 242, 240, 232) or GetARGB(230, 198, 197, 189))
+            r.name:Show(true)
+
+            if npc then
+                local hp = 1.0
+                if type(npc.health) == "number" then hp = npc.health
+                elseif type(npc.health) == "function" then
+                    local ok_h, hv = pcall(npc.health, npc)
+                    if ok_h and type(hv) == "number" then hp = hv end
+                end
+                hp = math.max(0, math.min(1, hp))
+                local col
+                if hp > 0.6 then col = GetARGB(255, 120, 175, 105)
+                elseif hp > 0.3 then col = GetARGB(255, 210, 180, 75)
+                else col = GetARGB(255, 205, 75, 70) end
+                safe_set_pos(r.hp_bg, 206, ry + 10)
+                r.hp_bg:Show(true)
+                safe_set_pos(r.hp_fill, 206, ry + 10)
+                safe_set_size(r.hp_fill, math.max(1, math.floor(52 * hp)), 4)
+                r.hp_fill:SetTextureColor(col)
+                r.hp_fill:Show(true)
+            else
+                r.hp_bg:Show(false)
+                r.hp_fill:Show(false)
+            end
+
+            local st = gp_qaw_tabs.get_companion_states(npc)
+            local has_c = #comps > 0
+            for k, sk in ipairs(SQUAD_MINI_KEYS) do
+                local vis = gp_qaw_tabs.get_comp_visual(sk, npc, st, has_c)
+                local ic = r.icons[k]
+                if r.icon_tex[k] ~= vis.tex then
+                    r.icon_tex[k] = vis.tex
+                    ic:InitTexture(vis.tex)
+                end
+                local a = is_sel and 240 or 194
+                if not vis.enabled or vis.dim then a = math.floor(a * 0.54) end
+                ic:SetTextureColor(GetARGB(a, 255, 255, 255))
+                safe_set_size(ic, mini_w, mini_h)
+                safe_set_pos(ic, 60 + (k - 1) * 33, ry + 26)
+                ic:Show(true)
+            end
+        end
+    end
+end
+
 local function option_info(option)
     if not option then return nil end
+    if option.gp_empty then return nil, nil, nil, nil, true end
     if option.gp_entry then
-        return ui_item.get_sec_name(option.section), option.section, option.count_itr and option.count or nil
+        return ui_item.get_sec_name(option.section), option.section, option.count_itr and option.count or nil, nil, false
     end
     local action = option.gp_action
-    if action then return action:get_text(), action.section or action.icon_sec end
+    if action then
+        if action.is_flat_comp then
+            return action:get_text(), nil, nil, { tex = action:get_flat_texture(), sub = action:get_sub_text(), dim = action:is_dim() or not action:is_enabled() }, false
+        end
+        local flat_tex = resolve_action_icon_tex(action)
+        if flat_tex then
+            return action:get_text(), nil, nil, { tex = flat_tex, sub = "", dim = not action:is_enabled() }, false
+        end
+        return action:get_text(), action.section or action.icon_sec, nil, nil, false
+    end
 end
--- Visible alpha bounds of the 128 px QAW category cells.
-local category_bounds = {{12, 16, 116, 112}, {0, 0, 119, 128},
-                         {0, 0, 117, 127}, {37, 33, 89, 126}}
+
 local function layout_category(gui, tab)
     local d = device()
-    local b = category_bounds[tab]
+    local b = category_bounds[tab] or category_bounds[1]
     local scale = 82 / math.max(b[3] - b[1], b[4] - b[2])
     local sx, sy = scale * 1024 / d.width, scale * 768 / d.height
     local cx, cy = gui.bg:GetWidth() / 2, gui.bg:GetHeight() / 2
     local category = gui.tab_category
-    category:SetWndSize(vector2():set(128 * sx, 128 * sy))
-    category:SetWndPos(vector2():set(cx - (b[1] + b[3]) * sx / 2, cy - (b[2] + b[4]) * sy / 2))
+    safe_set_size(category, 128 * sx, 128 * sy)
+    safe_set_pos(category, cx - (b[1] + b[3]) * sx / 2, cy - (b[2] + b[4]) * sy / 2)
     return cy + (b[4] - b[2]) * sy / 2 + 12 * 768 / d.height
 end
+
 local function show_center(gui, index)
-    local option = gui.options[index]
-    local text, section, count = option_info(option)
+    local option = index and gui.options[index] or nil
+    local text, section, count, flat, is_empty = option_info(option)
     local tab = manager.current_tab
-    local suffix = count and ("  x" .. count) or ""
-    if option and option.gp_entry and quick and quick.section == option.section and quick.tab == tab then suffix = suffix .. "  [LB]" end
-    if moving then suffix = suffix .. "  [" .. tr("st_gp_qaw_moving") .. "]" end
-    local title = (text or tr(labels[tab])) .. suffix
-    local key = title .. ":" .. tostring(section)
+
+    -- Empty hovered sector on Tabs 1-2: ONLY "Empty" (clean UI requirement!)
+    local title
+    if index and is_empty then
+        title = tr("st_gp_qaw_empty", "Empty")
+    else
+        local suffix = count and ("  x" .. count) or ""
+        if option and option.gp_entry and quick and quick.section == option.section and quick.tab == tab then
+            suffix = suffix .. "  [LB]"
+        end
+        if tab == 1 and option and option.gp_entry and option.gp_entry.class == "QConsumableWheelOption" then
+            local ftag = get_quick_slots_tag(option.section)
+            if ftag ~= "" then suffix = suffix .. "  " .. ftag end
+        end
+        title = (text or tr(labels[tab])) .. suffix
+    end
+
+    local hold_sub = get_dpad_hold_sub_text(clock())
+    local sub = (hold_sub ~= "") and hold_sub or (flat and flat.sub or "")
+    local key = title .. "|" .. sub .. "|" .. tostring(section) .. "|" .. tostring(flat and flat.tex) .. "|" .. tostring(flat and flat.dim)
     if gui.gp_center_key == key then return end
     gui.gp_center_key = key
+
     local font = GetFontLetterica18Russian or GetFontLetterica25
     if gui.title then
         if font then gui.title:SetFont(font()) end
         local pos = gui.title:GetWndPos()
-        local top = section and (gui.bg:GetHeight() / 2 + 2 + CENTER_ITEM_OFFSET)
-            or layout_category(gui, tab)
-        gui.title:SetWndPos(vector2():set(pos.x, top))
+        local top
+        if flat or section then
+            top = gui.bg:GetHeight() / 2 + 2 + CENTER_ITEM_OFFSET
+        elseif index and is_empty then
+            top = gui.bg:GetHeight() / 2 - 10
+        else
+            top = layout_category(gui, tab)
+        end
+        if pos then safe_set_pos(gui.title, pos.x, top) end
     end
     gui:SetTitle(title)
+
+    if gui.gp_center_sub then
+        if sub ~= "" then
+            gui.gp_center_sub:SetText(sub)
+            gui.gp_center_sub:Show(true)
+        else
+            gui.gp_center_sub:Show(false)
+        end
+    end
+
+    -- Separate gp_preview_flat for Tab 3 (avoids X-Ray SetTextureRect bug on item gp_preview!)
+    if flat then
+        gui.tab_category:Show(false)
+        if gui.gp_preview then gui.gp_preview:Show(false) end
+        if gui.gp_preview_flat then
+            if gui.gp_preview_flat_tex ~= flat.tex then
+                gui.gp_preview_flat_tex = flat.tex
+                gui.gp_preview_flat:InitTexture(flat.tex)
+            end
+            local d = device()
+            local sz = 78
+            local w, h = sz * 1024 / d.width, sz * 768 / d.height
+            safe_set_size(gui.gp_preview_flat, w, h)
+            safe_set_pos(gui.gp_preview_flat, gui.center.x - w / 2, gui.center.y - 46 + CENTER_ITEM_OFFSET - h / 2)
+            gui.gp_preview_flat:SetTextureColor(GetARGB(flat.dim and 140 or 245, 255, 255, 255))
+            gui.gp_preview_flat:Show(true)
+        end
+        return
+    end
+
+    if gui.gp_preview_flat then gui.gp_preview_flat:Show(false) end
+
+    if index and is_empty then
+        gui.tab_category:Show(false)
+        if gui.gp_preview then gui.gp_preview:Show(false) end
+        return
+    end
+
     local texture = section and (utils_xml.get_icons_texture(section) or [[ui\ui_icon_equipment]])
     gui.tab_category:Show(not texture)
     if not texture then gui.tab_category:InitTexture(categories[tab]) end
@@ -303,107 +970,226 @@ local function show_center(gui, index)
         gui.gp_preview:Show(texture ~= nil)
         if texture then
             local x, y, x2, y2 = utils_xml.get_item_axis(section, 50, true)
-            if type(x) == "number" and type(y) == "number" and type(x2) == "number" and type(y2) == "number" and x2 > x and y2 > y then
+            if is_finite_num(x) and is_finite_num(y) and is_finite_num(x2) and is_finite_num(y2) and x2 > x and y2 > y then
                 gui.gp_preview:InitTexture(texture)
-                gui.gp_preview:SetTextureRect(Frect():set(x, y, x2, y2))
+                safe_set_tex_rect(gui.gp_preview, x, y, x2, y2)
                 local d = device()
                 local w, h = x2 - x, y2 - y
                 local scale = 108 / math.max(w, h)
                 w, h = w * scale * 1024 / d.width, h * scale * 768 / d.height
-                gui.gp_preview:SetWndSize(vector2():set(w, h))
-                gui.gp_preview:SetWndPos(vector2():set(gui.center.x - w / 2, gui.center.y - 48 + CENTER_ITEM_OFFSET - h / 2))
+                safe_set_size(gui.gp_preview, w, h)
+                safe_set_pos(gui.gp_preview, gui.center.x - w / 2, gui.center.y - 48 + CENTER_ITEM_OFFSET - h / 2)
             else
                 gui.gp_preview:Show(false)
             end
         end
     end
 end
+
+-- Dynamic single bottom strip (ui_gp_p16_strip), zero redundant "LB Tab"!
+local function btn_tex_for(btn, is_hold)
+    if gp_icons and type(gp_icons.tex) == "function" then
+        local t = gp_icons.tex(btn, "round", is_hold == true)
+        if t then return t end
+    end
+    if gp_inv_pause and type(gp_inv_pause.get_button_icon_texture) == "function" then
+        return gp_inv_pause.get_button_icon_texture(btn)
+    end
+end
+
+local function build_strip_items()
+    if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then
+        return {
+            { btn = "A", key = "st_gp_qaw_assign", fb = "Assign" },
+            { btn = "B", key = "st_gp_qaw_back",   fb = "Back" },
+        }
+    end
+    local tab = manager and manager.current_tab or 1
+    if tab == 3 then
+        local items = {
+            { btn = "A",    key = "st_gp_qaw_comp_toggle",   fb = "Toggle" },
+            { btn = "UP",   key = "st_gp_qaw_comp_member",   fb = "Member" },
+            { btn = "X",    key = "st_gp_qaw_comp_teleport", fb = "Teleport squad" },
+            { btn = "Y",    key = "st_gp_qaw_comp_items",    fb = "Gear" },
+            { btn = "R3",   key = "st_gp_qaw_comp_sync_all", fb = "Sync all" },
+        }
+        if gp_qaw_tabs and gp_qaw_tabs.idiots_ui_present and gp_qaw_tabs.idiots_ui_present() then
+            items[#items + 1] = { btn = "VIEW", key = "st_gp_qaw_comp_menu", fb = "Squad menu" }
+        end
+        if window and window.gp_latched_open then
+            items[#items + 1] = { btn = "B", key = "st_gp_qaw_close", fb = "Close" }
+        end
+        return items
+    end
+    local items = {
+        { btn = "A", key = "st_gp_qaw_use",       fb = "Use" },
+        { btn = "X", key = "st_gp_qaw_configure", fb = "Configure" },
+    }
+    if tab == 1 and selected and window and window.options then
+        local opt = window.options[selected]
+        if opt and opt.gp_entry and opt.gp_entry.class == "QConsumableWheelOption" then
+            items[#items + 1] = { btn = "Y", key = "st_gp_qaw_quick_short", fb = "Quick" }
+            items[#items + 1] = { btn = "DPAD", hold = true, key = "ui_gp_qaw_hold_dpad_assign", fb = "F1-F4" }
+        end
+    end
+    if window and window.gp_latched_open then
+        items[#items + 1] = { btn = "B", key = "st_gp_qaw_close", fb = "Close" }
+    end
+    return items
+end
+
+local function layout_strip(gui)
+    if not gui or not gui.gp_strip_slots then return end
+    local vis = gui.gp_opened == true
+    if not vis then
+        if gui.gp_hint_strip then gui.gp_hint_strip:Show(false) end
+        for _, sl in ipairs(gui.gp_strip_slots) do
+            sl.icon:Show(false)
+            sl.label:Show(false)
+        end
+        return
+    end
+    local items = build_strip_items()
+    local sig_parts = {}
+    for _, it in ipairs(items) do sig_parts[#sig_parts + 1] = it.btn .. ":" .. it.key end
+    local sig = table.concat(sig_parts, "|")
+    if gui.gp_strip_sig == sig then return end
+    gui.gp_strip_sig = sig
+
+    local y = 680
+    local d = device()
+    local icon_h = 26 * 768 / d.height
+    local icon_w = 26 * 1024 / d.width
+    local icon_gap = 7 * 1024 / d.width
+    local item_gap = 26 * 1024 / d.width
+    local widths = {}
+    local total_w = 0
+    for i, it in ipairs(items) do
+        local sl = gui.gp_strip_slots[i]
+        if sl then
+            local tex = btn_tex_for(it.btn, it.hold)
+            if tex and sl.tex ~= tex then
+                sl.tex = tex
+                sl.icon:InitTexture(tex)
+            end
+            safe_set_size(sl.icon, icon_w, icon_h)
+            if GetFontGraffiti19Russian then sl.label:SetFont(GetFontGraffiti19Russian()) end
+            sl.label:SetText(tr(it.key, it.fb))
+            sl.label:AdjustWidthToText()
+            local w = icon_w + icon_gap + sl.label:GetWidth()
+            widths[i] = w
+            total_w = total_w + w + (i > 1 and item_gap or 0)
+        end
+    end
+    if gui.gp_hint_strip then
+        local sw = math.max(260, total_w + 52)
+        safe_set_size(gui.gp_hint_strip, sw, 26)
+        safe_set_pos(gui.gp_hint_strip, gui.center.x - sw / 2, y - 13)
+        gui.gp_hint_strip:Show(true)
+    end
+    local x = gui.center.x - total_w / 2
+    local align = gp_hint_align and gp_hint_align.label_y
+    for i = 1, MAX_STRIP_HINTS do
+        local sl = gui.gp_strip_slots[i]
+        if i <= #items then
+            safe_set_pos(sl.icon, x, y - icon_h / 2)
+            local ly = align and align(y, sl.label:GetHeight(), "graffiti19") or (y - sl.label:GetHeight() / 2)
+            safe_set_pos(sl.label, x + icon_w + icon_gap, ly)
+            sl.icon:Show(sl.tex ~= nil)
+            sl.label:Show(true)
+            x = x + widths[i] + item_gap
+        else
+            sl.icon:Show(false)
+            sl.label:Show(false)
+        end
+    end
+end
+
+sync_comp_visuals = function(gui)
+    if not gui or not manager or manager.current_tab ~= 3 then return end
+    for i, opt in ipairs(gui.options or {}) do
+        if type(opt.SyncFlatIcon) == "function" then
+            opt:SyncFlatIcon(i == selected)
+        end
+    end
+    update_squad_panel(gui)
+    gui.gp_center_key = nil
+    show_center(gui, selected)
+end
+
 local function set_selected(gui, index)
     if index and gui.options[index] then gui:OnButtonHover(index) end
-    if selected ~= index or not index then gui.gp_center_key = nil end
+    if selected ~= index or not index then
+        gui.gp_center_key = nil
+        gui.gp_strip_sig = nil
+        if selected ~= index then a_toggled_slot = nil end
+    end
     selected = index
 end
+
+local function has_any_companion()
+    if gp_qaw_tabs and type(gp_qaw_tabs.has_any_companion) == "function" then
+        return gp_qaw_tabs.has_any_companion() == true
+    end
+    if gp_qaw_tabs and type(gp_qaw_tabs.get_companions) == "function" then
+        local comps = gp_qaw_tabs.get_companions()
+        return type(comps) == "table" and #comps > 0
+    end
+    return false
+end
+
+function is_tab_available(tab)
+    if not enabled[tab] then return false end
+    if tab == 3 then return has_any_companion() end
+    return true
+end
+
+local function first_available_tab()
+    for _, tab in ipairs(order) do
+        if is_tab_available(tab) then return tab end
+    end
+    for _, tab in ipairs(order) do
+        if enabled[tab] and tab ~= 3 then return tab end
+    end
+    return order[1] or 1
+end
+
 local function layout_tabs(gui)
     local count = 0
-    for _, id in ipairs(order) do if enabled[id] then count = count + 1 end end
+    for _, id in ipairs(order) do if is_tab_available(id) then count = count + 1 end end
     local d = device()
     local w, h = 52 * 1024 / d.width, 52 * 768 / d.height
     local pitch = 62 * 1024 / d.width
     local position = 0
     for _, id in ipairs(order) do
         local marker = gui.gp_tabs[id]
-        if enabled[id] then
-            position = position + 1
-            local x = gui.center.x + (position - (count + 1) / 2) * pitch
-            for _, widget in ipairs({marker.frame, marker.symbol}) do
-                widget:SetWndPos(vector2():set(x - w / 2, 636 - h / 2))
-                widget:SetWndSize(vector2():set(w, h))
+        if marker then
+            local avail = is_tab_available(id)
+            if avail then
+                position = position + 1
+                local x = gui.center.x + (position - (count + 1) / 2) * pitch
+                for _, widget in ipairs({ marker.frame, marker.symbol }) do
+                    safe_set_pos(widget, x - w / 2, 636 - h / 2)
+                    safe_set_size(widget, w, h)
+                end
+                marker.symbol:SetTextureColor(GetARGB(id == manager.current_tab and 255 or 176, 255, 255, 255))
             end
-            marker.symbol:SetTextureColor(GetARGB(id == manager.current_tab and 255 or 176, 255, 255, 255))
-        end
-        marker.frame:Show(enabled[id] and id == manager.current_tab)
-        marker.symbol:Show(enabled[id])
-    end
-end
-local function layout_hints(gui)
-    if not (gui.gp_hints and gui.gp_hints.X and gui.gp_hints.Y) then return end
-    local y = 680
-    if gui.gp_hint_strip then
-        local strip = gui.gp_hint_strip
-        strip:SetWndPos(vector2():set(gui.center.x - strip:GetWidth() / 2, y - strip:GetHeight() / 2))
-    end
-    local d = device()
-    local icon_gap = 10 * 1024 / d.width
-    local axis_gap = 58 * 1024 / d.width
-    for _, key in ipairs({"Y", "X"}) do
-        local hint = gui.gp_hints[key]
-        local icon, label = hint.btn_icon, hint.label
-        if GetFontGraffiti19Russian then label:SetFont(GetFontGraffiti19Russian()) end
-        label:AdjustWidthToText()
-        local x = gui.center.x + axis_gap
-        if key == "Y" then
-            x = gui.center.x - axis_gap - label:GetWidth() - icon_gap - icon:GetWidth()
-        end
-        icon:SetWndPos(vector2():set(x, y - icon:GetHeight() / 2))
-        local align = gp_hint_align and gp_hint_align.label_y
-        local label_y = align and align(y, label:GetHeight(), "graffiti19") or y - label:GetHeight() / 2
-        label:SetWndPos(vector2():set(x + icon:GetWidth() + icon_gap, label_y))
-    end
-end
-local function update_hints(gui, now)
-    if not gui.gp_hints then return end
-    for key, hint in pairs(gui.gp_hints) do
-        local press = held[key]
-        local step = press and math.max(0, math.min(1, (now - press.start - 300) / 700)) or 0
-        if hint.progress then hint.progress:SetProgressPos(step) end
-        local label = key == "X" and "st_gp_qaw_remove"
-            or (moving and "st_gp_qaw_place" or "st_gp_qaw_move")
-        local text = tr(label)
-        if hint.current_text ~= text then
-            hint.label:SetText(text)
-            hint.current_text = text
-            layout_hints(gui)
+            marker.frame:Show(avail and id == manager.current_tab)
+            marker.symbol:Show(avail)
         end
     end
 end
+
 local function current_slots(tab)
-    if tab <= 2 then return layouts[tab] end
-    if tab == 3 then
-        local slots = {}
-        for i = 1, 8 do slots[i] = devices[i] or actions[1][i] end
-        return slots
-    end
-    return actions[2]
+    if tab == 1 or tab == 2 then return layouts[tab] end
+    return gp_qaw_tabs.COMP_ROSE_ORDER
 end
+
 local function consume_option(stay)
     local opt = shown(window) and window.options[selected]
-    if not opt or opt.gp_empty or moving or (opt.gp_entry and opt.count_itr and (opt.count or 0) <= 0) then return false end
+    if not opt or opt.gp_empty or (opt.gp_entry and opt.count_itr and (opt.count or 0) <= 0) then return false end
     if opt.gp_action and opt.gp_action.is_enabled and not opt.gp_action:is_enabled() then
-        if gp_inv_rework and gp_inv_rework.deny then
-            gp_inv_rework.deny()
-        elseif game and game.trigger_gamepad_haptics then
-            pcall(game.trigger_gamepad_haptics, "deny", 0.20)
-        end
+        deny()
         return false
     end
     keep_open = stay == true
@@ -411,54 +1197,62 @@ local function consume_option(stay)
     keep_open = false
     if ok and shown(window) then
         opt.gp_next_count = nil
+        opt.next_count = nil
         refresh_counts(window, clock())
         opt:Update()
-        show_center(window, selected)
+        if manager and manager.current_tab == 3 then
+            sync_comp_visuals(window)
+        else
+            show_center(window, selected)
+        end
     end
     return ok
 end
-local function edit(tab, slot, key, hold)
-    local changed = false
-    local slots = current_slots(tab)
-    local value = slots[slot]
-    if key == "X" then
-        if not value then return end
-        changed = true
-        if tab <= 2 then
-            local i = find(tab, value)
-            if i then manager:RemoveItem(tab, i) end
-        else
-            slots[slot] = nil
-            if tab == 4 then save_profile() end
-        end
-    elseif hold then
-        local entry
-        if tab <= 2 then local _, item = find(tab, value); entry = item end
-        if entry and entry.class == "QConsumableWheelOption" then
-            quick = {tab = tab, section = value}
-            changed = true
 
-        end
-    elseif moving then
-        if moving.tab == tab then
-            changed = true
-            slots[slot], slots[moving.slot] = slots[moving.slot], slots[slot]
-            if tab == 4 then save_profile() end
-        end
-        moving = nil
-    elseif value then
-        moving = {tab = tab, slot = slot}
-        changed = true
+-- Picker assignment & clear handlers (with swap & 8/8 remove-before-add!)
+local function remove_item_if_unused(tab, sec, skip_slot)
+    if not sec or is_special_spec(sec) then return end
+    for i = 1, 8 do
+        if i ~= skip_slot and layouts[tab][i] == sec then return end
     end
-    if not changed then return end
-    edited_tabs[tab] = true
-    if tab == 3 then
-        for i = 1, 8 do
-            local spec = slots[i]
-            local device = spec and spec:match("^device:")
-            devices[i] = device and spec or nil
-            actions[1][i] = not device and spec or nil
+    local idx = find(tab, sec)
+    if idx then manager:RemoveItem(tab, idx) end
+end
+
+local function picker_assign_slot(tab, slot, entry)
+    if (tab ~= 1 and tab ~= 2) or not slot or not entry or not entry.spec then return end
+    local slots = layouts[tab]
+    local new_spec = entry.spec
+    local old_spec = slots[slot]
+    if old_spec == new_spec then return end
+
+    -- Duplicate in another slot -> automatic swap!
+    local prev_slot = nil
+    for i = 1, 8 do
+        if i ~= slot and slots[i] == new_spec then prev_slot = i; break end
+    end
+    if prev_slot then
+        slots[prev_slot], slots[slot] = old_spec, new_spec
+    else
+        -- Replacing occupied slot: clear slot & remove old inventory item FIRST (important at 8/8!)
+        if old_spec and not is_special_spec(old_spec) then
+            slots[slot] = nil
+            local old_idx = find(tab, old_spec)
+            if old_idx then manager:RemoveItem(tab, old_idx) end
         end
+        -- Write slots[slot] BEFORE manager:AddItem so reconcile(tab) does not duplicate into first_empty!
+        slots[slot] = new_spec
+        if not is_special_spec(new_spec) then
+            if not find(tab, new_spec) and entry.obj then
+                manager:AddItem(tab, entry.obj, entry.section or new_spec)
+            end
+        end
+    end
+
+    edited_tabs[tab] = true
+    just_edited = true
+    if tab == 2 then
+        sync_tab2_profile_from_layout()
         save_profile()
     end
     refresh(window)
@@ -466,41 +1260,147 @@ local function edit(tab, slot, key, hold)
         set_selected(window, slot)
         cursor_at(window, (slot - 1) * math.pi / 4)
         show_center(window, slot)
+        layout_strip(window)
     end
 end
-local function update_gamepad(gui)
-    CUIScriptWnd.Update(gui)
-    local idx = ((game and game.update_wheel_sector and game.update_wheel_sector(8, selected and selected - 1 or -1)) or -1) + 1
-    local active = (game and game.is_wheel_stick_active and game.is_wheel_stick_active()) or false
-    local now = clock()
-    local frame_ms = math.max(1, math.min(16, now - (gui.gp_last_update or now - 8)))
-    gui.gp_last_update = now
-    if not rawequal(laid_out_options, gui.options) then
-        laid_out_options = gui.options
-        stick_was_active, rebound_until = false, nil
-        gui.gp_wedge = nil
-        layout_tabs(gui)
-        layout_hints(gui)
+
+local function picker_clear_slot(tab, slot)
+    if (tab ~= 1 and tab ~= 2) or not slot then return end
+    local slots = layouts[tab]
+    local old_spec = slots[slot]
+    if not old_spec then return end
+    slots[slot] = nil
+    remove_item_if_unused(tab, old_spec, slot)
+    if quick and quick.tab == tab and quick.section == old_spec then quick = nil end
+    edited_tabs[tab] = true
+    just_edited = true
+    if tab == 2 then
+        sync_tab2_profile_from_layout()
+        save_profile()
+    end
+    refresh(window)
+    if shown(window) and window.gp_opened then
+        set_selected(window, slot)
+        cursor_at(window, (slot - 1) * math.pi / 4)
+        show_center(window, slot)
+        layout_strip(window)
+    end
+end
+
+-- Two-level anti-snapback evaluation:
+-- Level 1: exit through center -> rebound_until (REBOUND_MS = 170)
+-- Level 2: 1-frame jump across center -> |dtheta| >= 115 deg and mag < 0.78 -> dwell 75 ms
+-- Neighboring sectors (45/90 deg) switch with 0 ms delay!
+function should_accept_sector_switch(cur_slot, cand_slot, stick_angle, stick_mag, now, was_active)
+    if not cand_slot or cand_slot < 1 or cand_slot > 8 or cand_slot == cur_slot then
+        return false
+    end
+    if not cur_slot then
+        rebound_until, rebound_cand = nil, nil
+        return true
+    end
+    local diff = math.abs(((stick_angle or 0) - (cur_slot - 1) * math.pi / 4 + math.pi) % (2 * math.pi) - math.pi)
+    local mag = (type(stick_mag) == "number") and stick_mag or 0.60
+    local is_opposite = diff >= REBOUND_ANGLE
+    local in_level1 = rebound_until ~= nil and now < rebound_until
+    local in_level2 = was_active == true
+    if is_opposite and mag < REBOUND_FORCE_MAG and (in_level1 or in_level2) then
+        if not rebound_cand or rebound_cand.idx ~= cand_slot then
+            rebound_cand = { idx = cand_slot, since = now }
+            return false
+        end
+        if now - rebound_cand.since < REBOUND_CONFIRM_MS then
+            return false
+        end
+    end
+    rebound_until, rebound_cand = nil, nil
+    return true
+end
+
+local function update_dpad_hold(gui, now)
+    if not dpad_hold or dpad_hold.fired then return end
+    if (gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open()) or (manager and manager.current_tab == 3) then
+        dpad_hold = nil
+        return
+    end
+    local elapsed = now - dpad_hold.start_ms
+    if elapsed < DPAD_HOLD_PAUSE_MS then return end
+    local sec = get_hovered_consumable_section()
+    if elapsed >= DPAD_HOLD_TOTAL_MS then
+        dpad_hold.fired = true
+        if sec then
+            assign_quick_slot(dpad_hold.slot_idx, sec)
+            shortcut_used = true
+            edited_tabs[1] = true
+            just_edited = true
+            if game and type(game.trigger_gamepad_haptics) == "function" then
+                pcall(game.trigger_gamepad_haptics, "menu", 0.25)
+            end
+            notify("st_gp_qaw_assigned")
+        else
+            deny()
+        end
+        gui.gp_center_key = nil
+        show_center(gui, selected)
+        return
+    end
+    if sec then
         gui.gp_center_key = nil
         show_center(gui, selected)
     end
+end
+
+local function update_gamepad(gui)
+    CUIScriptWnd.Update(gui)
+    local now = clock()
+    local frame_ms = math.max(1, math.min(16, now - (gui.gp_last_update or now - 8)))
+    gui.gp_last_update = now
+
+    if not rawequal(laid_out_options, gui.options) then
+        laid_out_options = gui.options
+        stick_was_active, rebound_until, rebound_cand = false, nil, nil
+        gui.gp_wedge = nil
+        layout_tabs(gui)
+        gui.gp_strip_sig = nil
+        layout_strip(gui)
+        gui.gp_center_key = nil
+        show_center(gui, selected)
+        update_squad_panel(gui)
+    end
+
+    -- While right-side X picker is open, RS Y scrolls the picker instead of moving wheel sector!
+    if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then
+        if game and game.update_wheel_sector then
+            game.update_wheel_sector(8, selected and selected - 1 or -1)
+        end
+        local ry = 0
+        if game and game.is_wheel_stick_active and game.is_wheel_stick_active() then
+            local ang = (game.get_wheel_stick_angle and game.get_wheel_stick_angle()) or 0
+            local mag = (game.get_wheel_stick_mag and game.get_wheel_stick_mag()) or 0.8
+            ry = math.cos(ang) * mag
+        end
+        gp_qaw_picker.step_rs(ry, now)
+        layout_strip(gui)
+        update_tab_transition(gui, now)
+        return
+    end
+
+    local idx = ((game and game.update_wheel_sector and game.update_wheel_sector(8, selected and selected - 1 or -1)) or -1) + 1
+    local active = (game and game.is_wheel_stick_active and game.is_wheel_stick_active()) or false
+    local was_active = stick_was_active
     if not active and stick_was_active then
-        rebound_until = selected and now + REBOUND_MS or nil
+        rebound_until = selected and (now + REBOUND_MS) or nil
+        rebound_cand = nil
     end
     stick_was_active = active
-    if active then wheel_stick_at = now end
-    if active and idx >= 1 and idx <= 8 and idx ~= selected
-        and not (held.X and not held.X.done) and not (held.Y and not held.Y.done) then
+    if active and idx >= 1 and idx <= 8 and idx ~= selected then
         local stick_angle = (game and game.get_wheel_stick_angle and game.get_wheel_stick_angle()) or 0
-        local difference = selected and math.abs(
-            (stick_angle - (selected - 1) * math.pi / 4 + math.pi)
-            % (2 * math.pi) - math.pi)
-        -- A brief opposite deflection after neutral is likely stick snapback.
-        local rebound = rebound_until and now < rebound_until and difference and difference >= REBOUND_ANGLE
-        if not rebound then
-            rebound_until = nil
+        local stick_mag = (game and game.get_wheel_stick_mag and game.get_wheel_stick_mag()) or nil
+        if should_accept_sector_switch(selected, idx, stick_angle, stick_mag, now, was_active) then
             set_selected(gui, idx)
         end
+    elseif not active or idx == selected then
+        rebound_cand = nil
     end
     update_wedge(gui, now, frame_ms)
     gui.cursor:Show(selected ~= nil)
@@ -509,88 +1409,94 @@ local function update_gamepad(gui)
         option:Update()
         update_item_scale(option, i == selected, now, frame_ms)
     end
+    update_dpad_hold(gui, now)
     if selected then show_center(gui, selected) end
+    if not gui.gp_next_comp_tab_check or now >= gui.gp_next_comp_tab_check then
+        gui.gp_next_comp_tab_check = now + 200
+        local avail3 = is_tab_available(3)
+        local prev3 = gui.gp_last_tab3_avail
+        gui.gp_last_tab3_avail = avail3
+        if manager.current_tab == 3 and not avail3 then
+            local next_tab = first_available_tab()
+                    a_toggled_slot = nil
+            manager:SetCurrentTab(next_tab)
+            if manager.current_tab ~= next_tab then
+                manager.current_tab = next_tab
+                if type(gui.UpdateItems) == "function" then gui:UpdateItems() end
+            end
+            layout_tabs(gui)
+            update_squad_panel(gui)
+            show_center(gui, selected)
+        elseif prev3 ~= nil and prev3 ~= avail3 then
+            layout_tabs(gui)
+            update_squad_panel(gui)
+        end
+    end
     update_tab_transition(gui, now)
-    update_hints(gui, now)
-    for key, press in pairs(held) do
-        if not press.done and now - press.start >= 1000 then
-            press.done = true
-            edit(press.tab, press.slot, key, true)
-        end
-    end
+    layout_strip(gui)
 end
-local function add_hints(gui, xml)
-    gui.gp_hints = {}
-    if not gp_inv_pause or not gp_inv_pause.draw_hint_pill then return end
+
+local function add_strip(gui, xml)
     gui.gp_hint_strip = xml:InitStatic("hint_strip", gui)
-    local hints = {{"Y","st_gp_qaw_move"}, {"X","st_gp_qaw_remove"}}
-    for _, info in ipairs(hints) do
-        local tex = gp_inv_pause.get_button_icon_texture(info[1])
+    gui.gp_strip_slots = {}
+    for i = 1, MAX_STRIP_HINTS do
         local icon = xml:InitStatic("hint_icon", gui)
-        local d = device()
-        icon:SetWndSize(vector2():set(31 * 1024 / d.width, 31 * 768 / d.height))
-        if tex then icon:InitTexture(tex) end
-        local hint = {btn_icon = icon, btn_tex = tex}
-        if ui_circular_progress and gp_dotmarks and gp_dotmarks.fit_ring then
-            hint.progress = ui_circular_progress.init_new_indicator({
-                width = icon:GetWidth(), offset_x = 0, offset_y = 0,
-                progress_argb = GetARGB(255, 245, 245, 245)
-            }, "gp_qaw_hold_" .. info[1], icon)
-            gp_dotmarks.fit_ring({longpress = hint.progress}, icon:GetWidth(), icon:GetHeight())
-        end
-        if hint then
-            local text = xml:InitTextWnd("hint", gui)
-            text:SetText(tr(info[2]))
-            hint.label = text
-            gui.gp_hints[info[1]] = hint
-        end
+        local label = xml:InitTextWnd("hint", gui)
+        icon:Show(false)
+        label:Show(false)
+        gui.gp_strip_slots[i] = { icon = icon, label = label, tex = nil }
     end
-    layout_hints(gui)
 end
+
 local function update_items(self, option_xml)
     local tab = manager.current_tab
-    if not enabled[tab] then
-        for _, visible in ipairs(order) do
-            if enabled[visible] then tab = visible; break end
-        end
+    if not is_tab_available(tab) then
+        tab = first_available_tab()
         manager.current_tab = tab
     end
+    self.gp_last_tab3_avail = is_tab_available(3)
+    self.gp_next_comp_tab_check = nil
     self:Reset()
     self.gp_center_key = nil
+    self.gp_strip_sig = nil
     selected = nil
+    a_toggled_slot = nil
     if tab <= 2 then reconcile(tab) end
     local slots = current_slots(tab)
     for i = 1, 8 do
         local option
-        if tab <= 2 and slots[i] then
-            local _, entry = find(tab, slots[i])
-            if entry then
-                option = manager.classes[entry.class](option_xml, self, unpack(entry.args))
-                wrap_item(option, tab, i, entry)
+        if tab == 3 then
+            option = make_comp_option(option_xml, self, i, slots[i])
+        elseif slots[i] then
+            if tab == 2 and is_special_spec(slots[i]) then
+                option = make_action(option_xml, self, slots[i])
+            else
+                local _, entry = find(tab, slots[i])
+                if entry then
+                    option = manager.classes[entry.class](option_xml, self, unpack(entry.args))
+                    wrap_item(option, tab, i, entry)
+                end
             end
         end
-        self:AddOption(option or make_action(option_xml, self, tab > 2 and slots[i]))
+        self:AddOption(option or make_action(option_xml, self, nil))
     end
     self:DrawOptions()
     refresh_counts(self, clock())
     for _, icon in ipairs(self.tab_icons) do icon:Show(false) end
     layout_tabs(self)
-    if self.gp_hint_strip then self.gp_hint_strip:Show(self.gp_opened == true) end
-    for _, hint in pairs(self.gp_hints) do
-        if hint.bg then hint.bg:Show(self.gp_opened == true) end
-        if hint.btn_icon then hint.btn_icon:Show(self.gp_opened == true) end
-        hint.label:Show(self.gp_opened == true)
-    end
+    layout_strip(self)
+    update_squad_panel(self)
     show_center(self)
 end
+
 local function attach(gui)
     if gui.gp_qaw_patched then return end
     gui.gp_qaw_patched = true
     local callback, close = gui.UpdateCallback, gui.Close
     local title = gui.title
     local title_width = gui.bg:GetWidth() * .48
-    title:SetWndSize(vector2():set(title_width, title:GetHeight()))
-    title:SetWndPos(vector2():set((gui.bg:GetWidth() - title_width) / 2, gui.bg:GetHeight() / 2 + 2))
+    safe_set_size(title, title_width, title:GetHeight())
+    safe_set_pos(title, (gui.bg:GetWidth() - title_width) / 2, gui.bg:GetHeight() / 2 + 2)
     local xml = CScriptXmlInit()
     xml:ParseFile("ui_gp_qaw.xml")
     local option_xml = CScriptXmlInit()
@@ -599,14 +1505,19 @@ local function attach(gui)
     gui.cursor:InitTexture(art .. "cursor")
     gui.gp_preview = xml:InitStatic("preview", gui)
     gui.gp_preview:Show(false)
+    gui.gp_preview_flat = xml:InitStatic("preview_flat", gui)
+    gui.gp_preview_flat:Show(false)
+    gui.gp_center_sub = xml:InitTextWnd("center_sub", gui)
+    gui.gp_center_sub:Show(false)
     gui.gp_tabs = {}
-    for id in ipairs(categories) do
+    for id = 1, 3 do
         local symbol = xml:InitStatic("tab_symbol", gui)
         symbol:InitTexture("ui_gp_qaw_tab_" .. id)
         local frame = xml:InitStatic("tab_frame", gui)
-        gui.gp_tabs[id] = {frame = frame, symbol = symbol}
+        gui.gp_tabs[id] = { frame = frame, symbol = symbol }
     end
-    add_hints(gui, xml)
+    add_strip(gui, xml)
+    init_squad_panel(gui, xml)
     function gui:UpdateItems() update_items(self, option_xml) end
     function gui:OnButtonHover(i)
         arm.UIAdvancedRadialMenu.OnButtonHover(self, i)
@@ -622,33 +1533,60 @@ local function attach(gui)
     end
     function gui:Close()
         if keep_open and self.gp_opened then return end
+        local was_gp = self.gp_opened
+        if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then
+            gp_qaw_picker.close(false)
+        end
+        hide_squad_panel(self)
         self.gp_opened = false
+        self.gp_latched_open = false
         hold_button = nil
-        held, moving, selected = {}, nil, nil
-        clear_time()
-        if game.consume_all_gamepad_buttons then game.consume_all_gamepad_buttons() end
-        return close(self)
+        ammo_button = nil
+        shortcut_used = false
+        dpad_hold = nil
+        selected, a_toggled_slot, just_edited = nil, nil, false
+        stick_was_active, rebound_until, rebound_cand = false, nil, nil
+        release_wheel_pause()
+        local res = close(self)
+        if type(self.AllowCursor) == "function" then pcall(self.AllowCursor, self, true) end
+        if type(self.AllowCenterCursor) == "function" then pcall(self.AllowCenterCursor, self, true) end
+        if game and game.consume_all_gamepad_buttons then pcall(game.consume_all_gamepad_buttons) end
+        release_stuck_combat_actions()
+        if was_gp then
+            local ub = rawget(_G, "gp_universal_bridge")
+            if type(ub) == "table" and type(ub.notify_wheel_closed) == "function" then
+                pcall(ub.notify_wheel_closed, self, "qaw_close")
+            else
+                suppress_wheel_cursor("qaw_close")
+                sync_context_now()
+            end
+        else
+            sync_context_now()
+        end
+        return res
     end
 end
+
 local function add_device(obj)
-    local slot = first_empty(current_slots(3))
+    local spec = "device:" .. obj:section()
+    for i = 1, 8 do
+        if layouts[2][i] == spec then return end
+    end
+    local slot = first_empty(layouts[2])
     if not slot then notify("st_gp_qaw_full"); return end
-    devices[slot] = "device:" .. obj:section()
+    layouts[2][slot] = spec
     refresh(window)
 end
+
 local function route(obj)
     if not obj then return end
-    if gp_qaw_tabs.device_slot(obj:section()) then return 3 end
+    if gp_qaw_tabs.device_slot(obj:section()) then return 2 end
     if IsWeapon and IsWeapon(obj) and not (IsGrenade and IsGrenade(obj)) then return end
     return class_tabs[manager:CanAddItem(obj, obj:section())]
 end
+
 local vanilla_haru_backup, gp_saved_tabs
-local function clone_plain(v)
-    if type(v) ~= "table" then return v end
-    local out = {}
-    for k, sv in pairs(v) do out[clone_plain(k)] = clone_plain(sv) end
-    return out
-end
+
 local function patch_manager()
     local set_count, load, save = manager.SetTabCount, manager.load_state, manager.save_state
     local add, remove = manager.AddItem, manager.RemoveItem
@@ -659,20 +1597,22 @@ local function patch_manager()
                 if gp_saved_tabs[t] then self.tabs[t] = clone_plain(gp_saved_tabs[t]) end
             end
         end
-        set_count(self, 4)
-        if not self.tabs[self.current_tab] or self.current_tab < 1 or self.current_tab > 4 then self.current_tab = 1 end
-        for tab = 1, 4 do
+        set_count(self, 3)
+        if not self.tabs[self.current_tab] or self.current_tab < 1 or self.current_tab > 3 then self.current_tab = 1 end
+        for tab = 1, 3 do
             local items = self.tabs[tab]
-            for i = #items, 1, -1 do
-                if class_tabs[items[i].class] ~= tab or i > 8 then remove(self, tab, i) end
+            if items then
+                for i = #items, 1, -1 do
+                    if class_tabs[items[i].class] ~= tab or i > 8 then remove(self, tab, i) end
+                end
             end
         end
     end
     if vanilla_haru_backup == nil and manager.tabs then
-        vanilla_haru_backup = {current_tab = manager.current_tab, tabs = clone_plain(manager.tabs)}
+        vanilla_haru_backup = { current_tab = manager.current_tab, tabs = clone_plain(manager.tabs) }
     end
     sanitize_tabs(manager)
-    function manager:SetTabCount() set_count(self, 4) end
+    function manager:SetTabCount() set_count(self, 3) end
     function manager:LoadDynamicTab() end
     function manager:AddItem(tab, obj, sec)
         if tab ~= route(obj) or not self.tabs[tab] or #self.tabs[tab] >= 8 then return end
@@ -699,26 +1639,44 @@ local function patch_manager()
         end
     end
 end
+
 local function configure_qaw()
     qaw.MCM_SETTINGS.override_ammo_wheel = false
     qaw.MCM_SETTINGS.slowmo = false
-    qaw.MCM_SETTINGS.tab_count = 4
-    manager.dynamic_tabs = {[3] = "gp_devices", [4] = "gp_companions"}
-    manager.dynamic_tab_handlers.gp_devices = {GetUITexture = function() return categories[3] end}
-    manager.dynamic_tab_handlers.gp_companions = {GetUITexture = function() return categories[4] end}
+    qaw.MCM_SETTINGS.tab_count = 3
+    manager.dynamic_tabs = { [3] = "gp_companions" }
+    manager.dynamic_tab_handlers.gp_companions = { GetUITexture = function() return categories[3] end }
     manager.tab_by_handler = {}
     for key in pairs(qaw.override_quick_keys) do qaw.override_quick_keys[key] = nil end
 end
+
+local function resolve_wheel_profile()
+    local fp = rawget(_G, "gp_ui_fingerprint")
+    if type(fp) == "table" and type(fp.resolve_screen_profile) == "function" then
+        local ok_p, prof = pcall(fp.resolve_screen_profile, "wheel")
+        if ok_p and type(prof) == "table" and type(prof.spec) == "table" then
+            return prof.spec
+        end
+    end
+    return nil
+end
+
 local function install()
     if qaw and manager then return true end
     local ok, mod, ok_arm, arm_mod
-    if gp_compat.qaw_fallback_needed and gp_compat.qaw_fallback_needed() then
-        -- ANOM-COMPAT 2026-11-16: clean Anomaly without Haru QAW -> bundled fallback copy (gp_qaw_fallback).
+    local wspec = resolve_wheel_profile()
+    local want_provider = wspec and wspec.wheel_provider or nil
+    local use_fallback = (want_provider == "gp_qaw_fallback")
+        or (gp_compat.qaw_fallback_needed and gp_compat.qaw_fallback_needed())
+    local hq_raw = rawget(_G, "haru_quick_action_wheel_mcm")
+    local hq_is_external = (type(hq_raw) == "table" and hq_raw._GP_STUB ~= true)
+    if use_fallback and not hq_is_external then
         local fb = gp_compat.optional_module and gp_compat.optional_module("gp_qaw_fallback")
         ok = fb ~= nil and type(fb.activate) == "function" and fb.activate() == true
         mod = ok and fb or nil
         ok_arm, arm_mod = ok, ok and fb.get_arm() or nil
-    else
+    end
+    if not ok or not mod or not mod.TAB_MANAGER or not ok_arm or not arm_mod or not arm_mod.UIAdvancedRadialMenu then
         ok, mod = pcall(function() return haru_quick_action_wheel_mcm end)
         ok_arm, arm_mod = pcall(function() return haru_arm end)
     end
@@ -727,11 +1685,12 @@ local function install()
     printf("[gp_qaw] provider=%s", qaw.GP_FALLBACK and "gp_fallback" or (qaw.MCM_SETTINGS.tab_slot and "gamma_balance" or "haru"))
     patch_manager()
     configure_qaw()
+    apply_tab2_profile_defaults_to_layout()
     local update = arm.UIAdvancedRadialMenu.Update
     function arm.UIAdvancedRadialMenu:Update()
         if not self.gp_opened then return update(self) end
-        local ok = gp_compat.safe_call("qaw_patch", update_gamepad, self)
-        if not ok then self:Close() end
+        local ok_u = gp_compat.safe_call("qaw_patch", update_gamepad, self)
+        if not ok_u then self:Close() end
     end
     local option_change = qaw.on_option_change
     if option_change then
@@ -739,6 +1698,11 @@ local function install()
         function qaw.on_option_change(config)
             if shown(window) then window:Close() end
             option_change(config)
+            if qaw.GUI == nil then
+                window = nil
+                laid_out_options = nil
+                hold_button = nil
+            end
             configure_qaw()
         end
         RegisterScriptCallback("on_option_change", qaw.on_option_change)
@@ -753,7 +1717,6 @@ local function install()
     if qaw.GUI then window = qaw.GUI; attach(window); window:UpdateItems() end
     local ok_cfa, cfa
     if gp_compat.module_present and not gp_compat.module_present("custom_functor_autoinject") then
-        -- ANOM-COMPAT 2026-11-16: clean Anomaly -> bundled copy of Custom Dynamic Functors.
         cfa = gp_compat.optional_module("gp_cfa_fallback")
         ok_cfa = cfa ~= nil and type(cfa.activate) == "function" and cfa.activate() == true
     else
@@ -761,73 +1724,119 @@ local function install()
     end
     if ok_cfa and cfa and type(cfa.remove_functor) == "function" and type(cfa.add_functor) == "function" then
         cfa.remove_functor("add_to_qaw")
-        for _, tab in ipairs({1, 2}) do
+        for _, tab in ipairs({ 1, 2 }) do
             local target = tab
             cfa.add_functor("gp_qaw_add_" .. target,
                 function(obj)
+                    if not obj or gp_qaw_tabs.device_slot(obj:section()) then return false end
                     return route(obj) == target and not find(target, obj:section())
                 end,
                 function() return "st_gp_qaw_add" end,
                 nil,
                 function(obj)
-                    if #manager.tabs[target] >= 8 then notify("st_gp_qaw_full"); return end
+                    if not first_empty(layouts[target]) then notify("st_gp_qaw_full"); return end
                     manager:AddItem(target, obj, obj:section())
                     refresh(window)
                 end)
         end
         cfa.add_functor("gp_qaw_add_device",
             function(obj)
-                if route(obj) ~= 3 then return false end
+                if not obj or not gp_qaw_tabs.device_slot(obj:section()) then return false end
                 local spec = "device:" .. obj:section()
-                for _, entry in pairs(devices) do if entry == spec then return false end end
+                for i = 1, 8 do if layouts[2][i] == spec then return false end end
                 return true
             end,
             function() return "st_gp_qaw_add" end, nil, add_device)
     end
     return true
 end
+
 function open(button)
     if not db.actor then return "blocked:no_actor" end
-    if main_hud_shown and not main_hud_shown() then return "blocked:hud_hidden" end
+    if main_hud_shown and not main_hud_shown() then
+        local ub = rawget(_G, "gp_universal_bridge")
+        if type(ub) == "table" and type(ub.prune_stale_menu_guis) == "function" then
+            pcall(ub.prune_stale_menu_guis)
+        end
+        if not main_hud_shown() then
+            return "blocked:hud_hidden"
+        end
+    end
     local installed, ready = gp_compat.safe_call("qaw_patch", install)
     if not installed or not ready then notify("st_gp_qaw_unavailable"); return "wheel_unavailable" end
     if shown(qaw.GUI) then return "wheel_already_open" end
+    if shown(ammo) then
+        ammo:Close()
+        ammo, ammo_options, ammo_index, ammo_button = nil, nil, nil, nil
+    end
     edited_tabs = {}
+    just_edited = false
+    a_toggled_slot = nil
     shortcut_used = false
-    wheel_stick_at = nil
+    dpad_hold = nil
+    rebound_until, rebound_cand = nil, nil
     configure_qaw()
     local ok = gp_compat.safe_call("qaw_patch", function()
         if not qaw.GUI then qaw.create_GUI() end
         window = qaw.GUI
         if window.gp_tab_transition then update_tab_transition(window, clock() + TAB_MS) end
         window.gp_opened = true
+        window.gp_latched_open = (gp_wheel and gp_wheel.get_open_mode and gp_wheel.get_open_mode() == "toggle") or false
         hold_button = button or gp_wheel.get_wheel_bound_button("WeaponWheel", "LB", "World_Gameplay")
-        if not enabled[manager.current_tab] then
-            for _, tab in ipairs(order) do if enabled[tab] then manager.current_tab = tab; break end end
-        end
+        manager.current_tab = first_available_tab()
         hide_hud_inventory()
         manager:SetCurrentTab(manager.current_tab)
+        suppress_wheel_cursor("qaw_open", window, true)
         window:ShowDialog(true)
         _GUIs_keyfree.UIHaruQAW = true
         Register_UI("UIHaruQAW", qaw.GP_FALLBACK and "gp_qaw_fallback" or "haru_quick_action_wheel_mcm")
+        sync_context_now()
+        release_wheel_pause()
         local mode = gp_wheel.get_time_mode()
-        if mode == "slowmo" and game and game.request_time_factor then game.request_time_factor("gp_qaw", .2)
-        elseif mode == "pause" and game and game.acquire_pause_token then pause_token = game.acquire_pause_token("gp_qaw") end
+        if mode == "slowmo" and game and game.request_time_factor then
+            local pct = (gp_wheel.get_slowmo_power and gp_wheel.get_slowmo_power()) or 20
+            local tf = math.max(0.10, math.min(0.80, pct / 100.0))
+            game.request_time_factor("gp_qaw", tf)
+            slowmo_active = true
+        end
     end)
-    if not ok and shown(window) then window:Close() end
+    if not ok and shown(window) then
+        window:Close()
+    elseif not ok and window ~= nil then
+        window.gp_opened = false
+        if type(window.AllowCursor) == "function" then pcall(window.AllowCursor, window, true) end
+        if type(window.AllowCenterCursor) == "function" then pcall(window.AllowCenterCursor, window, true) end
+    end
     return ok and "wheel_opened:" .. gp_wheel.get_time_mode() or "wheel_error"
 end
+
 function tab_step(step)
     if not shown(window) then return "wheel_not_open" end
     if shown(ammo) then return "ammo_no_tabs" end
+    if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then
+        return "picker_open"
+    end
     local current = 1
     for i, id in ipairs(order) do if id == manager.current_tab then current = i end end
-    for offset = 1, 4 do
-        local tab = order[(current - 1 + step * offset) % 4 + 1]
-        if enabled[tab] then
-            held, moving = {}, nil
+    for offset = 1, 3 do
+        local tab = order[(current - 1 + step * offset) % 3 + 1]
+        if is_tab_available(tab) then
+                    a_toggled_slot = nil
+            dpad_hold = nil
             if tab ~= manager.current_tab then
+                if manager.tabs and not manager.tabs[tab] then
+                    manager.tabs[tab] = { __sections = {}, __ids = {} }
+                end
                 manager:SetCurrentTab(tab)
+                if manager.current_tab ~= tab then
+                    manager.current_tab = tab
+                    if window and type(window.UpdateItems) == "function" then
+                        window:UpdateItems()
+                    end
+                end
+                layout_tabs(window)
+                update_squad_panel(window)
+                show_center(window, selected)
                 window.gp_tab_transition = clock()
                 update_tab_transition(window, window.gp_tab_transition)
             end
@@ -835,19 +1844,173 @@ function tab_step(step)
         end
     end
 end
+
+local function script_mod_installed(global_name, script_file)
+    if type(global_name) == "string" and global_name ~= "" and rawget(_G, global_name) ~= nil then return true end
+    local fs = getFS and getFS() or nil
+    if type(script_file) == "string" and script_file ~= "" and fs and type(fs.exist) == "function" then
+        local ok, res = pcall(fs.exist, fs, "$game_scripts$", script_file)
+        if ok and res ~= nil and res ~= false then return true end
+    end
+    return false
+end
+
+local function default_action_installed(spec)
+    local wspec = resolve_wheel_profile()
+    local clean_vanilla = wspec and (wspec.clean_vanilla_defaults == true or wspec.clean_vanilla_defaults == "true") or false
+    if spec == "act:laser" then
+        if script_mod_installed("zzz_bas_laser_control", "zzz_bas_laser_control.script") then return true end
+        if clean_vanilla then return false end
+        if gp_compat and type(gp_compat.is_vanilla_anomaly) == "function" and not gp_compat.is_vanilla_anomaly() then
+            return true
+        end
+        return false
+    elseif spec == "act:nvg_brightness" and clean_vanilla then
+        return script_mod_installed("z_beefs_nvgs", "z_beefs_nvgs.script")
+    elseif (spec == "act:dosimeter_check" or spec == "act:dosimeter_mode") and clean_vanilla then
+        return script_mod_installed("zzz_dosimeter_mcm", "zzz_dosimeter_mcm.script")
+    elseif spec == "act:laser_settings" then
+        return script_mod_installed("laser_settings_ui", "laser_settings_ui.script")
+    elseif spec == "act:haruka_skills" then
+        return script_mod_installed("ui_haru_skills", "ui_haru_skills.script")
+    elseif spec == "act:bhs_hud_toggle" then
+        return script_mod_installed("zzz_player_injuries", "zzz_player_injuries.script")
+    elseif spec == "act:helmet_toggle" then
+        return script_mod_installed("liz_fdda_redone_headgear_animations_hotkey", "liz_fdda_redone_headgear_animations_hotkey.script")
+            or script_mod_installed("headgear_animations_hotkey", "headgear_animations_hotkey.script")
+    elseif spec == "act:patch_toggle" then
+        return script_mod_installed("patches_by_hotkey_mcm", "patches_by_hotkey_mcm.script")
+            or script_mod_installed("gameplay_disguise", "gameplay_disguise.script")
+    elseif spec == "act:scope_fov_inc" or spec == "act:scope_fov_dec" or spec == "act:scope_fov_reset" then
+        return script_mod_installed("scope_fov_mcm", "scope_fov_mcm.script")
+    end
+    return true
+end
+
+function is_action_installed(spec)
+    return default_action_installed(spec)
+end
+
 function press_edit(key)
-    if shown(window) and window.gp_opened and selected then
-        held[key] = {tab = manager.current_tab, slot = selected, start = clock()}
+    if not (shown(window) and window.gp_opened) then return end
+    local tab = manager and manager.current_tab or 1
+
+    -- X on Tabs 1-2: open right-side slide-out sector picker!
+    if key == "X" then
+        if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then
+            gp_qaw_picker.close(false)
+            window.gp_strip_sig = nil
+            layout_strip(window)
+            return "picker_closed"
+        end
+        if tab == 3 then
+            local ok_tp = gp_qaw_tabs and gp_qaw_tabs.teleport_companions_to_actor and gp_qaw_tabs.teleport_companions_to_actor()
+            if ok_tp then
+                window:Close()
+                return "comp_teleported"
+            end
+            return "comp_teleport_denied"
+        end
+        if tab ~= 1 and tab ~= 2 then return "picker_not_on_comp" end
+        local slot = selected or 1
+        if not selected then
+            set_selected(window, slot)
+            cursor_at(window, (slot - 1) * math.pi / 4)
+            show_center(window, slot)
+        end
+        if gp_qaw_picker and gp_qaw_picker.open then
+            local opened = gp_qaw_picker.open(window, tab, slot, layouts[tab], {
+                can_add = function(obj, sec) return manager and manager:CanAddItem(obj, sec) end,
+                allowed_actions = allowed_tab2,
+                is_action_installed = default_action_installed,
+                on_assign = picker_assign_slot,
+                on_clear = picker_clear_slot,
+                on_close = function(_, lb_rel)
+                    if shown(window) then
+                        if lb_rel then window.gp_latched_open = true end
+                        window.gp_strip_sig = nil
+                        layout_strip(window)
+                    end
+                end,
+            })
+            if opened then
+                window.gp_strip_sig = nil
+                layout_strip(window)
+                return "picker_opened"
+            end
+        end
+        return "picker_empty"
+    end
+
+    -- Y button (Misha #8):
+    -- Tab 1: assign quick consumable on short LB (NO slot-moving anymore!)
+    -- Tab 2: free (no-op)
+    -- Tab 3: open companion inventory (selected or closest <= 8 m; else deny + message)
+    if key == "Y" then
+        if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then return end
+        if tab == 1 then
+            local slot = selected
+            local sec = slot and layouts[1][slot]
+            if not sec then deny(); return "quick_no_item" end
+            local _, entry = find(1, sec)
+            if entry and entry.class == "QConsumableWheelOption" then
+                quick = { tab = 1, section = sec }
+                edited_tabs[1] = true
+                just_edited = true
+                notify("st_gp_qaw_assigned")
+                window.gp_center_key = nil
+                show_center(window, slot)
+                return "quick_assigned:" .. sec
+            end
+            deny()
+            return "quick_not_consumable"
+        elseif tab == 3 then
+            local target = get_selected_companion()
+            local ok_inv = gp_qaw_tabs.open_companion_inventory_for(target)
+            if ok_inv then
+                window:Close()
+                return "comp_inv_opened"
+            end
+            return "comp_inv_denied"
+        end
     end
 end
-function release_edit(key)
-    local press = held[key]
-    held[key] = nil
-    if not press or press.done then return end
-    local duration = clock() - press.start
-    if duration >= 1000 then edit(press.tab, press.slot, key, true)
-    elseif key == "Y" then edit(press.tab, press.slot, key, false) end
+
+
+function on_view()
+    if not (shown(window) and window.gp_opened) then return "wheel_not_open" end
+    if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then return "picker_open" end
+    if manager and manager.current_tab == 3 then
+        if gp_qaw_tabs.idiots_ui_present() and gp_qaw_tabs.has_any_companion() then
+            window:Close()
+            gp_qaw_tabs.open_idiots_ui_delayed()
+            return "comp_idiots_opened"
+        end
+        deny()
+        return "comp_idiots_unavailable"
+    end
+    return "view_ignored"
 end
+
+function on_r3()
+    if not (shown(window) and window.gp_opened) then return "wheel_not_open" end
+    if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then return "picker_open" end
+    if manager and manager.current_tab == 3 then
+        local ok = gp_qaw_tabs.sync_all_companions()
+        if ok then
+            sync_comp_visuals(window)
+            shortcut_used = true
+            return "comp_synced_all"
+        end
+        return "comp_sync_denied"
+    end
+    return "r3_ignored"
+end
+
+function is_picker_open()
+    return gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() or false
+end
+
 local function ammo_target()
     if game and game.update_wheel_sector then game.update_wheel_sector(3, -1) end
     local index
@@ -861,6 +2024,7 @@ local function ammo_target()
     end
     return index
 end
+
 local function paint_ammo(gui)
     local focus = ammo_index or ((gui.ammo_type or -1) + 1)
     for index, box in pairs(gui.box) do
@@ -871,27 +2035,83 @@ local function paint_ammo(gui)
         if gui.box_txt_r[index] then gui.box_txt_r[index]:Show(highlight) end
     end
 end
+
 local function update_ammo(gui)
     CUIScriptWnd.Update(gui)
     ammo_index = ammo_target() or ammo_index
     paint_ammo(gui)
 end
+
+local function has_fdda_consumable_anim()
+    local ea = rawget(_G, "enhanced_animations")
+    if type(ea) == "table" and ea.enable_animations ~= false then return true end
+    if type(rawget(_G, "ea_callbacks")) == "table" then return true end
+    local l2 = rawget(_G, "lam2")
+    if type(l2) == "table" and (type(l2.is_running) == "function" or type(l2.add_action) == "function") then return true end
+    local ae = rawget(_G, "actor_effects")
+    if type(ae) == "table" and type(ae.is_animations_on) == "function" then
+        local ok_a, on = pcall(ae.is_animations_on)
+        if ok_a and on == true then return true end
+    end
+    return false
+end
+
 function confirm()
     if shown(ammo) then
         return "ammo_waiting_release"
     end
-    if pin_pending_active() then return pin_confirm() end
-    return consume_option(true) and "applied:qaw" or "wheel_no_selection"
+    if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then
+        local res = gp_qaw_picker.confirm()
+        if shown(window) then
+            window.gp_strip_sig = nil
+            layout_strip(window)
+        end
+        return res
+    end
+    local opt = shown(window) and window.options[selected]
+    local is_rt_consumable = opt and opt.gp_entry and opt.gp_entry.class == "QConsumableWheelOption"
+        and gp_wheel and gp_wheel.get_time_mode and gp_wheel.get_time_mode() == "realtime"
+        and has_fdda_consumable_anim()
+    local close_on_confirm = is_rt_consumable or (window and window.gp_latched_open == true)
+    local applied = consume_option(not close_on_confirm)
+    if applied then
+        if close_on_confirm then
+            if shown(window) then window:Close() end
+            return "applied:qaw"
+        end
+        a_toggled_slot = { tab = manager.current_tab, slot = selected }
+        return "applied:qaw"
+    end
+    return "wheel_no_selection"
 end
+
 function cancel()
-    if pin_pending_active() then pin_cancel() end
-    if shown(ammo) then ammo:Close(); ammo = nil end
+    if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then
+        gp_qaw_picker.close(false)
+        if shown(window) then
+            window.gp_strip_sig = nil
+            layout_strip(window)
+        end
+        return "closed:picker"
+    end
+    if shown(ammo) then ammo:Close() end
+    ammo, ammo_options, ammo_index, ammo_button = nil, nil, nil, nil
     if shown(window) then window:Close() end
     return "closed:qaw"
 end
--- FIX-LIVE2 п.15 (Миша 2026-11-16, 15а/15.1): шорткаты на любом круге открытого колеса (C++ StepRadialWheelButtons,
--- контекст RadialWheel, действия WheelMaskClean / WheelLaser, по умолчанию R3 / D-pad вправо при зажатом LB).
--- Недоступно (нет маски/лазера/мода) -> лёгкий толчок. После шортката отпускание LB закрывает колесо без сектора.
+
+function force_close_all()
+    if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then
+        gp_qaw_picker.close(false)
+    end
+    if shown(ammo) then ammo:Close() end
+    ammo, ammo_options, ammo_index, ammo_button = nil, nil, nil, nil
+    keep_open = false
+    if shown(window) then window:Close() end
+    release_wheel_pause()
+    return "closed:all"
+end
+
 shortcut_used = false
 SHORTCUT_ACTS = { mask = "mask_wipe", laser = "laser" }
 
@@ -911,6 +2131,11 @@ function shortcut(name)
 end
 
 function release(button)
+    -- Misha #7: while picker is open, LB latches (releasing LB does NOT close wheel!)
+    if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then
+        gp_qaw_picker.on_lb_released()
+        return "picker_latched"
+    end
     if shortcut_used and not shown(ammo) then
         shortcut_used = false
         if shown(window) then window:Close() end
@@ -919,182 +2144,161 @@ function release(button)
     if shown(ammo) then
         if button and ammo_button and button ~= ammo_button then return "ignored_wrong_hold_button:" .. button end
         local gui, target = ammo, ammo_index
-        ammo = nil
+        ammo, ammo_options, ammo_index, ammo_button = nil, nil, nil, nil
         if target and gui.avail[target] then gui:OnAmmo(target) else gui:Close() end
+        if gui._gp_ammo_opened then
+            gui._gp_ammo_opened = nil
+            if type(gui.AllowCursor) == "function" then pcall(gui.AllowCursor, gui, true) end
+            if type(gui.AllowCenterCursor) == "function" then pcall(gui.AllowCenterCursor, gui, true) end
+            suppress_wheel_cursor("ammo_close")
+            local ub = rawget(_G, "gp_universal_bridge")
+            if type(ub) == "table" and type(ub.notify_wheel_closed) == "function" then
+                pcall(ub.notify_wheel_closed, gui, "ammo_close")
+            else
+                sync_context_now()
+            end
+        end
         return "closed:ammo"
     end
     if shown(window) and window.gp_opened then
         if button and hold_button and button ~= hold_button then return "ignored_wrong_hold_button:" .. button end
+        if window.gp_latched_open then
+            return "wheel_latched_open"
+        end
+        -- Post-A guard: if A already toggled this exact (tab, slot), do NOT re-execute on LB release!
+        if a_toggled_slot and manager and a_toggled_slot.tab == manager.current_tab and a_toggled_slot.slot == selected then
+            window:Close()
+            return "closed_lb_release_after_a"
+        end
+        -- Misha #7 just_edited guard: releasing LB after X->A editing closes WITHOUT applying!
+        if just_edited or (manager and edited_tabs[manager.current_tab]) then
+            window:Close()
+            return "closed_lb_release_edited"
+        end
         local ok, applied = gp_compat.safe_call("qaw_patch", function()
-            if edited_tabs[manager.current_tab] or held.X or held.Y then return false end
             return consume_option()
         end)
         if shown(window) then window:Close() end
         return ok and applied and "closed_lb_release_applied" or "closed_lb_release_center"
     end
 end
+
 function quick_use()
     if not quick or not manager or not db.actor then notify("st_gp_qaw_quick_missing"); return "quick_empty" end
-    local _, entry = find(quick.tab, quick.section)
-    if not entry or entry.class ~= "QConsumableWheelOption" or not db.actor:object(quick.section) then notify("st_gp_qaw_quick_spent"); return "quick_empty" end
+    local qsec = quick.section
+    if type(qsec) ~= "string" or qsec == "" then notify("st_gp_qaw_quick_spent"); return "quick_empty" end
+    local _, entry = find(quick.tab, qsec)
+    if not entry or entry.class ~= "QConsumableWheelOption" or not safe_actor_object(db.actor, qsec) then notify("st_gp_qaw_quick_spent"); return "quick_empty" end
+    if type(entry.section) ~= "string" or entry.section == "" then notify("st_gp_qaw_quick_spent"); return "quick_empty" end
     local ok = gp_compat.safe_call("qaw_action", function()
-        local obj = db.actor:object(entry.section)
-        if CInventory__eat(obj) ~= false then db.actor:eat(obj) end
+        local obj = safe_actor_object(db.actor, entry.section)
+        if obj and CInventory__eat(obj) ~= false then db.actor:eat(obj) end
     end)
     return ok and "quick_used" or "quick_error"
 end
--- FIX-LIVE3 p.18 (Misha 2026-11-16): D-pad pins. Four directions (up/down/left/right) hold an item section
--- ("item:<sec>", consumables and grenades) or a wheel action spec ("act:<id>", "device:<sec>", "comp:<n>").
--- Pin: D-pad inside the open wheel (hovered sector) or LB + D-pad on a hovered backpack item.
--- Use: LB + D-pad in the world (C++ StepWorldWeaponButtons, before the wheel opens).
--- An occupied direction asks "Replace?" (A = yes, B = no; 5 s timeout).
-PIN_DIRS = {up = true, down = true, left = true, right = true}
-PIN_DIR_BY_CODE = {"up", "down", "left", "right"}
-PIN_PENDING_MS = 5000
-pins = {}
-pin_pending = nil
-local function pin_dir(dir)
-    if type(dir) == "number" then dir = PIN_DIR_BY_CODE[dir] end
-    return PIN_DIRS[dir] and dir or nil
-end
-local function deny()
-    if game and game.trigger_gamepad_haptics then pcall(game.trigger_gamepad_haptics, "deny", 0.20) end
-end
-local function msg(key, a, b)
-    local text = tr(key)
-    if a then text = text:gsub("%%1", (tostring(a):gsub("%%", "%%%%"))) end
-    if b then text = text:gsub("%%2", (tostring(b):gsub("%%", "%%%%"))) end
-    if actor_menu and actor_menu.set_msg then actor_menu.set_msg(1, text, 3) end
-    return text
-end
-function item_pin_kind(sec)
-    if type(sec) ~= "string" or sec == "" then return nil end
-    if ini_sys and ini_sys.r_float_ex and ini_sys:r_float_ex(sec, "slot") == 3 then return "grenade" end
-    if IsItem and IsItem("consumable", sec) and not IsItem("scope", sec) then return "eat" end
-    return nil
-end
-function pin_spec_of_option(opt)
-    if not opt or opt.gp_empty then return nil end
-    local entry = opt.gp_entry
-    if entry and entry.section then
-        return item_pin_kind(entry.section) and ("item:" .. entry.section) or nil
+
+function use_quick_slot(slot_idx)
+    if type(slot_idx) == "string" then
+        slot_idx = DPAD_DIR_TO_SLOT[slot_idx]
     end
-    return opt.gp_spec
-end
-function pin_label(spec)
-    if type(spec) ~= "string" then return "?" end
-    local sec = spec:match("^item:(.+)$")
-    if sec then
-        return (ui_item and ui_item.get_sec_name and ui_item.get_sec_name(sec)) or tr(sec)
+    if type(slot_idx) ~= "number" or slot_idx < 1 or slot_idx > 4 then
+        return "quick_slot_bad_dir"
     end
-    local opt = gp_qaw_tabs and gp_qaw_tabs.make and gp_qaw_tabs.make(spec)
-    return opt and opt.get_text and opt:get_text() or spec
-end
-function get_pin(dir)
-    dir = pin_dir(dir)
-    return dir and pins[dir] or nil
-end
-function pin(dir, spec)
-    dir = pin_dir(dir)
-    if not dir then return "pin_bad_dir" end
-    if type(spec) ~= "string" or spec == "" then deny(); msg("st_gp_pin_unpinnable"); return "pin_unpinnable" end
-    local cur = pins[dir]
-    if cur == spec then msg("st_gp_pin_same", pin_label(spec)); return "pin_same:" .. dir end
-    if cur then
-        pin_pending = {dir = dir, spec = spec, at = clock()}
-        msg("st_gp_pin_ask", pin_label(cur), pin_label(spec))
-        return "pin_ask:" .. dir
-    end
-    pins[dir] = spec
-    msg("st_gp_pin_set", pin_label(spec))
-    return "pinned:" .. dir .. ":" .. spec
-end
-function pin_pending_active()
-    if pin_pending and clock() - pin_pending.at > PIN_PENDING_MS then pin_pending = nil end
-    return pin_pending ~= nil
-end
-function pin_confirm()
-    if not pin_pending_active() then return "pin_no_pending" end
-    local p = pin_pending
-    pin_pending = nil
-    pins[p.dir] = p.spec
-    msg("st_gp_pin_set", pin_label(p.spec))
-    return "pin_replaced:" .. p.dir .. ":" .. p.spec
-end
-function pin_cancel()
-    if not pin_pending then return "pin_no_pending" end
-    pin_pending = nil
-    msg("st_gp_pin_kept")
-    return "pin_cancelled"
-end
-function pin_from_wheel(dir)
-    if shown(ammo) then return "ammo_open" end
-    if not (shown(window) and window.gp_opened) then return "wheel_not_open" end
-    local opt = selected and window.options and window.options[selected]
-    if not opt then deny(); msg("st_gp_pin_no_sector"); return "pin_no_sector" end
-    local res = pin(dir, pin_spec_of_option(opt))
-    if res:match("^pin") and not res:match("^pin_unpinnable") and not res:match("^pin_bad") then shortcut_used = true end
-    return res
-end
--- FIX-LIVE5 (Misha 2026-11-16): D-pad in the open wheel. RS pointing at a sector (now or within
--- WHEEL_STICK_GRACE_MS) = pin that sector; RS centred = use the pin, like LB + D-pad in the world, so a
--- slow LB press that already opened the wheel (on any ring) still fires the shortcut.
-WHEEL_STICK_GRACE_MS = 200
-wheel_stick_at = nil
-function wheel_dpad(dir)
-    if shown(ammo) then return "ammo_open" end
-    if not (shown(window) and window.gp_opened) then return "wheel_not_open" end
-    local active = game and game.is_wheel_stick_active and game.is_wheel_stick_active()
-    if active or (wheel_stick_at and clock() - wheel_stick_at <= WHEEL_STICK_GRACE_MS) then
-        return pin_from_wheel(dir)
-    end
-    local res = use_pin(dir)
-    if res ~= "pin_bad_dir" then shortcut_used = true end
-    return res
-end
-function pin_item(sec, dir)
-    if not item_pin_kind(sec) then return "not_pinnable" end
-    return pin(dir, "item:" .. sec)
-end
-local function use_item(sec)
-    local actor = db.actor
-    local obj = actor and actor:object(sec)
-    if not obj then return nil end
-    if item_pin_kind(sec) == "grenade" then
-        local in_slot = actor:item_in_slot(4)
-        if not (in_slot and in_slot:id() == obj:id()) then actor:move_to_slot(obj, 4) end
-        if gp_field and gp_field.quick_grenade then gp_field.quick_grenade() end
-        return "thrown"
-    end
-    if CInventory__eat(obj) ~= false then actor:eat(obj) end
-    return "used"
-end
-function use_pin(dir)
-    dir = pin_dir(dir)
-    if not dir then return "pin_bad_dir" end
     if not db.actor then return "blocked:no_actor" end
-    local spec = pins[dir]
-    if not spec then deny(); msg("st_gp_pin_empty"); return "pin_empty:" .. dir end
-    local sec = spec:match("^item:(.+)$")
-    if sec then
-        local ok, res = gp_compat.safe_call("qaw_pin", use_item, sec)
-        if not ok then return "pin_error" end
-        if not res then deny(); msg("st_gp_pin_spent", pin_label(spec)); return "pin_spent:" .. dir end
-        return "pin_" .. res .. ":" .. sec
+    if is_fdda_hands_busy_for_quick_slot() then
+        deny()
+        return "blocked:hands_busy"
     end
-    local opt = gp_qaw_tabs and gp_qaw_tabs.make and gp_qaw_tabs.make(spec)
-    if not opt then deny(); return "pin_unknown:" .. spec end
-    if opt.update then opt:update() end
-    if not opt:is_enabled() then deny(); msg("st_gp_pin_unavailable", pin_label(spec)); return "pin_denied:" .. spec end
-    gp_compat.safe_call("qaw_pin", function() opt:execute() end)
-    return "pin_action:" .. spec
+    local sec = get_quick_slot_section(slot_idx)
+    if not sec then
+        deny()
+        return "quick_slot_empty:" .. tostring(slot_idx)
+    end
+    local default_obj = safe_actor_object(db.actor, sec)
+    if not default_obj then
+        deny()
+        return "quick_slot_spent:" .. sec
+    end
+    local target = pick_lowest_uses_obj(db.actor, sec, default_obj)
+    local ok = gp_compat.safe_call("qaw_quick_slot", function()
+        local hook = rawget(_G, "CInventory__eat")
+        if type(hook) == "function" then
+            if hook(target) == false then return end
+        end
+        db.actor:eat(target)
+    end)
+    return ok and ("quick_slot_used:" .. sec) or "quick_slot_error"
 end
+
+-- Picker, Tab 3 Squad & Tabs 1-2 F1-F4 hold-to-assign / short-press-to-use D-pad routing
+function wheel_dpad_press(dir)
+    if shown(ammo) then return "ammo_open" end
+    if not (shown(window) and window.gp_opened) then return "wheel_not_open" end
+    -- 1. If picker is open: D-Pad Up/Down scrolls the picker!
+    if gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open() then
+        if dir == "up" then gp_qaw_picker.move(-1); return "picker_up" end
+        if dir == "down" then gp_qaw_picker.move(1); return "picker_down" end
+        return "picker_noop"
+    end
+    -- 2. On Tab 3 (Companions): D-Pad Up/Down switches "Whole squad / Member 1..N"!
+    if manager and manager.current_tab == 3 and (dir == "up" or dir == "down") then
+        local comps = gp_qaw_tabs.get_companions()
+        local total = 1 + #comps
+        local step = (dir == "up") and -1 or 1
+        comp_target_idx = (comp_target_idx + step) % total
+        sync_comp_visuals(window)
+        return "squad_target:" .. tostring(comp_target_idx)
+    end
+    local slot_idx = DPAD_DIR_TO_SLOT[dir]
+    if not slot_idx or (manager and manager.current_tab == 3) then return "dpad_ignored" end
+    dpad_hold = { dir = dir, slot_idx = slot_idx, start_ms = clock(), fired = false }
+    return "dpad_hold_started:" .. dir
+end
+
+function wheel_dpad_release(dir)
+    if shown(ammo) then return "ammo_open" end
+    if not (shown(window) and window.gp_opened) then
+        dpad_hold = nil
+        return "wheel_not_open"
+    end
+    if (gp_qaw_picker and gp_qaw_picker.is_open and gp_qaw_picker.is_open()) or (manager and manager.current_tab == 3) then
+        dpad_hold = nil
+        return "dpad_release_ignored"
+    end
+    if not dpad_hold or (dir and dpad_hold.dir ~= dir) then
+        return "dpad_release_ignored"
+    end
+    local st = dpad_hold
+    dpad_hold = nil
+    window.gp_center_key = nil
+    show_center(window, selected)
+    if st.fired then
+        return "dpad_hold_released"
+    end
+    shortcut_used = true
+    if shown(window) then window:Close() end
+    return use_quick_slot(st.slot_idx)
+end
+
+
 function open_ammo(button)
     local ok = gp_compat.safe_call("qaw_ammo", function()
+        if shown(window) then window:Close() end
         if install() then configure_qaw() end
+        suppress_wheel_cursor("ammo_open", item_weapon.GUI, true)
         item_weapon.start_ammo_wheel()
         ammo = item_weapon.GUI
-        if not shown(ammo) then ammo = nil; return end
+        if not shown(ammo) then
+            local prev = ammo or (item_weapon and item_weapon.GUI)
+            local tp = type(prev)
+            if tp == "table" or tp == "userdata" then
+                if type(prev.AllowCursor) == "function" then pcall(prev.AllowCursor, prev, true) end
+                if type(prev.AllowCenterCursor) == "function" then pcall(prev.AllowCenterCursor, prev, true) end
+            end
+            ammo = nil
+            return
+        end
+        ammo._gp_ammo_opened = true
         ammo_button = button
         ammo_index, ammo_options = nil, {}
         local center = ammo.box_r:GetWndPos()
@@ -1112,36 +2316,89 @@ function open_ammo(button)
                     local dx = pos.x + box:GetWidth() / 2 - center.x - ammo.box_r:GetWidth() / 2
                     local dy = pos.y + box:GetHeight() / 2 - center.y - ammo.box_r:GetHeight() / 2
                     local d = device()
-                    ammo_options[#ammo_options + 1] = {index = index, angle = math.atan2(dx * d.width / 1024, -dy * d.height / 768)}
+                    ammo_options[#ammo_options + 1] = { index = index, angle = math.atan2(dx * d.width / 1024, -dy * d.height / 768) }
                 end
             end
         end
         paint_ammo(ammo)
+        suppress_wheel_cursor("ammo_open", ammo, true)
+        sync_context_now()
         local classes = {}
         if item_weapon.UIWheelAmmo then classes[1] = item_weapon.UIWheelAmmo end
         local ok_mags, mags = pcall(function() return mags_patches end)
         if ok_mags and mags and mags.UIWheelAmmoWuut then classes[#classes + 1] = mags.UIWheelAmmoWuut end
-        for _, class in ipairs(classes) do
-            if not ammo_classes[class] then
-                local update = class.Update
-                class.Update = function(self)
+        for _, cls in ipairs(classes) do
+            if not ammo_classes[cls] then
+                local update = cls.Update
+                cls.Update = function(self)
                     if not rawequal(self, ammo) then return update(self) end
+                    if not shown(self) then
+                        ammo, ammo_options, ammo_index, ammo_button = nil, nil, nil, nil
+                        return update(self)
+                    end
                     local updated = gp_compat.safe_call("qaw_ammo", update_ammo, self)
-                    if not updated then self:Close() end
+                    if not updated then
+                        ammo, ammo_options, ammo_index, ammo_button = nil, nil, nil, nil
+                        self:Close()
+                    end
                 end
-                ammo_classes[class] = true
+                if type(cls.Close) == "function" then
+                    local orig_close = cls.Close
+                    cls.Close = function(self, ...)
+                        local was_gp_ammo = rawequal(self, ammo) or (self._gp_ammo_opened == true)
+                        if was_gp_ammo then
+                            self._gp_ammo_opened = nil
+                            ammo, ammo_options, ammo_index, ammo_button = nil, nil, nil, nil
+                            suppress_wheel_cursor("ammo_close", self, true)
+                        end
+                        local res = orig_close(self, ...)
+                        if was_gp_ammo then
+                            if type(self.AllowCursor) == "function" then pcall(self.AllowCursor, self, true) end
+                            if type(self.AllowCenterCursor) == "function" then pcall(self.AllowCenterCursor, self, true) end
+                            local ub = rawget(_G, "gp_universal_bridge")
+                            if type(ub) == "table" and type(ub.notify_wheel_closed) == "function" then
+                                pcall(ub.notify_wheel_closed, self, "ammo_close")
+                            else
+                                sync_context_now()
+                            end
+                        end
+                        return res
+                    end
+                end
+                ammo_classes[cls] = true
             end
         end
     end)
     return ok and shown(ammo) and "ammo_wheel_opened:native" or "ammo_wheel_unavailable"
 end
-function save_state(data)
-    local gp_tabs = (manager and manager.tabs) and {clone_plain(manager.tabs[1]), clone_plain(manager.tabs[2])} or gp_saved_tabs
-    data.gp_qaw = {layouts = layouts, quick = quick, devices = devices, tabs = gp_tabs, pins = clone_plain(pins)}
+
+local function seed_default_tab2_actions()
+    local seeded = {}
+    local out_slot = 0
+    for _, spec in ipairs(defaults_tab2) do
+        if default_action_installed(spec) then
+            out_slot = out_slot + 1
+            seeded[out_slot] = spec
+        end
+    end
+    return seeded
 end
+
+-- Save/Load state with v1 -> v2 -> v3 migration
+function save_state(data)
+    local gp_tabs = (manager and manager.tabs) and { clone_plain(manager.tabs[1]), clone_plain(manager.tabs[2]) } or gp_saved_tabs
+    data.gp_qaw = {
+        version = 3,
+        layouts = { clone_plain(layouts[1]), clone_plain(layouts[2]) },
+        quick = quick and clone_plain(quick) or nil,
+        tabs = gp_tabs,
+    }
+end
+
 function load_state(data)
     if data.haru_qaw then vanilla_haru_backup = clone_plain(data.haru_qaw) end
     local saved = data.gp_qaw or {}
+    local ver = tonumber(saved.version) or 1
     gp_saved_tabs = saved.tabs and clone_plain(saved.tabs) or nil
     if manager and manager.tabs and gp_saved_tabs then
         for t = 1, 2 do
@@ -1149,23 +2406,117 @@ function load_state(data)
         end
     end
     cancel()
-    layouts = {saved.layouts and saved.layouts[1] or {}, saved.layouts and saved.layouts[2] or {}}
-    quick = saved.quick
-    devices = saved.devices or {}
-    pins = saved.pins and clone_plain(saved.pins) or {}
-    pin_pending = nil
-    held, moving, selected = {}, nil, nil
+    layouts = {
+        saved.layouts and clone_plain(saved.layouts[1]) or {},
+        saved.layouts and clone_plain(saved.layouts[2]) or {},
+    }
+    if ver < 2 then
+        -- v1 -> v2 migration: merge old devices (tab 3) & profile actions into free slots of hybrid Tab 2
+        local present = {}
+        for i = 1, 8 do if layouts[2][i] then present[layouts[2][i]] = true end end
+        if type(saved.devices) == "table" then
+            for i = 1, 8 do
+                local dev = saved.devices[i]
+                if type(dev) == "string" and not present[dev] then
+                    local free = first_empty(layouts[2])
+                    if free then layouts[2][free] = dev; present[dev] = true end
+                end
+            end
+        end
+        if next(tab2_profile_actions) == nil then
+            tab2_profile_actions = seed_default_tab2_actions()
+        end
+        apply_tab2_profile_defaults_to_layout()
+        if saved.quick then
+            if saved.quick.tab == 3 then
+                quick = { tab = 2, section = saved.quick.section }
+            elseif saved.quick.tab == 4 then
+                quick = nil
+            else
+                quick = clone_plain(saved.quick)
+            end
+        else
+            quick = nil
+        end
+    else
+        quick = saved.quick and clone_plain(saved.quick) or nil
+    end
+
+    if ver < 3 then
+        -- v2 -> v3 migration: drop removed button duplicates and upgrade unmodified v2 defaults to 8-sector layout
+        local has_old_default = false
+        local has_custom_allowed = false
+        for i = 1, 8 do
+            local v = layouts[2][i]
+            if type(v) == "string" and v:match("^act:") then
+                if not is_allowed_tab2_action(v) then
+                    layouts[2][i] = nil
+                elseif OLD_V2_DEFAULT_SET[v] then
+                    has_old_default = true
+                else
+                    has_custom_allowed = true
+                end
+            end
+        end
+        if has_old_default and not has_custom_allowed then
+            for i = 1, 8 do
+                local v = layouts[2][i]
+                if type(v) == "string" and v:match("^act:") then
+                    layouts[2][i] = nil
+                end
+            end
+            tab2_profile_actions = seed_default_tab2_actions()
+            apply_tab2_profile_defaults_to_layout()
+        end
+    end
+
+    if ver >= 2 then
+        sync_tab2_profile_from_layout()
+    end
+    selected, a_toggled_slot, just_edited = nil, nil, false
+    dpad_hold = nil
+    comp_target_idx = 0
 end
+
 local function profile()
     return gp_bridge.resolve_binding_profile_path()
 end
+
+local function migrate_v1_order_and_enabled(fields)
+    local raw_order = {}
+    local seen = {}
+    for value in (fields.order or ""):gmatch("[1-4]") do
+        local id = tonumber(value)
+        if id == 4 then id = 3
+        elseif id == 3 then id = nil end
+        if id and not seen[id] then
+            raw_order[#raw_order + 1] = id
+            seen[id] = true
+        end
+    end
+    for id = 1, 3 do
+        if not seen[id] then raw_order[#raw_order + 1] = id; seen[id] = true end
+    end
+    if #raw_order == 3 then order = raw_order end
+    enabled[1] = true
+    enabled[2] = (fields.tab2 ~= "off") or (fields.tab3 ~= "off")
+    enabled[3] = fields.tab4 ~= "off"
+end
+
 local function load_profile()
-    actions = {{}, {}}
-    for i = 1, 2 do for slot, spec in ipairs(defaults[i]) do actions[i][slot] = spec end end
+    order = { 1, 2, 3 }
+    enabled = { true, true, true }
+    tab2_profile_actions = seed_default_tab2_actions()
     local path = profile()
-    if not path then return end
+    if not path then
+        apply_tab2_profile_defaults_to_layout()
+        return
+    end
     local file = io.open(path, "r") or io.open(path .. ".qaw.previous", "r")
-    if not file then return end
+    if not file then
+        apply_tab2_profile_defaults_to_layout()
+        return
+    end
     local section, fields, legacy = "", {}, {}
     for line in file:lines() do
         section = line:match("^%s*%[([^%]]+)%]") or section
@@ -1175,43 +2526,83 @@ local function load_profile()
     end
     file:close()
     profile_schema = tonumber(fields.schema_version) or 0
-    if profile_schema > 1 then return end
+    if profile_schema > 3 then return end
     if fields.time_mode then gp_wheel.set_time_mode(fields.time_mode) end
-    local parsed, seen = {}, {}
-    for value in (fields.order or ""):gmatch("[1-4]") do
-        local id = tonumber(value)
-        if not seen[id] then parsed[#parsed + 1], seen[id] = id, true end
-    end
-    if #parsed == 4 then order = parsed end
-    for i = 1, 4 do enabled[i] = fields["tab" .. i] ~= "off" end
-    if not (enabled[1] or enabled[2] or enabled[3] or enabled[4]) then enabled[1] = true end
-    for i, name in ipairs({"devices_light", "companions"}) do
+
+    if profile_schema < 2 then
+        -- v0/v1 -> v3 migration (4 tabs -> 3 tabs, strip dropped button duplicates)
+        if fields.order or fields.tab1 or fields.tab2 or fields.tab3 or fields.tab4 then
+            migrate_v1_order_and_enabled(fields)
+        end
         for slot = 1, 8 do
-            local spec = fields[name .. "_" .. slot] or legacy[name .. "_" .. slot]
-            if spec == "empty" then actions[i][slot] = nil
-            elseif spec then
-                for _, ok_spec in ipairs(allowed[i]) do
-                    if spec == ok_spec then actions[i][slot] = spec; break end
+            local spec = fields["devices_light_" .. slot] or legacy["devices_light_" .. slot]
+            if spec == "empty" then
+                tab2_profile_actions[slot] = nil
+            elseif spec and is_allowed_tab2_action(spec) then
+                tab2_profile_actions[slot] = spec
+            elseif type(spec) == "string" and spec:match("^act:") then
+                tab2_profile_actions[slot] = nil
+            end
+        end
+    else
+        local parsed, seen = {}, {}
+        for value in (fields.order or ""):gmatch("[1-3]") do
+            local id = tonumber(value)
+            if not seen[id] then parsed[#parsed + 1], seen[id] = id, true end
+        end
+        if #parsed == 3 then order = parsed end
+        for i = 1, 3 do enabled[i] = fields["tab" .. i] ~= "off" end
+        enabled[1] = true
+        if profile_schema == 2 then
+            -- v2 -> v3 migration: upgrade unmodified v2 defaults to 8-sector layout, strip dropped duplicates
+            local raw_v2 = {}
+            local has_custom_allowed = false
+            local has_any_non_empty = false
+            local has_explicit_empty = false
+            for slot = 1, 8 do
+                local spec = fields["tab2_act_" .. slot] or fields["devices_light_" .. slot]
+                if spec == "empty" then
+                    has_explicit_empty = true
+                elseif spec and spec ~= "" then
+                    has_any_non_empty = true
+                    if is_allowed_tab2_action(spec) then
+                        raw_v2[slot] = spec
+                        if not OLD_V2_DEFAULT_SET[spec] then
+                            has_custom_allowed = true
+                        end
+                    end
+                end
+            end
+            if has_custom_allowed then
+                tab2_profile_actions = raw_v2
+            elseif not has_any_non_empty and has_explicit_empty then
+                tab2_profile_actions = {}
+            end
+            -- Otherwise (unmodified v2 defaults or only dropped duplicates): keep freshly seeded 8 defaults
+        else
+            for slot = 1, 8 do
+                local spec = fields["tab2_act_" .. slot] or fields["devices_light_" .. slot]
+                if spec == "empty" then
+                    tab2_profile_actions[slot] = nil
+                elseif spec and is_allowed_tab2_action(spec) then
+                    tab2_profile_actions[slot] = spec
+                elseif type(spec) == "string" and spec:match("^act:") then
+                    tab2_profile_actions[slot] = nil
                 end
             end
         end
     end
-    if fields.known_comp_inventory ~= "1" then
-        local has_comp_inv = false
-        for slot = 1, 8 do
-            if actions[2][slot] == "act:comp_inventory" then
-                has_comp_inv = true
-                break
-            end
-        end
-        if not has_comp_inv then
-            local free = first_empty(actions[2])
-            if free then actions[2][free] = "act:comp_inventory" end
+    -- Synchronize loaded profile actions into hybrid Tab 2 layout (replacing only act:* slots)
+    for i = 1, 8 do
+        if type(layouts[2][i]) == "string" and layouts[2][i]:match("^act:") then
+            layouts[2][i] = nil
         end
     end
+    apply_tab2_profile_defaults_to_layout()
 end
+
 function save_profile()
-    if profile_schema > 1 then return false end
+    if profile_schema > 3 then return false end
     local path = profile()
     if not path then return false end
     local old = io.open(path, "rb")
@@ -1223,10 +2614,10 @@ function save_profile()
         if section then skip = section == "wheel_qaw" end
         if not skip then lines[#lines + 1] = line end
     end
-    lines[#lines + 1] = "\n[wheel_qaw]\nschema_version = 1\nknown_comp_inventory = 1\norder = " .. table.concat(order, ",") .. "\ntime_mode = " .. gp_wheel.get_time_mode()
-    for i = 1, 4 do lines[#lines + 1] = "tab" .. i .. " = " .. (enabled[i] and "on" or "off") end
-    for i, name in ipairs({"devices_light", "companions"}) do
-        for slot = 1, 8 do lines[#lines + 1] = name .. "_" .. slot .. " = " .. (actions[i][slot] or "empty") end
+    lines[#lines + 1] = "\n[wheel_qaw]\nschema_version = 3\norder = " .. table.concat(order, ",") .. "\ntime_mode = " .. gp_wheel.get_time_mode()
+    for i = 1, 3 do lines[#lines + 1] = "tab" .. i .. " = " .. (enabled[i] and "on" or "off") end
+    for slot = 1, 8 do
+        lines[#lines + 1] = "tab2_act_" .. slot .. " = " .. (tab2_profile_actions[slot] or "empty")
     end
     local output = io.open(path, "wb")
     if not output then return false end
@@ -1235,44 +2626,102 @@ function save_profile()
     if not ok or not closed then return false end
     return true
 end
+
 function get_settings()
-    return order, enabled, actions, allowed, quick, labels, devices
+    local occupied = {}
+    for i = 1, 8 do
+        local s = layouts[2][i]
+        if s and not (type(s) == "string" and s:match("^act:")) then occupied[i] = s end
+    end
+    return order, enabled, { tab2_profile_actions }, { allowed_tab2 }, quick, labels, occupied
 end
+
 function set_tab_enabled(tab)
+    if tab < 1 or tab > 3 then return end
+    if tab == 1 then
+        enabled[1] = true
+        return
+    end
     local count = 0
-    for i = 1, 4 do if enabled[i] then count = count + 1 end end
+    for i = 1, 3 do if enabled[i] then count = count + 1 end end
     if enabled[tab] and count <= 1 then return end
     enabled[tab] = not enabled[tab]
     save_profile()
 end
+
 function swap_tab(position, direction)
     local other = position + direction
-    if other < 1 or other > 4 then return end
+    if position < 1 or position > 3 or other < 1 or other > 3 then return end
     order[position], order[other] = order[other], order[position]
     save_profile()
 end
+
 function set_action(group, slot, spec)
-    if group == 1 and devices[slot] then return end
-    actions[group][slot] = spec
+    if group ~= 1 or slot < 1 or slot > 8 then return end
+    local cur = layouts[2][slot]
+    if cur and not (type(cur) == "string" and cur:match("^act:")) then return end
+    tab2_profile_actions[slot] = spec
+    layouts[2][slot] = spec
     save_profile()
 end
+
 function move_action(group, slot, step)
+    if group ~= 1 then return end
     local next_slot = slot + step
-    if next_slot < 1 or next_slot > 8 or (group == 1 and devices[next_slot]) then return end
-    local slots = actions[group]
-    slots[slot], slots[next_slot] = slots[next_slot], slots[slot]
+    if slot < 1 or slot > 8 or next_slot < 1 or next_slot > 8 then return end
+    local cur = layouts[2][next_slot]
+    if cur and not (type(cur) == "string" and cur:match("^act:")) then return end
+    tab2_profile_actions[slot], tab2_profile_actions[next_slot] = tab2_profile_actions[next_slot], tab2_profile_actions[slot]
+    layouts[2][slot], layouts[2][next_slot] = layouts[2][next_slot], layouts[2][slot]
     save_profile()
 end
+
 function reset_quick()
     quick = nil
 end
+
 function get_window() return window end
 function get_hold_button() return hold_button end
+function get_layouts() return layouts end
+function get_comp_target_idx() return comp_target_idx end
 function is_open()
-    return shown(window) or shown(ammo) or false
+    if ammo and not shown(ammo) then
+        ammo, ammo_options, ammo_index, ammo_button = nil, nil, nil, nil
+    end
+    local open_now = shown(window) or shown(ammo) or false
+    if not open_now and (pause_token ~= nil or slowmo_active) then
+        release_wheel_pause()
+    end
+    return open_now
 end
+
+function on_net_destroy()
+    window = nil
+    ammo = nil
+    ammo_index = nil
+    ammo_options = nil
+    laid_out_options = nil
+    hold_button = nil
+    ammo_button = nil
+    selected = nil
+    keep_open = false
+    shortcut_used = false
+    a_toggled_slot = nil
+    just_edited = false
+    stick_was_active, rebound_until, rebound_cand = false, nil, nil
+    release_wheel_pause()
+end
+
 function on_option_change()
     local ok, ready = gp_compat.safe_call("qaw_patch", install)
+    if qaw and qaw.GUI == nil then
+        window = nil
+        laid_out_options = nil
+        hold_button = nil
+    end
+    if ammo and not shown(ammo) then
+        ammo, ammo_options, ammo_index, ammo_button = nil, nil, nil, nil
+    end
     if ok and ready then configure_qaw() end
     if type(_G.CreateTimeEvent) == "function" and type(_G.RemoveTimeEvent) == "function" then
         local classes = ok and ready and manager and manager.classes
@@ -1296,7 +2745,6 @@ function on_option_change()
         end
     end
 end
-_GP_FILE_MARKER = "GAYS_REL1_20261114"
 
 function on_game_start()
     if gp_compat and gp_compat.is_engine_compatible and not gp_compat.is_engine_compatible() then return end
@@ -1305,4 +2753,5 @@ function on_game_start()
     RegisterScriptCallback("load_state", load_state)
     RegisterScriptCallback("actor_on_first_update", on_option_change)
     RegisterScriptCallback("on_option_change", on_option_change)
+    RegisterScriptCallback("actor_on_net_destroy", on_net_destroy)
 end

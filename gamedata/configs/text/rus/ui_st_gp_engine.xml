@@ -6,6 +6,9 @@
 	<string id="ui_gp_eng_talk_exit">
 		<text>Выйти</text>
 	</string>
+	<string id="ui_gp_eng_talk_back">
+		<text>Назад</text>
+	</string>
 	<string id="ui_gp_eng_talk_trade">
 		<text>Торговать</text>
 	</string>
@@ -870,6 +873,30 @@
 	<string id="ui_gp_eng_wiz_footer2">
 		<text>[ESC] Назад к привязкам | Пользовательские раскладки сохраняются в $app_data_root$\gamepad\user_mappings.txt</text>
 	</string>
+	<string id="ui_gp_eng_wiz_lua_dev_fmt">
+		<text>Устройство: %s</text>
+	</string>
+	<string id="ui_gp_eng_wiz_lua_step_fmt">
+		<text>Шаг %d / %d: %s</text>
+	</string>
+	<string id="ui_gp_eng_wiz_optional_suffix">
+		<text> (необязательно)</text>
+	</string>
+	<string id="ui_gp_eng_wiz_capture_prompt_fmt">
+		<text>Нажмите или отклоните: %s  (Start=Сохр., Пробел=Пропуск, Backspace=Назад, Esc=Отмена)</text>
+	</string>
+	<string id="ui_gp_eng_wiz_last_captured_fmt">
+		<text>Последний ввод: %s</text>
+	</string>
+	<string id="ui_gp_eng_wiz_btn_back">
+		<text>Назад</text>
+	</string>
+	<string id="ui_gp_eng_wiz_btn_skip">
+		<text>Пропустить</text>
+	</string>
+	<string id="ui_gp_eng_wiz_btn_cancel">
+		<text>Отмена</text>
+	</string>
 	<string id="ui_gp_eng_osk_default_zone">
 		<text>Зона</text>
 	</string>
@@ -1150,7 +1177,7 @@
 		<text>%s (%s) | Сост.: %d%% %s | Вес: %.2f кг | %u RU</text>
 	</string>
 	<string id="ui_gp_eng_wid_card_cmp_item_fmt">
-		<text>Сравнение со слотом #%u: %s (%d%%)  [R3 — сменить слот / 100%%]</text>
+		<text>Сравнение со слотом #%u: %s (%d%%)  [LS — 100%%  |  RS — сторона]</text>
 	</string>
 	<string id="ui_gp_eng_wid_card_slot_equipped">
 		<text>этот предмет уже надет</text>
@@ -1272,6 +1299,9 @@
 	<string id="ui_gp_eng_osk_ftr_space">
 		<text>Пробел</text>
 	</string>
+	<string id="ui_gp_eng_osk_ftr_case">
+		<text>Регистр</text>
+	</string>
 	<string id="ui_gp_eng_osk_ftr_lang">
 		<text>Язык</text>
 	</string>
@@ -1292,5 +1322,209 @@
 	</string>
 	<string id="ui_gp_eng_act_wheel_laser">
 		<text>ЛЦУ (колесо)</text>
+	</string>
+	<string id="ui_gp_cursor_hint_bar">
+		<text>[LS] Курсор   [A] ЛКМ   [X] ПКМ   [RS] Прокрутка   [B / R3] Выйти</text>
+	</string>
+	<string id="ui_gp_oth_input_source">
+		<text>Режим управления</text>
+	</string>
+	<string id="ui_gp_oth_input_source_desc">
+		<text>Переключение между клавиатурой с мышью и геймпадом: автоматически при нажатии, только геймпад или полное отключение геймпада.</text>
+	</string>
+	<string id="ui_gp_oth_src_auto">
+		<text>Автоматически</text>
+	</string>
+	<string id="ui_gp_oth_src_pad_only">
+		<text>Только геймпад</text>
+	</string>
+	<string id="ui_gp_oth_src_kbm_only">
+		<text>Отключить геймпад</text>
+	</string>
+	<string id="ui_gp_oth_pad_device">
+		<text>Устройство</text>
+	</string>
+	<string id="ui_gp_oth_pad_device_desc">
+		<text>Имя подключённого активного контроллера.</text>
+	</string>
+	<string id="ui_gp_oth_pad_power">
+		<text>Заряд батареи</text>
+	</string>
+	<string id="ui_gp_oth_pad_power_desc">
+		<text>Уровень заряда и режим питания активного геймпада.</text>
+	</string>
+	<string id="ui_gp_oth_pwr_wired">
+		<text>По кабелю</text>
+	</string>
+	<string id="ui_gp_oth_pwr_charged">
+		<text>100% (Заряжен)</text>
+	</string>
+	<string id="ui_gp_oth_pwr_charging">
+		<text>Зарядка</text>
+	</string>
+	<string id="ui_gp_oth_pwr_battery">
+		<text>От батареи</text>
+	</string>
+	<string id="ui_gp_oth_hold_x_reset">
+		<text>Удерживайте X, чтобы сбросить</text>
+	</string>
+	<string id="ui_gp_opt_bounds_fmt">
+		<text>Допустимо: %s</text>
+	</string>
+	<string id="ui_gp_eng_toast_equip_not_in_bag">
+		<text>Нельзя экипировать: предмет не в рюкзаке</text>
+	</string>
+	<string id="ui_gp_eng_toast_arty_no_outfit">
+		<text>Нельзя надеть артефакт: нет костюма с контейнерами</text>
+	</string>
+	<string id="ui_gp_eng_toast_arty_no_slots">
+		<text>Нельзя надеть артефакт: на костюме нет слотов пояса</text>
+	</string>
+	<string id="ui_gp_eng_toast_arty_belt_full_fmt">
+		<text>Нельзя надеть артефакт: пояс полон (%d/%d)</text>
+	</string>
+	<string id="ui_gp_eng_toast_helmet_blocked">
+		<text>Нельзя надеть шлем: текущий костюм блокирует слот шлема</text>
+	</string>
+	<string id="ui_gp_eng_toast_backpack_blocked">
+		<text>Нельзя надеть рюкзак: текущий костюм со встроенным рюкзаком</text>
+	</string>
+	<string id="ui_gp_eng_toast_not_equippable">
+		<text>Этот предмет нельзя поместить в слот снаряжения</text>
+	</string>
+	<string id="ui_gp_eng_toast_stash_full_fmt">
+		<text>Тайник переполнен: %.1f + %.1f &gt; %.1f кг</text>
+	</string>
+	<string id="ui_gp_eng_toast_quest_item_locked">
+		<text>Нельзя переложить квестовый предмет</text>
+	</string>
+	<string id="ui_gp_eng_toast_not_tradable">
+		<text>Торговец не покупает и не продаёт этот предмет</text>
+	</string>
+	<string id="ui_gp_eng_toast_move_blocked">
+		<text>Перемещение заблокировано</text>
+	</string>
+	<string id="ui_gp_eng_toast_use_blocked">
+		<text>Нельзя использовать этот предмет</text>
+	</string>
+	<string id="ui_gp_eng_toast_game_saved">
+		<text>Игра сохранена</text>
+	</string>
+	<string id="ui_gp_eng_toast_autosave">
+		<text>Автосохранение</text>
+	</string>
+	<string id="ui_gp_eng_toast_daddy_save">
+		<text>Папочка сейв</text>
+	</string>
+	<string id="ui_gp_eng_toast_mommy_save">
+		<text>Мамочка сейв</text>
+	</string>
+	<string id="ui_gp_eng_save_dialog_title">
+		<text>Сохранение игры</text>
+	</string>
+	<string id="ui_gp_eng_save_overwrite_confirm">
+		<text>Перезаписать существующее сохранение?</text>
+	</string>
+	<string id="ui_gp_eng_osk_act_cancel">
+		<text>Отмена (B)</text>
+	</string>
+	<string id="ui_gp_pda_lbl_tabs">
+		<text>Вкладки</text>
+	</string>
+	<string id="ui_gp_pda_lbl_tasks">
+		<text>Задания</text>
+	</string>
+	<string id="ui_gp_pda_lbl_center">
+		<text>На себя</text>
+	</string>
+	<string id="ui_gp_pda_lbl_menu">
+		<text>Меню</text>
+	</string>
+	<string id="ui_gp_pda_lbl_menu_route">
+		<text>Меню / (удерж.) Маршрут</text>
+	</string>
+	<string id="ui_gp_pda_lbl_hide_desc">
+		<text>Скрыть описание</text>
+	</string>
+	<string id="ui_gp_pda_lbl_show_desc">
+		<text>Показать описание</text>
+	</string>
+	<string id="ui_gp_pda_lbl_filters">
+		<text>Фильтры</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_all">
+		<text>Всё включено</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_tasks">
+		<text>Только задания</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_stashes">
+		<text>Только тайники</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_places">
+		<text>Важные места и NPC</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_none">
+		<text>Пустая карта</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_short_tasks">
+		<text>Задания</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_short_stashes">
+		<text>Тайники</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_short_places">
+		<text>Важные</text>
+	</string>
+	<string id="ui_gp_pda_lbl_flt_short_none">
+		<text>Пусто</text>
+	</string>
+	<string id="ui_gp_pda_lbl_paw_missing">
+		<text>Мод меток PAW не установлен</text>
+	</string>
+	<string id="ui_gp_pda_lbl_wp_set">
+		<text>Маршрут установлен</text>
+	</string>
+	<string id="ui_gp_pda_lbl_wp_moved">
+		<text>Маршрут перенесён</text>
+	</string>
+	<string id="ui_gp_pda_lbl_wp_removed">
+		<text>Маршрут снят</text>
+	</string>
+	<string id="ui_gp_pda_lbl_skills">
+		<text>Навыки</text>
+	</string>
+	<string id="ui_gp_pda_lbl_warfare_map">
+		<text>Карта</text>
+	</string>
+	<string id="st_gp_pda_logs_view_filters">
+		<text>Новости / (удерж.) Диалоги</text>
+	</string>
+	<string id="st_gp_pda_logs_date">
+		<text>Дата</text>
+	</string>
+	<string id="ui_gp_pda_lbl_logs_view_filters">
+		<text>Новости / (удерж.) Диалоги</text>
+	</string>
+	<string id="ui_gp_pda_lbl_logs_date">
+		<text>Дата</text>
+	</string>
+	<string id="st_gp_pda_task_pick_mark">
+		<text>Выбрать / Метка</text>
+	</string>
+	<string id="st_gp_pda_task_hide_desc">
+		<text>Скрыть описание</text>
+	</string>
+	<string id="st_gp_pda_task_show_desc">
+		<text>Показать описание</text>
+	</string>
+	<string id="ui_gp_pda_lbl_task_pick_mark">
+		<text>Выбрать / Метка</text>
+	</string>
+	<string id="ui_gp_pda_lbl_task_hide_desc">
+		<text>Скрыть описание</text>
+	</string>
+	<string id="ui_gp_pda_lbl_task_show_desc">
+		<text>Показать описание</text>
 	</string>
 </string_table>

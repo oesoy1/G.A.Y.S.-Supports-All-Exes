@@ -1,0 +1,534 @@
+_GP_FILE_MARKER = "GAYS_REL1_20261114"
+-- gp_ui_profiles.script
+-- Declarative UI Profile Registry & .ltx Parser (U7-UI.3).
+-- Loads profiles from configs\gamepad\ui_profiles\index.ltx and auto-discovers
+-- third-party gp_uiprof_*.ltx drop-ins via X-Ray VFS (getFS():file_list_open).
+
+local CFG = {
+    index_rel = "gamepad\\ui_profiles\\index.ltx",
+    dir_rel   = "gamepad\\ui_profiles\\",
+    screens   = { "inventory", "pda", "talk", "options", "workshop", "main_menu", "hud", "wheel" },
+    aspects   = { "4x3", "16x9", "16x10", "21x9", "32x9" },
+}
+
+local S = {
+    loaded      = false,
+    profiles    = {},
+    order       = {},
+    custom_dir  = nil,
+    extra_files = nil,
+    last_source = "none",
+}
+
+local H = {}
+
+function H.trim(s)
+    if type(s) ~= "string" then return "" end
+    local clean = s:gsub(";.*$", "")
+    return clean:match("^%s*(.-)%s*$") or ""
+end
+
+function H.split_csv(s)
+    local out = {}
+    if type(s) ~= "string" or s == "" then return out end
+    for item in s:gmatch("[^,]+") do
+        local t = item:match("^%s*(.-)%s*$")
+        if t and t ~= "" then
+            out[#out + 1] = t
+        end
+    end
+    return out
+end
+
+function H.parse_val(v)
+    if type(v) ~= "string" then return v end
+    local t = H.trim(v)
+    if t == "true" then return true end
+    if t == "false" then return false end
+    local n = tonumber(t)
+    if n ~= nil then return n end
+    return t
+end
+
+function H.parse_ltx_text(text)
+    local secs = {}
+    if type(text) ~= "string" or text == "" then return secs end
+    local cur = nil
+    for line in (text .. "\n"):gmatch("([^\r\n]*)\r?\n") do
+        local clean = H.trim(line)
+        if clean ~= "" then
+            local sec = clean:match("^%[([^%]]+)%]$")
+            if sec then
+                cur = sec:match("^%s*(.-)%s*$")
+                if not secs[cur] then secs[cur] = {} end
+            elseif cur then
+                local k, v = clean:match("^([^=]+)=(.*)$")
+                if k then
+                    k = k:match("^%s*(.-)%s*$")
+                    if k ~= "" then
+                        secs[cur][k] = H.trim(v)
+                    end
+                end
+            end
+        end
+    end
+    return secs
+end
+
+function H.read_file_text(path)
+    if type(path) ~= "string" or path == "" then return nil end
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local txt = f:read("*a")
+    f:close()
+    return txt
+end
+
+function H.read_ini_sections(rel_path)
+    -- 1. Try X-Ray VFS ini_file (works inside .db archives and MO2 VFS)
+    local ini_ctor_t = type(_G.ini_file)
+    if S.custom_dir == nil and (ini_ctor_t == "function" or ini_ctor_t == "userdata") then
+        local ok_i, ini = pcall(_G.ini_file, rel_path)
+        if ok_i and ini and type(ini.section_exist) == "function" and type(ini.line_count) == "function" and type(ini.r_line) == "function" then
+            local secs = {}
+            local probe_secs = { "profiles", "profile_meta" }
+            for _, sc in ipairs(CFG.screens) do
+                probe_secs[#probe_secs + 1] = "screen_" .. sc
+                for _, asp in ipairs(CFG.aspects) do
+                    probe_secs[#probe_secs + 1] = "screen_" .. sc .. "@" .. asp
+                end
+            end
+            local any = false
+            for _, sname in ipairs(probe_secs) do
+                local ok_e, ex = pcall(ini.section_exist, ini, sname)
+                if ok_e and ex then
+                    local ok_n, cnt = pcall(ini.line_count, ini, sname)
+                    cnt = ok_n and tonumber(cnt) or 0
+                    if cnt > 0 then
+                        secs[sname] = {}
+                        any = true
+                        for idx = 0, cnt - 1 do
+                            local ok_l, _, k, v = pcall(ini.r_line, ini, sname, idx, "", "")
+                            if ok_l and type(k) == "string" and k ~= "" then
+                                secs[sname][k] = H.trim(tostring(v or ""))
+                            end
+                        end
+                    end
+                end
+            end
+            if any then return secs end
+        end
+    end
+
+    -- 2. Try physical path (custom test dir or getFS():update_path("$game_config$", rel_path))
+    local path = nil
+    if type(S.custom_dir) == "string" and S.custom_dir ~= "" then
+        local leaf = rel_path:gsub("^gamepad[\\/]+ui_profiles[\\/]+", "")
+        path = S.custom_dir .. "\\" .. leaf
+    elseif type(_G.getFS) == "function" and type(rel_path) == "string" and rel_path ~= "" then
+        local ok_fs, fs = pcall(_G.getFS)
+        if ok_fs and fs and type(fs.update_path) == "function" then
+            local ok_p, p = pcall(fs.update_path, fs, "$game_config$", rel_path)
+            if ok_p and type(p) == "string" then path = p end
+        end
+    end
+    local txt = H.read_file_text(path)
+    if txt then
+        return H.parse_ltx_text(txt)
+    end
+    return nil
+end
+
+function H.build_profile(sections, fallback_id)
+    if type(sections) ~= "table" then return nil end
+    local meta = sections.profile_meta or {}
+    local id = tostring(meta.id or fallback_id or "")
+    if id == "" then return nil end
+
+    local prof = {
+        id       = id,
+        priority = tonumber(meta.priority) or 50,
+        title    = tostring(meta.title or id),
+        screens  = {},
+    }
+
+    for sec_name, kv in pairs(sections) do
+        local sc, asp = sec_name:match("^screen_([%w_]+)@([%w_]+)$")
+        if sc and asp then
+            prof.screens[sc] = prof.screens[sc] or { base = {}, aspects = {} }
+            local tbl = {}
+            for k, v in pairs(kv) do tbl[k] = H.parse_val(v) end
+            prof.screens[sc].aspects[asp] = tbl
+        else
+            local base_sc = sec_name:match("^screen_([%w_]+)$")
+            if base_sc then
+                prof.screens[base_sc] = prof.screens[base_sc] or { base = {}, aspects = {} }
+                for k, v in pairs(kv) do prof.screens[base_sc].base[k] = H.parse_val(v) end
+            end
+        end
+    end
+    return prof
+end
+
+function H.discover_extra_files()
+    local files = {}
+    if type(S.extra_files) == "table" then
+        for _, fn in ipairs(S.extra_files) do
+            files[#files + 1] = fn
+        end
+    end
+    if type(_G.getFS) == "function" then
+        local ok_fs, fs = pcall(_G.getFS)
+        local root_key = "$game_config$"
+        local dir_rel = CFG.dir_rel
+        if ok_fs and fs and type(fs.file_list_open) == "function"
+            and type(root_key) == "string" and root_key ~= ""
+            and type(dir_rel) == "string" and dir_rel ~= "" then
+            local raw_flag = _G.FS and _G.FS.FS_ListFiles
+            local flag = (type(raw_flag) == "number" and raw_flag == raw_flag
+                and raw_flag >= 0 and raw_flag ~= math.huge and math.floor(raw_flag) == raw_flag)
+                and raw_flag or 1
+            local ok_l, flist = pcall(fs.file_list_open, fs, root_key, dir_rel, flag)
+            if ok_l and flist and type(flist.Size) == "function" and type(flist.GetAt) == "function" then
+                local ok_s, raw_cnt = pcall(flist.Size, flist)
+                local cnt = (ok_s and type(raw_cnt) == "number" and raw_cnt == raw_cnt
+                    and raw_cnt >= 0 and raw_cnt ~= math.huge and math.floor(raw_cnt) == raw_cnt)
+                    and raw_cnt or 0
+                for i = 0, cnt - 1 do
+                    if type(i) == "number" and i == i and i >= 0 and i < cnt and math.floor(i) == i then
+                        local ok_g, raw_fn = pcall(flist.GetAt, flist, i)
+                        local fn = (ok_g and type(raw_fn) == "string") and raw_fn or ""
+                        if fn:lower():match("^gp_uiprof_[%w_]+%.ltx$") then
+                            files[#files + 1] = dir_rel .. fn
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return files
+end
+
+function H.rebuild_order()
+    local arr = {}
+    for _, prof in pairs(S.profiles) do
+        arr[#arr + 1] = prof
+    end
+    table.sort(arr, function(a, b)
+        if a.priority ~= b.priority then
+            return a.priority > b.priority
+        end
+        return a.id < b.id
+    end)
+    S.order = arr
+end
+
+function H.seed_builtin_defaults()
+    local gamma_txt = [[
+; GAYS Universal - Tier 1 Crafted Profile: G.A.M.M.A. 0.9.5 (Standard UI)
+
+[profile_meta]
+id              = gamma_095
+priority        = 200
+title           = S.T.A.L.K.E.R. G.A.M.M.A. 0.9.5 (Standard UI)
+
+[screen_inventory]
+match_class          = UIInventory
+veto_sort_count      = 10
+veto_required_node   = equipment:sorter:btn_10
+veto_forbidden_node  = equipment:cont_pockets,equipment:cont_rig
+veto_rect_node       = equipment
+veto_rect_x          = 375
+veto_rect_tol        = 18
+veto_rect_min_aspect = 1.50
+feature_nodes        = equipment:sorter:btn_10,equipment:actor_state_info:br_class_sensor
+slot_rect_mode       = plates
+equ_bg_override      = v6_aligned
+sort_icons_map       = all,weapon,outfit,ammo,arty,utility,tool,meds_consumable,food_drink,misc
+quick_med_tab        = 8
+panel_cycle_1        = actor_equ,actor_bag
+panel_cycle_2        = npc_bag,actor_equ,actor_bag
+footer_layout        = gamma_v6
+allow_wide_rail      = true
+
+[screen_inventory@4x3]
+slot_rect_mode       = plates
+equ_bg_override      = v6_aligned
+allow_wide_rail      = true
+footer_layout        = gamma_v6
+
+[screen_inventory@16x9]
+footer_layout        = gamma_v6
+
+[screen_inventory@16x10]
+footer_layout        = gamma_v6
+
+[screen_inventory@21x9]
+footer_layout        = gamma_v6
+
+[screen_inventory@32x9]
+footer_layout        = gamma_v6
+
+[screen_pda]
+match_rtti           = CUIPdaWnd
+veto_required_node   = tab:eptTaskboard
+feature_nodes        = tab:eptTaskboard
+tabs_order           = eptTasks,eptTaskboard,eptRanking,eptRelations,eptContacts,eptEncyclopedia,eptRadio,eptLogs
+dynamic_tabs         = eptNPC
+allow_paw            = true
+
+[screen_talk]
+match_rtti           = CUITalkWnd
+veto_ans_x_range     = 430,620
+feature_ans_x_range  = 460,595
+footer_anchor        = gamma_right_1008
+
+[screen_talk@4x3]
+footer_anchor        = dialog_frame_inner
+
+[screen_options]
+match_class          = UIOptions
+veto_required_node   = main:tree_3,elements:btn_list
+feature_nodes        = main:tree_3,hint_wnd
+checkbox_y_shift     = -3.26
+allow_footer_arrange = true
+use_embedded_subtabs = true
+
+[screen_workshop]
+match_class          = UIWorkshop
+veto_required_node   = dlg_state:pic_toolkit_6_b
+feature_nodes        = dlg_state:pic_toolkit_6_b,dlg_craft
+toolkit_count        = 6
+frame_tex_override   = ui_gp_workshop_tabs_background
+tabs_scale_mode      = fixed_775
+
+[screen_workshop@4x3]
+tabs_scale_mode      = proportional_frame
+
+[screen_main_menu]
+match_rtti           = CMainMenu
+feature_globals      = ui_mcm, actor_status
+strip_y              = 700
+avoid_disclaimer     = true
+
+[screen_hud]
+feature_globals      = ui_hud_dotmarks,zzz_player_injuries
+world_interact_badge = dotmarks_mod
+hide_quick_help      = false
+
+[screen_wheel]
+feature_globals        = haru_quick_action_wheel_mcm
+wheel_provider         = haru_qaw
+clean_vanilla_defaults = false
+]]
+    local vanilla_txt = [[
+; GAYS Universal - Tier 1 Crafted Profile: Vanilla Anomaly 1.5.2 / 1.5.3
+
+[profile_meta]
+id              = vanilla_anomaly_153
+priority        = 100
+title           = S.T.A.L.K.E.R. Anomaly 1.5.2 / 1.5.3 (Standard UI)
+
+[screen_inventory]
+match_class          = UIInventory
+veto_sort_count      = 8
+veto_required_node   = equipment:sorter:btn_8
+veto_forbidden_node  = equipment:sorter:btn_9,equipment:cont_pockets,equipment:cont_rig
+veto_rect_node       = equipment
+veto_rect_x          = 375
+veto_rect_tol        = 18
+veto_rect_min_aspect = 1.50
+feature_nodes        = equipment:sorter:btn_8
+feature_absent_nodes = equipment:sorter:btn_9,equipment:actor_state_info:br_class_sensor
+slot_rect_mode       = live_or_plates
+equ_bg_override      = none
+sort_icons_map       = all,weapon,outfit,ammo,arty,utility,meds_consumable,misc
+quick_med_tab        = 7
+panel_cycle_1        = actor_equ,actor_bag
+panel_cycle_2        = npc_bag,actor_equ,actor_bag
+footer_layout        = vanilla_8
+allow_wide_rail      = false
+
+[screen_inventory@4x3]
+slot_rect_mode       = live_cell_bounds
+equ_bg_override      = none
+footer_layout        = compact_3col
+veto_rect_x          = 341
+veto_rect_tol        = 16
+
+[screen_inventory@16x9]
+slot_rect_mode       = live_or_plates
+
+[screen_inventory@16x10]
+slot_rect_mode       = live_or_plates
+
+[screen_inventory@21x9]
+slot_rect_mode       = live_or_plates
+
+[screen_inventory@32x9]
+slot_rect_mode       = live_or_plates
+
+[screen_pda]
+match_rtti           = CUIPdaWnd
+veto_forbidden_node  = tab:eptTaskboard,owa_pda_classic
+feature_absent_nodes = tab:eptTaskboard
+tabs_order           = eptTasks,eptRanking,eptRelations,eptContacts,eptEncyclopedia,eptRadio,eptLogs
+dynamic_tabs         = eptNPC
+allow_paw            = false
+
+[screen_talk]
+match_rtti           = CUITalkWnd
+veto_ans_x_range     = 210,340
+feature_ans_x_range  = 230,320
+footer_anchor        = dialog_frame_inner
+
+[screen_talk@4x3]
+footer_anchor        = dialog_frame_inner
+
+[screen_options]
+match_class          = UIOptions
+veto_required_node   = main:tree_3,elements:btn_list
+feature_nodes        = main:tree_3
+feature_absent_nodes = hint_wnd
+checkbox_y_shift     = 0
+allow_footer_arrange = true
+use_embedded_subtabs = true
+
+[screen_workshop]
+match_class          = UIWorkshop
+veto_required_node   = dlg_state:pic_toolkit_5_b
+veto_forbidden_node  = dlg_state:pic_toolkit_6_b
+feature_nodes        = dlg_state:pic_toolkit_5_b
+feature_absent_nodes = dlg_state:pic_toolkit_6_b
+toolkit_count        = 5
+frame_tex_override   = none
+tabs_scale_mode      = fixed_775
+
+[screen_workshop@4x3]
+tabs_scale_mode      = proportional_frame
+
+[screen_main_menu]
+match_rtti             = CMainMenu
+feature_absent_globals = ui_mcm, actor_status, zzz_player_injuries
+strip_y                = 742
+avoid_disclaimer       = true
+
+[screen_hud]
+feature_absent_globals = ui_hud_dotmarks,zzz_player_injuries
+world_interact_badge   = native_inline_icon
+hide_quick_help        = false
+
+[screen_wheel]
+feature_absent_globals = haru_quick_action_wheel_mcm
+wheel_provider         = gp_qaw_fallback
+clean_vanilla_defaults = true
+]]
+    register_profile_text(gamma_txt, "gamma_095")
+    register_profile_text(vanilla_txt, "vanilla_anomaly_153")
+    S.last_source = "builtin"
+end
+
+function register_profile_text(ltx_text, fallback_id)
+    local secs = H.parse_ltx_text(ltx_text)
+    local prof = H.build_profile(secs, fallback_id)
+    if not prof then return nil end
+    S.profiles[prof.id] = prof
+    H.rebuild_order()
+    return prof
+end
+
+function load_all(force)
+    if S.loaded and not force then
+        return S.order
+    end
+    S.profiles = {}
+    S.order = {}
+    local loaded_cnt = 0
+
+    local idx_secs = H.read_ini_sections(CFG.index_rel)
+    if idx_secs and type(idx_secs.profiles) == "table" then
+        for pid, rel in pairs(idx_secs.profiles) do
+            local psecs = H.read_ini_sections(rel)
+            local prof = H.build_profile(psecs, pid)
+            if prof then
+                S.profiles[prof.id] = prof
+                loaded_cnt = loaded_cnt + 1
+            end
+        end
+    end
+
+    for _, rel in ipairs(H.discover_extra_files()) do
+        local psecs = H.read_ini_sections(rel)
+        local fallback = rel:match("([%w_]+)%.ltx$")
+        local prof = H.build_profile(psecs, fallback)
+        if prof then
+            S.profiles[prof.id] = prof
+            loaded_cnt = loaded_cnt + 1
+        end
+    end
+
+    if loaded_cnt == 0 then
+        H.seed_builtin_defaults()
+    else
+        S.last_source = "vfs"
+        H.rebuild_order()
+    end
+
+    S.loaded = true
+    return S.order
+end
+
+function aspect_key_from_ratio(ratio)
+    local r = tonumber(ratio) or (16.0 / 9.0)
+    if r <= 1.38 then return "4x3" end
+    if r <= 1.65 then return "16x10" end
+    if r <= 1.95 then return "16x9" end
+    if r <= 2.65 then return "21x9" end
+    return "32x9"
+end
+
+function get_profile(profile_id)
+    load_all(false)
+    return S.profiles[tostring(profile_id or "")]
+end
+
+function list_profiles()
+    load_all(false)
+    return S.order
+end
+
+function get_screen_spec(profile_id, screen_id, aspect_key)
+    load_all(false)
+    local prof = S.profiles[tostring(profile_id or "")]
+    if not prof then return nil end
+    local sc = prof.screens[tostring(screen_id or "")]
+    if not sc then return nil end
+    local out = {}
+    for k, v in pairs(sc.base) do out[k] = v end
+    local asp = aspect_key and sc.aspects[aspect_key]
+    if asp then
+        for k, v in pairs(asp) do out[k] = v end
+    end
+    return out
+end
+
+function split_csv(s)
+    return H.split_csv(s)
+end
+
+function set_config_dir_for_test(dir_path, extra_files)
+    S.custom_dir = dir_path
+    S.extra_files = extra_files
+    S.loaded = false
+    S.profiles = {}
+    S.order = {}
+end
+
+function reset_for_test()
+    S.loaded = false
+    S.profiles = {}
+    S.order = {}
+    S.custom_dir = nil
+    S.extra_files = nil
+    S.last_source = "none"
+end

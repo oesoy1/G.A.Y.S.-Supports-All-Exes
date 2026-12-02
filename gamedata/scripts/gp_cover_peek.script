@@ -1,0 +1,796 @@
+_GP_FILE_MARKER = "GAYS_REL1_20261114"
+-- gp_cover_peek.script
+-- Pure 7-bit ASCII (100% compatible with Windows-1251 and UTF-8 without BOM).
+-- Round 2: Left/Right auto-peek from cover when holding LT (ADS) while stationary.
+-- Uses real X-Ray lateral lean offsets (0.317m stand / 0.236m crouch, disabled in deep crouch < 0.70m),
+-- 4 strict clearance rays (side gap, inner margin, final lean point, barrel clearance),
+-- floor/ceiling pitch filter, strictly 1 auto-peek per LT press, and aim-assist lean notification.
+
+local FRONT_CHECK_DIST      = 1.15   -- Fast 1-ray exit if no wall in front
+local STAND_CAM_H_MIN       = 1.25
+local DEEP_CROUCH_CAM_H_MAX = 0.70
+local STAND_S_REAL          = 0.317
+local STAND_DY_REAL         = -0.063
+local CROUCH_S_REAL         = 0.236
+local CROUCH_DY_REAL        = -0.047
+local SIDE_EXTRA_CLEAR      = 0.18
+local BARREL_DY_EXTRA       = -0.08
+local MAX_PITCH_ABS_Y       = 0.65
+local ACTIVATE_LMAG_MAX     = 0.45   -- Allow slow creeping toward cover edge while ADS (block sprint/fast strafe)
+local ACTIVATE_VEL_MAX      = 1.40   -- m/s horizontal actor speed cap for smooth approach trigger
+local HOLD_LMAG_MAX         = 0.55   -- Stay >= ACTIVATE_LMAG_MAX so slow approach holds smoothly
+local HOLD_ANCHOR_DIST      = 0.35   -- m from anchor_pos before releasing hold
+local HOLD_RETREAT_LAT      = 0.14   -- m stepped back behind cover opposite to lean side -> immediate un-peek
+local HOLD_RETREAT_BACK     = 0.25   -- m stepped backward away from cover -> immediate un-peek
+local HOLD_MAX_COS          = math.cos(math.rad(55.0))
+local PEEK_SETTLE_MS        = 380    -- Time for X-Ray smooth lean camera animation to finish before obs-ray check
+local HOLD_OBS_CONFIRM      = 2      -- Consecutive obs hits (80ms apart) after settle required to release lean
+local LT_PRESS_THRESH       = 0.35
+local LT_RELEASE_THRESH     = 0.15
+local LT_RELEASE_DEBOUNCE_MS = 100
+local ZOOM_REASSERT_WIN_MS  = 450
+local ZOOM_REASSERT_STEP_MS = 80
+local ZOOM_REASSERT_MAX_TRY = 3
+local ENEMY_SCAN_RANGE      = 50.0
+
+local state = {
+    enabled = true,
+    active_lean = 0,       -- -1 = left, 0 = none, +1 = right
+    pushed_lean = 0,
+    peek_used_this_lt = false,
+    lt_released_since_ms = nil,
+    anchor_pos = nil,
+    anchor_dir = nil,
+    anchor_right = nil,
+    anchor_cam_pos = nil,
+    last_hold_ray_ms = 0,
+    peek_start_ms = 0,
+    hold_obs_streak = 0,
+    zoom_reassert_until_ms = nil,
+    zoom_reassert_last_ms = 0,
+    zoom_reassert_tries = 0,
+    wct_suppressed_this_peek = false,
+    last_actor_pos = nil,
+    last_pos_ms = 0,
+    wct_hooked = false,
+    rp_pos = nil,
+    rp_dir = nil,
+    rp_rq = nil,
+    rp_obj = nil,
+}
+
+local function is_callable(v)
+    local t = type(v)
+    return t == "function" or t == "userdata"
+end
+
+local function call(obj, name, ...)
+    local ot = type(obj)
+    if (ot ~= "table" and ot ~= "userdata") or not is_callable(obj[name]) then return nil end
+    local ok, value = pcall(obj[name], obj, ...)
+    if ok then return value end
+    return nil
+end
+
+local function finite(n)
+    return type(n) == "number" and n == n and n > -math.huge and n < math.huge
+end
+
+local function valid_obj_id(id)
+    return type(id) == "number" and id == id and id >= 0 and id < 65535 and math.floor(id) == id
+end
+
+local function is_obj_ref(v)
+    local t = type(v)
+    return t == "userdata" or t == "table"
+end
+
+local function vec_valid(v)
+    return is_obj_ref(v) and finite(v.x) and finite(v.y) and finite(v.z)
+end
+
+local function safe_field(obj, key)
+    if obj == nil then return nil end
+    local ok, v = pcall(function() return obj[key] end)
+    if ok then return v end
+    return nil
+end
+
+local function normalize3(x, y, z)
+    if not (finite(x) and finite(y) and finite(z)) then return nil end
+    local len = math.sqrt(x * x + y * y + z * z)
+    if not finite(len) or len <= 1e-5 then return nil end
+    return x / len, y / len, z / len
+end
+
+local function notify_aim_assist_lean(d)
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" then
+        if type(ub.aim_assist_notify_lean) == "function" then
+            pcall(ub.aim_assist_notify_lean, d)
+            return
+        end
+        if type(ub.gp_aim_assist_notify_lean) == "function" then
+            pcall(ub.gp_aim_assist_notify_lean, d)
+            return
+        end
+    end
+end
+
+local function push_lean(lean_dir)
+    local d = (lean_dir < 0) and -1 or ((lean_dir > 0) and 1 or 0)
+    state.active_lean = d
+    if d == state.pushed_lean then return end
+    state.pushed_lean = d
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.set_auto_peek) == "function" then
+        pcall(ub.set_auto_peek, d)
+    end
+    notify_aim_assist_lean(d)
+end
+
+local function clear_anchor()
+    state.anchor_pos = nil
+    state.anchor_dir = nil
+    state.anchor_right = nil
+    state.anchor_cam_pos = nil
+    state.last_hold_ray_ms = 0
+    state.peek_start_ms = 0
+    state.hold_obs_streak = 0
+    state.zoom_reassert_until_ms = nil
+    state.zoom_reassert_last_ms = 0
+    state.zoom_reassert_tries = 0
+    state.wct_suppressed_this_peek = false
+end
+
+local function is_actor_weapon_zoomed(actor)
+    if actor then
+        local item = call(actor, "active_item")
+        if item then
+            local wpn = call(item, "cast_Weapon") or item
+            local z = call(wpn, "IsZoomed")
+            if type(z) == "boolean" then return z end
+        end
+    end
+    local am = rawget(_G, "axr_main")
+    if type(am) == "table" and (am.weapon_is_zoomed == true or am.binoc_is_zoomed == true) then
+        return true
+    end
+    return false
+end
+
+local function is_wct_tilted()
+    local wct = rawget(_G, "weapon_cover_tilt")
+    if type(wct) == "table" and type(wct.is_tilt_enabled) == "function" then
+        local ok, en = pcall(wct.is_tilt_enabled)
+        if ok and en == true then return true end
+    end
+    return false
+end
+
+function is_grenade_or_bolt(wpn, actor)
+    local act = actor or (_G.db and _G.db.actor)
+    if act then
+        local sl = tonumber(call(act, "active_slot"))
+        if sl == 4 or sl == 6 then
+            return true
+        end
+    end
+    if not wpn then return false end
+    if type(_G.IsGrenade) == "function" then
+        local ok_g, is_g = pcall(_G.IsGrenade, wpn)
+        if ok_g and is_g == true then return true end
+    end
+    local sec = call(wpn, "section")
+    if type(sec) == "string" and sec ~= "" then
+        local low = string.lower(sec)
+        if string.find(low, "^grenade_") or string.find(low, "^bolt") then
+            return true
+        end
+        if type(_G.SYS_GetParam) == "function" then
+            local ok_s, ini_sl = pcall(_G.SYS_GetParam, 2, sec, "slot")
+            if ok_s and (tonumber(ini_sl) == 3 or tonumber(ini_sl) == 5) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function try_reassert_scoped_ads(actor, snap, is_ads, now)
+    if not state.zoom_reassert_until_ms then return end
+    local act_item = actor and call(actor, "active_item") or nil
+    if is_grenade_or_bolt(act_item, actor) then
+        state.zoom_reassert_until_ms = nil
+        return
+    end
+    if now > state.zoom_reassert_until_ms or state.zoom_reassert_tries >= ZOOM_REASSERT_MAX_TRY then
+        state.zoom_reassert_until_ms = nil
+        return
+    end
+    local raw_lt = (snap ~= nil) and (tonumber(snap.lt) or 0.0) or 0.0
+    if raw_lt < LT_PRESS_THRESH and is_ads ~= true then
+        state.zoom_reassert_until_ms = nil
+        return
+    end
+    -- Already zoomed -> nothing to restore!
+    if is_actor_weapon_zoomed(actor) then
+        state.zoom_reassert_until_ms = nil
+        return
+    end
+    -- Wait for WCT to finish resetting tilt before re-pressing kWPN_ZOOM
+    if is_wct_tilted() then return end
+    if state.zoom_reassert_last_ms > 0 and (now - state.zoom_reassert_last_ms) < ZOOM_REASSERT_STEP_MS then
+        return
+    end
+    state.zoom_reassert_last_ms = now
+    state.zoom_reassert_tries = state.zoom_reassert_tries + 1
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.reassert_ads_zoom) == "function" then
+        pcall(ub.reassert_ads_zoom)
+        return
+    end
+    local kb = rawget(_G, "key_bindings")
+    local lvl = rawget(_G, "level")
+    if (type(kb) == "table" or type(kb) == "userdata") and kb.kWPN_ZOOM and type(lvl) == "table" and type(lvl.press_action) == "function" then
+        local dik = (type(_G.bind_to_dik) == "function") and _G.bind_to_dik(kb.kWPN_ZOOM) or nil
+        if type(dik) == "number" and dik == dik and dik ~= 0 then
+            if type(ub) == "table" and type(ub.synth_press_action) == "function" then
+                pcall(ub.synth_press_action, dik)
+            else
+                pcall(lvl.press_action, dik)
+            end
+        end
+    end
+end
+
+local function ray_api_kind()
+    if not is_callable(_G.vector) or _G.rq_target == nil or _G.rq_target.rqtBoth == nil then
+        return nil
+    end
+    if type(_G.level) == "table" and is_callable(_G.level.ray_pick) and is_callable(_G.rq_result) then
+        return "level"
+    end
+    if is_callable(_G.ray_pick) then
+        return "class"
+    end
+    return nil
+end
+
+local function is_foliage_hit(rq)
+    local raw_tr = safe_field(rq, "material_vis_transparency_factor")
+    if raw_tr == nil then return false end -- Vanilla 1.5.3: static hit is solid cover.
+    local tr = tonumber(raw_tr) or 0.0
+    local mat_name = safe_field(rq, "material_name")
+    local low = (type(mat_name) == "string") and string.lower(mat_name) or ""
+    if low ~= "" and (string.find(low, "bush", 1, true) or string.find(low, "foliage", 1, true)
+        or string.find(low, "flora", 1, true)) then
+        return true
+    end
+    local flags = tonumber(safe_field(rq, "material_flags")) or 0
+    local is_fl_transparent = (math.floor(flags / 1073741824) % 2) == 1
+    if is_fl_transparent and tr > 0.001 then
+        return true
+    end
+    return false
+end
+
+-- Returns (true, hit_dist) if a solid non-living, non-foliage obstacle blocks the ray within max_dist;
+-- returns (false, nil) otherwise.
+function ray_hits_cover(ox, oy, oz, dx, dy, dz, max_dist, actor)
+    local kind = ray_api_kind()
+    if not kind then return false, nil end
+    if not (finite(ox) and finite(oy) and finite(oz)
+        and finite(dx) and finite(dy) and finite(dz)
+        and finite(max_dist) and max_dist > 0.05) then
+        return false, nil
+    end
+    local ux, uy, uz = normalize3(dx, dy, dz)
+    if not (ux and finite(ux) and finite(uy) and finite(uz)) then return false, nil end
+
+    local ignore_obj = is_obj_ref(actor) and actor or nil
+    if ignore_obj == nil and type(_G.db) == "table" and is_obj_ref(_G.db.actor) then
+        ignore_obj = _G.db.actor
+    end
+    if kind == "level" and ignore_obj == nil then
+        return false, nil
+    end
+
+    local rqt = _G.rq_target.rqtBoth
+    if type(rqt) ~= "number" then return false, nil end
+
+    if not state.rp_pos then state.rp_pos = _G.vector() end
+    if not state.rp_dir then state.rp_dir = _G.vector() end
+    if kind == "level" and not state.rp_rq then state.rp_rq = _G.rq_result() end
+    if kind == "class" and not state.rp_obj then state.rp_obj = _G.ray_pick() end
+    if not (state.rp_pos and state.rp_dir) then return false, nil end
+
+    local traveled = 0.08
+    local sx, sy, sz = ox + ux * traveled, oy + uy * traveled, oz + uz * traveled
+    local rem = max_dist - traveled
+
+    for _ = 1, 6 do
+        if not finite(rem) or rem <= 0.05 then return false, nil end
+        if not (finite(sx) and finite(sy) and finite(sz)) then return false, nil end
+        state.rp_pos:set(sx, sy, sz)
+        state.rp_dir:set(ux, uy, uz)
+        local ok_rp, hit, rq
+        if kind == "level" then
+            rq = state.rp_rq
+            if rq == nil or ignore_obj == nil then return false, nil end
+            ok_rp, hit = pcall(_G.level.ray_pick, state.rp_pos, state.rp_dir, rem, rqt, rq, ignore_obj)
+        else
+            local rp = state.rp_obj
+            if rp == nil then return false, nil end
+            ok_rp, hit = pcall(function()
+                rp:set_position(state.rp_pos)
+                rp:set_direction(state.rp_dir)
+                rp:set_range(rem)
+                rp:set_flags(rqt)
+                if ignore_obj ~= nil then
+                    rp:set_ignore_object(ignore_obj)
+                end
+                local q = rp:query()
+                rq = rp:get_result()
+                return q
+            end)
+        end
+        if not ok_rp or not hit then return false, nil end
+        local hr = tonumber(safe_field(rq, "range"))
+        if not finite(hr) or hr < 0 then hr = rem end
+        local total_d = traveled + hr
+        local hobj = safe_field(rq, "object")
+        if hobj ~= nil then
+            local h_alive = (call(hobj, "is_custom_monster") == true)
+                or (call(hobj, "is_stalker") == true)
+                or (call(hobj, "is_monster") == true)
+            if not h_alive then
+                return true, total_d -- Non-living dynamic (door/crate/vehicle) is cover.
+            end
+            if is_obj_ref(hobj) then
+                ignore_obj = hobj
+            end
+        else
+            if not is_foliage_hit(rq) then
+                return true, total_d -- Solid static cover.
+            end
+        end
+        local step = math.max(0.06, hr + 0.04)
+        traveled = traveled + step
+        sx, sy, sz = sx + ux * step, sy + uy * step, sz + uz * step
+        rem = rem - step
+    end
+    return false, nil
+end
+
+-- Computes real X-Ray lean parameters for current posture height.
+-- Returns (s_real, dy_real) or (nil, nil) in deep crouch (cam_h < 0.70m).
+function get_lean_profile(cam_pos, act_pos)
+    local cam_h = 1.60
+    if vec_valid(cam_pos) and vec_valid(act_pos) then
+        cam_h = cam_pos.y - act_pos.y
+    end
+    if cam_h < DEEP_CROUCH_CAM_H_MAX then
+        return nil, nil
+    end
+    if cam_h >= STAND_CAM_H_MIN then
+        return STAND_S_REAL, STAND_DY_REAL
+    end
+    return CROUCH_S_REAL, CROUCH_DY_REAL
+end
+
+-- 4 strict clearance rays for a candidate lean side at real X-Ray lean shift (s_real, dy_real):
+--  1) Lateral side gap: s_real + 0.18m from cam_pos
+--  2) Inner margin forward: at s_inner = s_real - min(0.09, s_real * 0.35), y + dy_real, dist = clear_dist
+--  3) Final lean point forward: at s_real, y + dy_real, dist = clear_dist
+--  4) Weapon barrel clearance forward: at s_real, y + dy_real - 0.08, dist = clear_dist
+function check_side_peek_clear(cam_pos, cam_dir, side_x, side_y, side_z, s_real, dy_real, wall_dist, actor)
+    local clear_dist = math.max(3.8, (tonumber(wall_dist) or 0.6) + 2.5)
+    local inner_margin = math.min(0.09, s_real * 0.35)
+    local s_inner = s_real - inner_margin
+
+    -- Ray 1: lateral clearance to lean out without clipping a side wall
+    if ray_hits_cover(cam_pos.x, cam_pos.y, cam_pos.z,
+                      side_x, side_y, side_z, s_real + SIDE_EXTRA_CLEAR, actor) then
+        return false
+    end
+
+    -- Ray 2: inner margin forward clearance (prevents barely grazing corner edge)
+    local ix = cam_pos.x + side_x * s_inner
+    local iy = cam_pos.y + side_y * s_inner + dy_real
+    local iz = cam_pos.z + side_z * s_inner
+    if ray_hits_cover(ix, iy, iz, cam_dir.x, cam_dir.y, cam_dir.z, clear_dist, actor) then
+        return false
+    end
+
+    -- Ray 3: final lean camera point forward clearance
+    local fx = cam_pos.x + side_x * s_real
+    local fy = cam_pos.y + side_y * s_real + dy_real
+    local fz = cam_pos.z + side_z * s_real
+    if ray_hits_cover(fx, fy, fz, cam_dir.x, cam_dir.y, cam_dir.z, clear_dist, actor) then
+        return false
+    end
+
+    -- Ray 4: weapon barrel clearance below leaned camera
+    if ray_hits_cover(fx, fy + BARREL_DY_EXTRA, fz, cam_dir.x, cam_dir.y, cam_dir.z, clear_dist, actor) then
+        return false
+    end
+
+    return true
+end
+
+-- Kept as compatibility wrapper returning s_real if side passes all 4 strict rays, nil otherwise.
+function measure_side_edge(cam_pos, cam_dir, side_x, side_y, side_z, actor, s_real, dy_real, wall_dist)
+    local sr = s_real or STAND_S_REAL
+    local dy = dy_real or STAND_DY_REAL
+    if check_side_peek_clear(cam_pos, cam_dir, side_x, side_y, side_z, sr, dy, wall_dist, actor) then
+        return sr
+    end
+    return nil
+end
+
+local function is_enemy_candidate(obj, id, actor_id, actor)
+    if not is_obj_ref(obj) or not valid_obj_id(id) then return false end
+    if valid_obj_id(actor_id) and id == actor_id then return false end
+    -- Traders (e.g. Sidorovich / se_trader) and crows are never hostile cover-peek targets.
+    local cls_tbl = _G.clsid
+    if cls_tbl ~= nil then
+        local oc = call(obj, "clsid")
+        if cls_tbl.script_trader ~= nil and oc == cls_tbl.script_trader then
+            return false
+        end
+        if cls_tbl.crow ~= nil and oc == cls_tbl.crow then
+            return false
+        end
+    end
+    if type(_G.IsTrader) == "function" then
+        local ok_tr, is_tr = pcall(_G.IsTrader, obj)
+        if ok_tr and is_tr == true then return false end
+    end
+    local sec = call(obj, "section")
+    if type(sec) == "string" then
+        local lsec = string.lower(sec)
+        if lsec == "m_crow" or string.find(lsec, "crow", 1, true) or string.find(lsec, "hideout_cat", 1, true) then
+            return false
+        end
+    end
+    -- Check creature type BEFORE :alive() -- calling :alive() on props/lamps/boxes spams
+    -- `! [LUA] CSciptEntity [...]: cannot access class member Alive!` in X-Ray.
+    local is_stk = (call(obj, "is_stalker") == true)
+    if not is_stk and type(_G.IsStalker) == "function" then
+        local ok_s, s = pcall(_G.IsStalker, obj)
+        is_stk = ok_s and s == true
+    end
+    local is_mon = (call(obj, "is_monster") == true)
+    if not is_mon and type(_G.IsMonster) == "function" then
+        local ok_m, m = pcall(_G.IsMonster, obj)
+        is_mon = ok_m and m == true
+    end
+    local creature = is_stk or is_mon or (call(obj, "is_custom_monster") == true)
+    if not creature then return false end
+    local alive = (call(obj, "alive") == true)
+    if not alive then return false end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.is_player_companion) == "function" then
+        local ok_c, is_comp = pcall(ub.is_player_companion, obj, id)
+        if ok_c and is_comp == true then return false end
+    elseif call(obj, "has_info", "npcx_is_companion") == true then
+        return false
+    end
+    if actor ~= nil and is_callable(obj.relation) and _G.game_object ~= nil then
+        local rel = call(obj, "relation", actor)
+        if rel ~= nil then
+            if is_stk and _G.game_object.enemy ~= nil and rel ~= _G.game_object.enemy then
+                return false
+            end
+            if is_mon and _G.game_object.friend ~= nil and rel == _G.game_object.friend then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+-- Finds the side (-1 left / +1 right / 0 none) of the closest frontal enemy when centered behind a narrow pillar.
+function find_frontal_enemy_side(cam_pos, cam_dir, cam_right, actor)
+    if not (vec_valid(cam_pos) and vec_valid(cam_dir) and vec_valid(cam_right)) then
+        return 0
+    end
+    local actor_id = call(actor, "id")
+    local best_score = math.huge
+    local best_side = 0
+
+    local function inspect(obj, id)
+        if not is_obj_ref(obj) then return false end
+        if id == nil then id = call(obj, "id") end
+        if not valid_obj_id(id) then return false end
+        if rawequal(obj, actor) or not is_enemy_candidate(obj, id, actor_id, actor) then return false end
+        local pt = call(obj, "center") or call(obj, "position")
+        if not vec_valid(pt) then return false end
+        local dx, dy, dz = pt.x - cam_pos.x, pt.y - cam_pos.y, pt.z - cam_pos.z
+        local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if dist < 0.5 or dist > ENEMY_SCAN_RANGE then return false end
+        local fwd = (dx * cam_dir.x + dy * cam_dir.y + dz * cam_dir.z) / dist
+        if fwd <= 0.5 then return false end
+        local lat = dx * cam_right.x + dy * cam_right.y + dz * cam_right.z
+        local ang = math.acos(math.max(-1.0, math.min(1.0, fwd)))
+        local score = ang * 10.0 + dist * 0.05
+        if score < best_score then
+            best_score = score
+            if lat < -0.05 then best_side = -1
+            elseif lat > 0.05 then best_side = 1 end
+        end
+        return false
+    end
+
+    if type(_G.level) == "table" and is_callable(_G.level.iterate_nearest) then
+        pcall(_G.level.iterate_nearest, cam_pos, ENEMY_SCAN_RANGE, function(obj) return inspect(obj) end)
+    elseif type(_G.db) == "table" and type(_G.db.storage) == "table" then
+        for id, entry in pairs(_G.db.storage) do
+            if entry and entry.object then inspect(entry.object, id) end
+        end
+    end
+    return best_side
+end
+
+local function read_actor_horiz_speed(actor, now_ms)
+    local vel = call(actor, "get_linear_velocity")
+    if vec_valid(vel) then
+        return math.sqrt(vel.x * vel.x + vel.z * vel.z)
+    end
+    local pos = call(actor, "position")
+    if not vec_valid(pos) then return 0.0 end
+    local spd = 0.0
+    if state.last_actor_pos and now_ms > state.last_pos_ms then
+        local dt_s = (now_ms - state.last_pos_ms) * 0.001
+        if dt_s > 0.001 and dt_s < 0.5 then
+            local dx = pos.x - state.last_actor_pos.x
+            local dz = pos.z - state.last_actor_pos.z
+            spd = math.sqrt(dx * dx + dz * dz) / dt_s
+        end
+    end
+    state.last_actor_pos = { x = pos.x, y = pos.y, z = pos.z }
+    state.last_pos_ms = now_ms
+    return spd
+end
+
+function is_enabled()
+    return state.enabled == true
+end
+
+function set_enabled(flag)
+    local en = flag and true or false
+    state.enabled = en
+    if not en then
+        clear_anchor()
+        push_lean(0)
+    end
+    return state.enabled
+end
+
+function get_active_lean()
+    return state.active_lean
+end
+
+function reset()
+    clear_anchor()
+    state.peek_used_this_lt = false
+    state.lt_released_since_ms = nil
+    state.last_actor_pos = nil
+    state.last_pos_ms = 0
+    push_lean(0)
+end
+
+-- Anti-conflict with 235- Weapon Cover Tilt: suppress weapon tilt ONLY while actively peeking.
+-- WCT passes (wpn, flags); also tolerate legacy 1-arg (flags) callers safely.
+function on_weapon_before_tilt(wpn, flags)
+    local f = (type(flags) == "table") and flags or ((flags == nil and type(wpn) == "table") and wpn or nil)
+    if state.active_lean ~= 0 and f ~= nil then
+        f.enabled = false
+        state.wct_suppressed_this_peek = true
+    end
+end
+
+function install_wct_hook()
+    if state.wct_hooked then return true end
+    local wct = rawget(_G, "weapon_cover_tilt")
+    if type(wct) == "table" and type(wct.add_callback) == "function" then
+        local ok = pcall(wct.add_callback, "actor_on_weapon_before_tilt", on_weapon_before_tilt)
+        if ok then
+            state.wct_hooked = true
+            return true
+        end
+    end
+    return false
+end
+
+function tick(snap, is_ads, now_ms)
+    if not state.wct_hooked then install_wct_hook() end
+
+    local now = tonumber(now_ms) or 0
+    local world_gp = snap ~= nil and snap.world_active == 1 and snap.active_source == 1
+    local raw_lt = (snap ~= nil) and (tonumber(snap.lt) or 0.0) or 0.0
+    local lt_ads = is_ads == true or (snap ~= nil and raw_lt >= LT_PRESS_THRESH and (snap.is_ads == 1 or is_ads ~= false))
+    -- Debounced LT release gate: ignore brief trigger jitter dips while held,
+    -- and only re-arm peek_used_this_lt after LT has been genuinely released >= 100ms.
+    local genuinely_released = (not lt_ads) and (raw_lt < LT_RELEASE_THRESH)
+    if genuinely_released then
+        if state.lt_released_since_ms == nil or now < state.lt_released_since_ms then
+            state.lt_released_since_ms = now
+        end
+        if (now - state.lt_released_since_ms) >= LT_RELEASE_DEBOUNCE_MS then
+            state.peek_used_this_lt = false
+        end
+    elseif lt_ads then
+        state.lt_released_since_ms = nil
+    end
+    if not state.enabled or not world_gp or not lt_ads then
+        clear_anchor()
+        push_lean(0)
+        return 0
+    end
+
+    local actor = _G.db and _G.db.actor
+    if not actor or (is_callable(actor.alive) and call(actor, "alive") ~= true) or not _G.device then
+        clear_anchor()
+        push_lean(0)
+        return 0
+    end
+
+    -- Never auto-peek or re-assert kWPN_ZOOM while holding a grenade (slot 4) or bolt (slot 6):
+    -- LT on a grenade/bolt triggers weak/charged throw and re-pressing kWPN_ZOOM throws it immediately.
+    local active_item = call(actor, "active_item")
+    if is_grenade_or_bolt(active_item, actor) then
+        clear_anchor()
+        push_lean(0)
+        return 0
+    end
+
+    local ok_dev, dev = pcall(_G.device)
+    if not ok_dev or not dev or not (vec_valid(dev.cam_pos) and vec_valid(dev.cam_dir) and vec_valid(dev.cam_right)) then
+        clear_anchor()
+        push_lean(0)
+        return 0
+    end
+
+    local lx = tonumber(snap.lx) or 0.0
+    local ly = tonumber(snap.ly) or 0.0
+    local lmag = math.sqrt(lx * lx + ly * ly)
+    local act_pos = call(actor, "position")
+    local ref_pos = vec_valid(act_pos) and act_pos or dev.cam_pos
+    local speed = read_actor_horiz_speed(actor, now)
+
+    -- Anti ping-pong hysteresis: keep current peek stable while inside anchor constraints,
+    -- but immediately un-peek when stepping back behind cover or sightline becomes obstructed again.
+    if state.active_lean ~= 0 and state.anchor_pos and state.anchor_dir then
+        local dx = ref_pos.x - state.anchor_pos.x
+        local dz = ref_pos.z - state.anchor_pos.z
+        local moved = math.sqrt(dx * dx + dz * dz)
+        local cx, cy, cz = normalize3(dev.cam_dir.x, dev.cam_dir.y, dev.cam_dir.z)
+        local cos_ang = cx and (cx * state.anchor_dir.x + cy * state.anchor_dir.y + cz * state.anchor_dir.z) or 0.0
+        local s_now = get_lean_profile(dev.cam_pos, act_pos)
+        local retreated = false
+        if state.anchor_right then
+            local peek_lat = (dx * state.anchor_right.x + dz * state.anchor_right.z) * state.active_lean
+            if peek_lat <= -HOLD_RETREAT_LAT then
+                retreated = true
+            end
+        end
+        if not retreated then
+            local back_fwd = dx * state.anchor_dir.x + dz * state.anchor_dir.z
+            if back_fwd <= -HOLD_RETREAT_BACK then
+                retreated = true
+            end
+        end
+        -- Check if leaned camera sightline became obstructed again while player moved/shifted camera
+        if not retreated and state.anchor_cam_pos then
+            local settling = state.peek_start_ms > 0 and now >= state.peek_start_ms and (now - state.peek_start_ms) < PEEK_SETTLE_MS
+            if not settling then
+                local cdx = dev.cam_pos.x - state.anchor_cam_pos.x
+                local cdy = dev.cam_pos.y - state.anchor_cam_pos.y
+                local cdz = dev.cam_pos.z - state.anchor_cam_pos.z
+                local cam_moved_sq = cdx * cdx + cdy * cdy + cdz * cdz
+                if cam_moved_sq > 0.0025 and (state.last_hold_ray_ms == 0 or now < state.last_hold_ray_ms or (now - state.last_hold_ray_ms) >= 80) then
+                    state.last_hold_ray_ms = now
+                    local obs = ray_hits_cover(
+                        dev.cam_pos.x, dev.cam_pos.y, dev.cam_pos.z,
+                        dev.cam_dir.x, dev.cam_dir.y, dev.cam_dir.z, FRONT_CHECK_DIST, actor)
+                    if obs then
+                        state.hold_obs_streak = state.hold_obs_streak + 1
+                        if state.hold_obs_streak >= HOLD_OBS_CONFIRM then
+                            retreated = true
+                        end
+                    else
+                        state.hold_obs_streak = 0
+                    end
+                end
+            end
+        end
+        if (not retreated) and s_now ~= nil and lmag < HOLD_LMAG_MAX and moved <= HOLD_ANCHOR_DIST and cos_ang >= HOLD_MAX_COS then
+            try_reassert_scoped_ads(actor, snap, is_ads, now)
+            return state.active_lean
+        end
+        clear_anchor()
+        push_lean(0)
+        return 0
+    end
+
+    -- Strictly 1 auto-peek per LT press (no re-trigger until LT released & pressed again).
+    if state.peek_used_this_lt then
+        return 0
+    end
+
+    -- Pitch filter: disable auto-peek when looking sharply down at floor or up at ceiling.
+    local ux, uy, uz = normalize3(dev.cam_dir.x, dev.cam_dir.y, dev.cam_dir.z)
+    if not ux or math.abs(uy) > MAX_PITCH_ABS_Y then
+        return 0
+    end
+
+    -- Posture profile: disable in deep crouch (cam_h < 0.70m).
+    local s_real, dy_real = get_lean_profile(dev.cam_pos, act_pos)
+    if not s_real then
+        return 0
+    end
+
+    -- Activation gate: allow smooth creeping toward cover while ADS, block sprint/fast strafing.
+    if lmag >= ACTIVATE_LMAG_MAX or speed >= ACTIVATE_VEL_MAX then
+        return 0
+    end
+
+    -- Fast 1-ray exit if nothing blocks the front within 1.15 m.
+    local front_hit, wall_dist = ray_hits_cover(
+        dev.cam_pos.x, dev.cam_pos.y, dev.cam_pos.z,
+        dev.cam_dir.x, dev.cam_dir.y, dev.cam_dir.z, FRONT_CHECK_DIST, actor)
+    if not front_hit then
+        return 0
+    end
+
+    -- Probe left and right with 4 strict clearance rays at real X-Ray lean shifts.
+    local rx, _, rz = normalize3(dev.cam_right.x, 0.0, dev.cam_right.z)
+    if not rx then return 0 end
+    local left_ok  = (measure_side_edge(dev.cam_pos, dev.cam_dir, -rx, 0.0, -rz, actor, s_real, dy_real, wall_dist) ~= nil)
+    local right_ok = (measure_side_edge(dev.cam_pos, dev.cam_dir,  rx, 0.0,  rz, actor, s_real, dy_real, wall_dist) ~= nil)
+
+    local chosen = 0
+    if left_ok and not right_ok then
+        chosen = -1
+    elseif right_ok and not left_ok then
+        chosen = 1
+    elseif left_ok and right_ok then
+        -- Narrow pillar/tree (both sides open): prefer frontal enemy side, then stick turn, else right.
+        local enemy_side = find_frontal_enemy_side(dev.cam_pos, dev.cam_dir, dev.cam_right, actor)
+        if enemy_side ~= 0 then
+            chosen = enemy_side
+        else
+            local stick_rx = tonumber(snap.rx) or 0.0
+            if stick_rx < -0.05 then chosen = -1
+            elseif stick_rx > 0.05 then chosen = 1
+            else chosen = 1 end
+        end
+    end
+
+    if chosen ~= 0 then
+        state.peek_used_this_lt = true
+        state.anchor_pos = { x = ref_pos.x, y = ref_pos.y, z = ref_pos.z }
+        state.anchor_dir = { x = ux, y = uy, z = uz }
+        state.anchor_right = { x = rx, z = rz }
+        state.anchor_cam_pos = { x = dev.cam_pos.x, y = dev.cam_pos.y, z = dev.cam_pos.z }
+        state.last_hold_ray_ms = 0
+        state.peek_start_ms = now
+        state.hold_obs_streak = 0
+        state.zoom_reassert_until_ms = now + ZOOM_REASSERT_WIN_MS
+        state.zoom_reassert_last_ms = 0
+        state.zoom_reassert_tries = 0
+        state.wct_suppressed_this_peek = false
+        push_lean(chosen)
+        try_reassert_scoped_ads(actor, snap, is_ads, now)
+    end
+    return chosen
+end
+
+function on_game_start()
+    install_wct_hook()
+    if type(_G.RegisterScriptCallback) == "function" then
+        pcall(_G.RegisterScriptCallback, "actor_on_before_death", reset)
+    end
+end

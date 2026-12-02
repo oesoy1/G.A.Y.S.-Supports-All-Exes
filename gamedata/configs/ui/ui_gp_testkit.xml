@@ -1,0 +1,16 @@
+<w>
+    <!-- T0.2: own template for the gp_testkit question window (sizes match gp_testkit.script; the button frame stretches to its width) -->
+    <background x="0" y="0" width="600" height="480" stretch="1">
+        <texture>ui_inGame2_hint_wnd_main_window</texture>
+    </background>
+
+    <btn_opt x="0" y="0" width="480" height="36" check_mode="0" stretch="1">
+        <text font="letterica18"/>
+        <texture>ui_button_ordinary</texture>
+    </btn_opt>
+
+    <btn_abort x="0" y="0" width="240" height="36" check_mode="0" stretch="1">
+        <text font="letterica18"/>
+        <texture>ui_button_ordinary</texture>
+    </btn_abort>
+</w>

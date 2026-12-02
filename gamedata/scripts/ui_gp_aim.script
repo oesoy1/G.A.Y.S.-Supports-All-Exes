@@ -44,6 +44,9 @@ local FALLBACK_EN = {
 	ui_gp_aim_fric               = "Target Slowdown (Friction)",
 	ui_gp_aim_mag                = "ADS Aim Pull",
 	ui_gp_aim_scope              = "Disable in Scopes & 3D Optics",
+	ui_gp_aim_micro_tracking     = "Micro-tracking",
+	ui_gp_aim_easy_aim_recoil    = "Easy shooting (-15%)",
+	ui_gp_aim_easy_aim_recoil_desc = "Reduces recoil by 15% when aiming with a gamepad. Mouse and keyboard keep normal recoil.",
 	ui_gp_aim_curve_lin          = "Linear",
 	ui_gp_aim_curve_exp          = "Smooth",
 	ui_gp_aim_curve_s            = "S-Curve",
@@ -73,15 +76,22 @@ local function tr(id)
 	return FALLBACK_EN[id] or id
 end
 
+local function is_finite_num(v)
+	return type(v) == "number" and v == v and math.abs(v) < math.huge
+end
+
 local function clamp(v, lo, hi)
-	v = tonumber(v) or lo
+	v = tonumber(v)
+	if not is_finite_num(v) then return lo end
 	if v < lo then return lo end
 	if v > hi then return hi end
 	return v
 end
 
 local function round_int(v)
-	return math.floor((tonumber(v) or 0) + 0.5)
+	local n = tonumber(v)
+	if not is_finite_num(n) then return 0 end
+	return math.floor(n + 0.5)
 end
 
 local function exec_cmd(cmd)
@@ -98,19 +108,6 @@ local function exec_cmd(cmd)
 		if ok_x then return true end
 	end
 	return false
-end
-
-local function get_con_float(name, def)
-	if type(_G.get_console) == "function" then
-		local ok_c, con = pcall(_G.get_console)
-		if ok_c and con and type(con.get_float) == "function" then
-			local ok_f, v = pcall(con.get_float, con, name)
-			if ok_f and type(v) == "number" then
-				return v
-			end
-		end
-	end
-	return def
 end
 
 local function get_con_token(name, def)
@@ -176,6 +173,10 @@ function parse_right_stick_from_ltx(ltx_text)
 		ads_sens_mult       = 0.70,
 		turn_accel          = 0.30,
 		disable_aa_on_scope = true,
+		cover_peek          = true,
+		dark_filter         = false,
+		micro_tracking      = false,
+		easy_aim_recoil     = false,
 	}
 	if type(ltx_text) ~= "string" or ltx_text == "" then
 		return res
@@ -195,25 +196,35 @@ function parse_right_stick_from_ltx(ltx_text)
 					v = string.lower(string.match(v, "^%s*(.-)%s*$") or "")
 					if k == "omega_horz" then
 						local n = tonumber(v)
-						if n then res.omega_horz = clamp(n, OMEGA_MIN, OMEGA_MAX) end
+						if is_finite_num(n) then res.omega_horz = clamp(n, OMEGA_MIN, OMEGA_MAX) end
 					elseif k == "omega_vert" then
 						local n = tonumber(v)
-						if n then res.omega_vert = clamp(n, OMEGA_MIN, OMEGA_MAX) end
+						if is_finite_num(n) then res.omega_vert = clamp(n, OMEGA_MIN, OMEGA_MAX) end
 					elseif k == "ads_sens_mult" then
 						local n = tonumber(v)
-						if n then res.ads_sens_mult = clamp(n, 0.10, 1.50) end
+						if is_finite_num(n) then res.ads_sens_mult = clamp(n, 0.10, 1.50) end
 					elseif k == "turn_accel" then
 						local n = tonumber(v)
-						if n then res.turn_accel = clamp(n, 0.00, 1.00) end
+						if is_finite_num(n) then res.turn_accel = clamp(n, 0.00, 1.00) end
 					elseif k == "disable_aa_on_scope" then
 						res.disable_aa_on_scope = not (v == "0" or v == "false" or v == "off")
+					elseif k == "cover_peek" or k == "gp_cover_peek" then
+						res.cover_peek = not (v == "0" or v == "false" or v == "off")
+					elseif k == "dark_filter" or k == "aa_dark_filter" or k == "gp_aa_dark_filter" then
+						res.dark_filter = (v == "1" or v == "true" or v == "on")
+					elseif k == "micro_tracking" or k == "aa_micro_tracking" or k == "gp_aa_micro_tracking" then
+						res.micro_tracking = (v == "1" or v == "true" or v == "on")
+					elseif k == "aa_level" or k == "gp_aa_level" then
+						res.aa_level = v
 					elseif cur_sec == "right_stick" then
-						if k == "deadzone" then
+						if k == "easy_aim_recoil" then
+							res.easy_aim_recoil = (v == "1" or v == "true" or v == "on")
+						elseif k == "deadzone" then
 							local n = tonumber(v)
-							if n then res.deadzone = clamp(n, 0.0, 0.30) end
+							if is_finite_num(n) then res.deadzone = clamp(n, 0.0, 0.30) end
 						elseif k == "saturation" then
 							local n = tonumber(v)
-							if n then res.saturation = clamp(n, 0.70, 1.00) end
+							if is_finite_num(n) then res.saturation = clamp(n, 0.70, 1.00) end
 						elseif k == "curve" then
 							if v == "power" or v == "1" then
 								res.curve = "power"
@@ -226,10 +237,10 @@ function parse_right_stick_from_ltx(ltx_text)
 							end
 						elseif k == "gamma" then
 							local n = tonumber(v)
-							if n then res.gamma = clamp(n, 0.5, 4.0) end
+							if is_finite_num(n) then res.gamma = clamp(n, 0.5, 4.0) end
 						elseif k == "s_exponent" then
 							local n = tonumber(v)
-							if n then res.s_exponent = clamp(n, 0.5, 4.0) end
+							if is_finite_num(n) then res.s_exponent = clamp(n, 0.5, 4.0) end
 						elseif k == "invert_x" then
 							res.invert_x = (v == "1" or v == "true" or v == "on")
 						elseif k == "invert_y" then
@@ -318,18 +329,6 @@ local PARAMETER_SPECS = {
 		storage = "appdata\\user.ltx (gp_aa_level)",
 	},
 	{
-		id = "fric", group = "aa", kind = "slider", supported = true,
-		label_id = "ui_gp_aim_fric", min = 0, max = 100, step = 5, unit = "%",
-		engine_param = "gpaa::g_partSlowdown (gp_aa_slowdown 0.00..1.00)",
-		storage = "appdata\\user.ltx (gp_aa_slowdown)",
-	},
-	{
-		id = "mag", group = "aa", kind = "slider", supported = true,
-		label_id = "ui_gp_aim_mag", min = 0, max = 100, step = 5, unit = "%",
-		engine_param = "gpaa::g_partRotational + g_partTracking + g_partAdsPull (gp_aa_rotational/tracking/ads_pull 0..1)",
-		storage = "appdata\\user.ltx (gp_aa_rotational, gp_aa_tracking, gp_aa_ads_pull)",
-	},
-	{
 		id = "scope", group = "aa", kind = "segment", supported = true,
 		label_id = "ui_gp_aim_scope",
 		options = {
@@ -339,6 +338,46 @@ local PARAMETER_SPECS = {
 		engine_param = "gpaa::g_disableOnScope + CalibrationProfile.disable_aa_on_scope (gp_aa_disable_on_scope 0|1)",
 		storage = "appdata\\gamepad\\profile.ltx [right_stick] disable_aa_on_scope + appdata\\user.ltx (gp_aa_disable_on_scope)",
 	},
+	{
+		id = "cover_peek", group = "aa", kind = "segment", supported = true,
+		label_id = "ui_gp_aim_cover_peek",
+		options = {
+			{ val = false, label_id = "ui_gp_aim_off" },
+			{ val = true,  label_id = "ui_gp_aim_on" },
+		},
+		engine_param = "gp_cover_peek.enabled (gp_cover_peek 0|1)",
+		storage = "appdata\\gamepad\\profile.ltx [right_stick] cover_peek",
+	},
+	{
+		id = "dark_filter", group = "aa", kind = "segment", supported = true,
+		label_id = "ui_gp_aim_dark_filter",
+		options = {
+			{ val = false, label_id = "ui_gp_aim_off" },
+			{ val = true,  label_id = "ui_gp_aim_on" },
+		},
+		engine_param = "gpaa::State.dark_filter (gp_aa_dark_filter 0|1)",
+		storage = "appdata\\gamepad\\profile.ltx [right_stick] dark_filter",
+	},
+	{
+		id = "micro_tracking", group = "aa", kind = "segment", supported = true,
+		label_id = "ui_gp_aim_micro_tracking",
+		options = {
+			{ val = false, label_id = "ui_gp_aim_off" },
+			{ val = true,  label_id = "ui_gp_aim_on" },
+		},
+		engine_param = "gpaa::State.micro_tracking (gp_aa_micro_tracking 0|1)",
+		storage = "appdata\\gamepad\\profile.ltx [right_stick] micro_tracking",
+	},
+	{
+		id = "easy_aim_recoil", group = "aa", kind = "segment", supported = true,
+		label_id = "ui_gp_aim_easy_aim_recoil", desc_id = "ui_gp_aim_easy_aim_recoil_desc",
+		options = {
+			{ val = false, label_id = "ui_gp_aim_off" },
+			{ val = true,  label_id = "ui_gp_aim_on" },
+		},
+		engine_param = "gp_calib set right_stick easy_aim_recoil 0|1",
+		storage = "appdata\\gamepad\\profile.ltx [right_stick] easy_aim_recoil",
+	},
 }
 
 function get_parameter_specs()
@@ -347,12 +386,10 @@ end
 
 -- Пресеты помощи в прицеливании из макета controller-remap-xbox.html:181
 local ASSIST_PRESETS = {
-	off  = { engine_token = "off",    fric = 0,  mag = 0  },
-	-- FIX-LIVE2 п.2 (2026-11-16): значения пресетов теперь в профилях движка (Слабая/Средняя/Сильная),
-	-- пресет ставит ползунки на 100% (полная сила профиля), ползунки дальше только ослабляют.
-	low  = { engine_token = "smooth", fric = 100, mag = 100 },
-	mid  = { engine_token = "medium", fric = 100, mag = 100 },
-	high = { engine_token = "strong", fric = 100, mag = 100 },
+	off  = { engine_token = "off",    mult = 0.0, aa_level = "0" },
+	low  = { engine_token = "smooth", mult = 1.0, aa_level = "1" },
+	mid  = { engine_token = "medium", mult = 1.0, aa_level = "2" },
+	high = { engine_token = "strong", mult = 1.0, aa_level = "3" },
 }
 
 -- Дефолтное состояние вкладки «Прицеливание» (совпадает с дефолтами движка и макета)
@@ -366,10 +403,12 @@ function get_default_aim_state()
 		inv    = false,  -- invert_y = false
 		dzi    = 15,     -- deadzone = 0.15 (15%)
 		dzo    = 95,     -- saturation = 0.95 (95%)
-		assist = "mid",  -- gp_aa_level = medium (D44)
-		fric   = 100,    -- gp_aa_slowdown = 1.0 (100% от профиля уровня)
-		mag    = 100,    -- gp_aa_rotational / tracking / ads_pull = 1.0
-		scope  = true,   -- неактивно (K6b)
+		assist      = "mid",  -- gp_aa_level = medium (D44)
+		scope       = true,   -- отключать в оптике и 3D-прицелах
+		cover_peek     = true,   -- автовыглядывание из укрытия (Вкл по умолчанию)
+		dark_filter    = false,  -- не наводиться в темноте (Выкл по умолчанию)
+		easy_aim_recoil = false,
+		micro_tracking = false,  -- микродоводка в прицеле (Выкл по умолчанию)
 	}
 end
 
@@ -392,7 +431,11 @@ function load_aim_state_from_engine(custom_ltx_text)
 		st.sy    = omega_to_ui(rs.omega_vert)
 		st.ads   = clamp(round_int((rs.ads_sens_mult or 0.70) * 100), 10, 150)
 		st.acc   = clamp(round_int((rs.turn_accel or 0.30) * 100), 0, 100)
-		st.scope = (rs.disable_aa_on_scope ~= false)
+		st.scope       = (rs.disable_aa_on_scope ~= false)
+		st.cover_peek     = (rs.cover_peek ~= false)
+		st.dark_filter    = (rs.dark_filter == true)
+		st.micro_tracking = (rs.micro_tracking == true)
+		st.easy_aim_recoil = rs.easy_aim_recoil
 		st.dzi   = clamp(round_int(rs.deadzone * 100), 0, 30)
 		st.dzo   = clamp(round_int(rs.saturation * 100), 70, 100)
 		if rs.curve == "power" then
@@ -412,29 +455,52 @@ function load_aim_state_from_engine(custom_ltx_text)
 		st.scope = true
 	end
 
-	local aa_tok = string.lower(get_con_token("gp_aa_level", "medium"))
+	local peek_tok = string.lower(get_con_token("gp_cover_peek", ""))
+	if peek_tok == "0" or peek_tok == "off" or peek_tok == "false" then
+		st.cover_peek = false
+	elseif peek_tok == "1" or peek_tok == "on" or peek_tok == "true" then
+		st.cover_peek = true
+	end
+
+	local dark_tok = string.lower(get_con_token("gp_aa_dark_filter", ""))
+	if dark_tok == "0" or dark_tok == "off" or dark_tok == "false" then
+		st.dark_filter = false
+	elseif dark_tok == "1" or dark_tok == "on" or dark_tok == "true" then
+		st.dark_filter = true
+	end
+
+	local mt_tok = string.lower(get_con_token("gp_aa_micro_tracking", ""))
+	if mt_tok == "0" or mt_tok == "off" or mt_tok == "false" then
+		st.micro_tracking = false
+	elseif mt_tok == "1" or mt_tok == "on" or mt_tok == "true" then
+		st.micro_tracking = true
+	end
+
+	local aa_tok = string.lower(get_con_token("gp_aa_level", ""))
+	if aa_tok == "" then
+		local ub = rawget(_G, "gp_universal_bridge")
+		if type(ub) == "table" and type(ub.profile_get_value) == "function" then
+			local ok_a, pv_a = pcall(ub.profile_get_value, "right_stick", "aa_level")
+			if ok_a and type(pv_a) == "string" and pv_a ~= "" then
+				aa_tok = string.lower(pv_a)
+			end
+		end
+		if aa_tok == "" and type(ltx_text) == "string" and ltx_text ~= "" then
+			local rs_aa = parse_right_stick_from_ltx(ltx_text)
+			if type(rs_aa.aa_level) == "string" and rs_aa.aa_level ~= "" then
+				aa_tok = string.lower(rs_aa.aa_level)
+			end
+		end
+	end
+	if aa_tok == "" then aa_tok = "medium" end
 	if aa_tok == "off" or aa_tok == "0" then
 		st.assist = "off"
-	elseif aa_tok == "smooth" or aa_tok == "1" then
+	elseif aa_tok == "smooth" or aa_tok == "low" or aa_tok == "weak" or aa_tok == "1" then
 		st.assist = "low"
-	elseif aa_tok == "strong" or aa_tok == "super" or aa_tok == "full_auto" or aa_tok == "3" or aa_tok == "4" or aa_tok == "5" then
+	elseif aa_tok == "strong" or aa_tok == "high" or aa_tok == "super" or aa_tok == "full_auto" or aa_tok == "3" or aa_tok == "4" or aa_tok == "5" then
 		st.assist = "high"
 	else
 		st.assist = "mid"
-	end
-
-	local slow = get_con_float("gp_aa_slowdown", 1.0)
-	local pull = get_con_float("gp_aa_ads_pull", 1.0)
-	-- Если консоль в тестовой среде возвращает 0.0 при неинициализированных переменных, проверяем наличие в console_vars
-	if type(_G.get_console) == "function" then
-		local ok_c, con = pcall(_G.get_console)
-		if ok_c and con then
-			local tok_raw = con.get_token and con:get_token("gp_aa_level") or ""
-			if tok_raw ~= "" or slow > 0 or pull > 0 then
-				st.fric = clamp(round_int(slow * 100), 0, 100)
-				st.mag  = clamp(round_int(pull * 100), 0, 100)
-			end
-		end
 	end
 
 	return st
@@ -482,21 +548,50 @@ function eval_stick_preview(st, raw_x, raw_y)
 	return nx * out_mag, ny * out_mag, clamped_mag, out_mag
 end
 
--- Применение одного изменённого параметра в движок (gp_calib set ... сохраняет сразу в profile.ltx; gp_aa_* — в консоль)
+function calib_set(section, key, val_str)
+	local sec = tostring(section or "right_stick")
+	local k = tostring(key or "")
+	local v = tostring(val_str or "")
+	local ub = rawget(_G, "gp_universal_bridge")
+	local bridge_ok = false
+	if type(ub) == "table" and type(ub.calib_set_param) == "function" then
+		local ok_b, res_b = pcall(ub.calib_set_param, sec, k, v)
+		if ok_b and res_b ~= false then
+			bridge_ok = true
+		end
+	end
+	local cmd_ok = exec_cmd(string.format("gp_calib set %s %s %s", sec, k, v))
+	return cmd_ok or bridge_ok
+end
+
+function save_calib()
+	local ub = rawget(_G, "gp_universal_bridge")
+	local bridge_ok = false
+	if type(ub) == "table" and type(ub.calib_save) == "function" then
+		local ok_s, res_s = pcall(ub.calib_save)
+		if ok_s and res_s ~= false then
+			bridge_ok = true
+		end
+	end
+	local cmd_ok = exec_cmd("gp_calib save")
+	return cmd_ok or bridge_ok
+end
+
+-- Применение одного изменённого параметра в движок (gp_universal_bridge.calib_set_param / gp_calib set ... + gp_calib save)
 function apply_param_to_engine(state, param_id)
 	if type(state) ~= "table" then return false end
 	if param_id == "sx" then
 		local w = ui_to_omega(state.sx)
-		return exec_cmd(string.format("gp_calib set right_stick omega_horz %.4f", w))
+		return calib_set("right_stick", "omega_horz", string.format("%.4f", w))
 	elseif param_id == "sy" then
 		local w = ui_to_omega(state.sy)
-		return exec_cmd(string.format("gp_calib set right_stick omega_vert %.4f", w))
+		return calib_set("right_stick", "omega_vert", string.format("%.4f", w))
 	elseif param_id == "ads" then
 		local m = clamp((tonumber(state.ads) or 70) / 100.0, 0.10, 1.50)
-		return exec_cmd(string.format("gp_calib set right_stick ads_sens_mult %.4f", m))
+		return calib_set("right_stick", "ads_sens_mult", string.format("%.4f", m))
 	elseif param_id == "acc" then
 		local a = clamp((tonumber(state.acc) or 30) / 100.0, 0.00, 1.00)
-		return exec_cmd(string.format("gp_calib set right_stick turn_accel %.4f", a))
+		return calib_set("right_stick", "turn_accel", string.format("%.4f", a))
 	elseif param_id == "curve" then
 		local cname = "linear"
 		if state.curve == "exp" then
@@ -504,45 +599,50 @@ function apply_param_to_engine(state, param_id)
 		elseif state.curve == "s" then
 			cname = "scurve"
 		end
-		local ok = exec_cmd("gp_calib set right_stick curve " .. cname)
+		local ok = calib_set("right_stick", "curve", cname)
 		if state.curve == "exp" then
-			exec_cmd("gp_calib set right_stick gamma 2.0000")
+			calib_set("right_stick", "gamma", "2.0000")
 		elseif state.curve == "s" then
-			exec_cmd("gp_calib set right_stick s_exponent 2.0000")
+			calib_set("right_stick", "s_exponent", "2.0000")
 		end
 		return ok
 	elseif param_id == "inv" then
 		local v = state.inv and 1 or 0
-		return exec_cmd(string.format("gp_calib set right_stick invert_y %d", v))
+		return calib_set("right_stick", "invert_y", string.format("%d", v))
 	elseif param_id == "dzi" then
 		local dz = clamp((tonumber(state.dzi) or 15) / 100.0, 0.0, 0.30)
-		return exec_cmd(string.format("gp_calib set right_stick deadzone %.4f", dz))
+		return calib_set("right_stick", "deadzone", string.format("%.4f", dz))
 	elseif param_id == "dzo" then
 		local sat = clamp((tonumber(state.dzo) or 95) / 100.0, 0.70, 1.00)
-		return exec_cmd(string.format("gp_calib set right_stick saturation %.4f", sat))
+		return calib_set("right_stick", "saturation", string.format("%.4f", sat))
 	elseif param_id == "assist" then
 		local preset = ASSIST_PRESETS[state.assist] or ASSIST_PRESETS.mid
-		state.fric = preset.fric
-		state.mag  = preset.mag
+		local m = preset.mult or 1.0
 		exec_cmd("gp_aa_level " .. preset.engine_token)
-		exec_cmd(string.format("gp_aa_slowdown %.2f", state.fric / 100.0))
-		local m = state.mag / 100.0
+		exec_cmd(string.format("gp_aa_slowdown %.2f", m))
 		exec_cmd(string.format("gp_aa_rotational %.2f", m))
 		exec_cmd(string.format("gp_aa_tracking %.2f", m))
 		exec_cmd(string.format("gp_aa_ads_pull %.2f", m))
+		calib_set("right_stick", "aa_level", preset.aa_level or "2")
 		return true
-	elseif param_id == "fric" then
-		local f = clamp((tonumber(state.fric) or 0) / 100.0, 0.0, 1.0)
-		return exec_cmd(string.format("gp_aa_slowdown %.2f", f))
-	elseif param_id == "mag" then
-		local m = clamp((tonumber(state.mag) or 0) / 100.0, 0.0, 1.0)
-		exec_cmd(string.format("gp_aa_rotational %.2f", m))
-		exec_cmd(string.format("gp_aa_tracking %.2f", m))
-		return exec_cmd(string.format("gp_aa_ads_pull %.2f", m))
 	elseif param_id == "scope" then
 		local v = (state.scope ~= false) and 1 or 0
 		exec_cmd(string.format("gp_aa_disable_on_scope %d", v))
-		return exec_cmd(string.format("gp_calib set right_stick disable_aa_on_scope %d", v))
+		return calib_set("right_stick", "disable_aa_on_scope", string.format("%d", v))
+	elseif param_id == "cover_peek" then
+		local v = (state.cover_peek ~= false) and 1 or 0
+		exec_cmd(string.format("gp_cover_peek %d", v))
+		return calib_set("right_stick", "cover_peek", string.format("%d", v))
+	elseif param_id == "dark_filter" then
+		local v = (state.dark_filter == true) and 1 or 0
+		exec_cmd(string.format("gp_aa_dark_filter %d", v))
+		return calib_set("right_stick", "dark_filter", string.format("%d", v))
+	elseif param_id == "easy_aim_recoil" then
+		return calib_set("right_stick", "easy_aim_recoil", state.easy_aim_recoil and "1" or "0")
+	elseif param_id == "micro_tracking" then
+		local v = (state.micro_tracking == true) and 1 or 0
+		exec_cmd(string.format("gp_aa_micro_tracking %d", v))
+		return calib_set("right_stick", "micro_tracking", string.format("%d", v))
 	end
 	return false
 end
@@ -558,17 +658,18 @@ function apply_all_to_engine(state)
 	apply_param_to_engine(state, "inv")
 	apply_param_to_engine(state, "dzi")
 	apply_param_to_engine(state, "dzo")
-	local preset = ASSIST_PRESETS[state.assist] or ASSIST_PRESETS.mid
-	exec_cmd("gp_aa_level " .. preset.engine_token)
-	apply_param_to_engine(state, "fric")
-	apply_param_to_engine(state, "mag")
+	apply_param_to_engine(state, "assist")
 	apply_param_to_engine(state, "scope")
-	exec_cmd("gp_calib save")
+	apply_param_to_engine(state, "cover_peek")
+	apply_param_to_engine(state, "dark_filter")
+	apply_param_to_engine(state, "micro_tracking")
+	apply_param_to_engine(state, "easy_aim_recoil")
+	save_calib()
 	return true
 end
 
 -- Изменение параметра по шагу dir (-1 или +1) с проверкой границ и активности
-function adjust_param(state, param_id, dir)
+function adjust_param(state, param_id, dir, pending_only)
 	if type(state) ~= "table" then return false, "no_state" end
 	dir = (tonumber(dir) or 1) >= 0 and 1 or -1
 	local spec = nil
@@ -592,7 +693,11 @@ function adjust_param(state, param_id, dir)
 			nxt = math.min(spec.max, state.dzi + 5)
 		end
 		state[param_id] = nxt
+		if pending_only then return true, tostring(nxt) end
 		apply_param_to_engine(state, param_id)
+		if param_id ~= "assist" then
+			save_calib()
+		end
 		return true, tostring(nxt)
 	elseif spec.kind == "segment" then
 		local opts = spec.options or {}
@@ -605,23 +710,55 @@ function adjust_param(state, param_id, dir)
 		end
 		local next_idx = ((cur_idx - 1 + dir) % #opts) + 1
 		state[param_id] = opts[next_idx].val
+		if pending_only then return true, tostring(state[param_id]) end
 		apply_param_to_engine(state, param_id)
+		if param_id == "curve" or param_id == "inv" or param_id == "scope" or param_id == "cover_peek" or param_id == "dark_filter" or param_id == "micro_tracking" or param_id == "easy_aim_recoil" then
+			save_calib()
+		end
 		return true, tostring(state[param_id])
 	end
 	return false, "unsupported_kind"
 end
 
--- Чтение живого положения стика (если доступно через консольную диагностику / колесо, иначе тестовая точка из макета)
+-- Полярный угол отклонения стика в радианах [0, 2*pi): 0 = вверх (+Y), pi/2 = вправо (+X)
+function compute_stick_angle_rad(rx, ry)
+	local x = tonumber(rx) or 0.0
+	local y = tonumber(ry) or 0.0
+	if math.abs(x) < 1e-6 and math.abs(y) < 1e-6 then
+		return 0.0
+	end
+	local ang = math.atan2(x, y)
+	if ang < 0.0 then
+		ang = ang + (2.0 * math.pi)
+	end
+	return ang
+end
+
+-- Чтение живого положения правого стика в радианах (math.atan2) либо через колесо, иначе тестовая точка из макета
 function sample_live_stick()
+	if game and type(game.get_gamepad_right_stick) == "function" then
+		local ok_rs, rx_v, ry_v = pcall(game.get_gamepad_right_stick)
+		if ok_rs and type(rx_v) == "number" and type(ry_v) == "number" then
+			local mag = math.sqrt(rx_v * rx_v + ry_v * ry_v)
+			if mag > 0.02 then
+				local clamped_mag = mag > 1.0 and 1.0 or mag
+				local ang = compute_stick_angle_rad(rx_v, ry_v)
+				return math.sin(ang) * clamped_mag, math.cos(ang) * clamped_mag, true, ang
+			end
+		end
+	end
 	if game and type(game.get_wheel_stick_angle) == "function" and type(game.is_wheel_stick_active) == "function" then
 		local ok_a, active = pcall(game.is_wheel_stick_active)
-		local ok_r, ang = pcall(game.get_wheel_stick_angle)
-		if ok_a and active and ok_r and type(ang) == "number" then
-			return math.sin(ang) * 0.75, math.cos(ang) * 0.75, true
+		local ok_r, raw_ang = pcall(game.get_wheel_stick_angle)
+		if ok_a and active and ok_r and type(raw_ang) == "number" then
+			local rx_w = math.sin(raw_ang) * 0.75
+			local ry_w = math.cos(raw_ang) * 0.75
+			local ang = compute_stick_angle_rad(rx_w, ry_w)
+			return rx_w, ry_w, true, ang
 		end
 	end
 	-- Демонстрационная точка (как в макете controller-remap-xbox.html:176 cx=198, cy=118 -> rx=+0.40, ry=+0.27)
-	return 0.40, 0.27, false
+	return 0.40, 0.27, false, compute_stick_angle_rad(0.40, 0.27)
 end
 
 --------------------------------------------------------------------------------
@@ -629,13 +766,14 @@ end
 --------------------------------------------------------------------------------
 class "UIGpAimWnd" (CUIScriptWnd)
 
-function UIGpAimWnd:__init(parent_controls_wnd) super()
+function UIGpAimWnd:__init(parent_controls_wnd, lazy_standalone) super()
 	self.parent_controls_wnd = parent_controls_wnd
 	self.state = load_aim_state_from_engine()
 	self.selected_idx = 1
 	self.pause_token_id = 0
 	self.live_rx = 0.40
 	self.live_ry = 0.27
+	self._standalone_built = false
 
 	if self.AllowWorkInPause then self:AllowWorkInPause(true) end
 	if self.AllowMovement then self:AllowMovement(false) end
@@ -643,19 +781,44 @@ function UIGpAimWnd:__init(parent_controls_wnd) super()
 	if self.AllowCenterCursor then self:AllowCenterCursor(false) end
 
 	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	if lazy_standalone then
+		self.rows = {}
+		for idx, spec in ipairs(PARAMETER_SPECS) do
+			self.rows[idx] = { spec = spec }
+		end
+	else
+		self:EnsureStandaloneControls()
+		self:RefreshUI()
+	end
+end
+
+function UIGpAimWnd:EnsureStandaloneControls()
+	if self._standalone_built then return end
 	self:InitControls()
 	self:InitCallbacks()
-	self:RefreshUI()
+	self._standalone_built = true
 end
 
 function UIGpAimWnd:__finalize()
 end
 
+local function is_finite_num(v)
+	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function safe_vec2(x, y)
+	if not (is_finite_num(x) and is_finite_num(y)) then return nil end
+	if vector2 == nil then return nil end
+	return vector2():set(x, y)
+end
+
 local function make_text(parent, x, y, w, h, font_fn, r, g, b, align)
 	local lbl = CUITextWnd()
 	lbl:SetAutoDelete(true)
-	lbl:SetWndPos(vector2():set(x, y))
-	lbl:SetWndSize(vector2():set(w, h))
+	local vp = safe_vec2(x, y)
+	if vp then lbl:SetWndPos(vp) end
+	local vs = safe_vec2(w, h)
+	if vs then lbl:SetWndSize(vs) end
 	if font_fn then
 		lbl:SetFont(font_fn())
 	elseif GetFontLetterica16Russian then
@@ -670,8 +833,10 @@ end
 local function make_rect_static(parent, x, y, w, h, a, r, g, b, tex_id)
 	local st = CUIStatic()
 	st:SetAutoDelete(true)
-	st:SetWndPos(vector2():set(x, y))
-	st:SetWndSize(vector2():set(w, h))
+	local vp = safe_vec2(x, y)
+	if vp then st:SetWndPos(vp) end
+	local vs = safe_vec2(w, h)
+	if vs then st:SetWndSize(vs) end
 	st:InitTexture(tex_id or 'ui_gp_solid_white')
 	st:SetStretchTexture(true)
 	st:SetTextureColor(GetARGB(a or 255, r or 212, g or 166, b or 74))
@@ -731,19 +896,19 @@ function UIGpAimWnd:InitControls()
 	-- Левая колонка: 3 чистые группы без грубых рамок InitFrame
 	self.grp_look = xml:InitStatic("grp_look", self.back)
 	self.grp_look:SetWndPos(vector2():set(16, 50))
-	self.grp_look:SetWndSize(vector2():set(540, 260))
+	self.grp_look:SetWndSize(vector2():set(540, 232))
 	make_text(self.grp_look, 14, 7, 500, 22, GetFontLetterica18Russian, 240, 200, 112, 0):SetText(tr("ui_gp_aim_grp_look"))
 	make_rect_static(self.grp_look, 14, 30, 512, 1, 110, 88, 82, 72)
 
 	self.grp_dz = xml:InitStatic("grp_dz", self.back)
-	self.grp_dz:SetWndPos(vector2():set(16, 316))
-	self.grp_dz:SetWndSize(vector2():set(540, 114))
+	self.grp_dz:SetWndPos(vector2():set(16, 288))
+	self.grp_dz:SetWndSize(vector2():set(540, 104))
 	make_text(self.grp_dz, 14, 7, 500, 22, GetFontLetterica18Russian, 240, 200, 112, 0):SetText(tr("ui_gp_aim_grp_dz"))
 	make_rect_static(self.grp_dz, 14, 30, 512, 1, 110, 88, 82, 72)
 
 	self.grp_aa = xml:InitStatic("grp_aa", self.back)
-	self.grp_aa:SetWndPos(vector2():set(16, 436))
-	self.grp_aa:SetWndSize(vector2():set(540, 236))
+	self.grp_aa:SetWndPos(vector2():set(16, 398))
+	self.grp_aa:SetWndSize(vector2():set(540, 232))
 	make_text(self.grp_aa, 14, 7, 500, 22, GetFontLetterica18Russian, 240, 200, 112, 0):SetText(tr("ui_gp_aim_grp_aa"))
 	make_rect_static(self.grp_aa, 14, 30, 512, 1, 110, 88, 82, 72)
 
@@ -757,7 +922,7 @@ function UIGpAimWnd:InitControls()
 	for idx, spec in ipairs(PARAMETER_SPECS) do
 		local gp = group_parents[spec.group]
 		local ry = gp.next_y
-		gp.next_y = ry + 36
+		gp.next_y = ry + 32
 
 		local row = {
 			idx       = idx,
@@ -776,7 +941,8 @@ function UIGpAimWnd:InitControls()
 		if spec.kind == "slider" then
 			row.minus_bg = make_rect_static(gp.wnd, 264, ry, 24, 24, 210, 255, 255, 255, 'ui_gp_card_flat')
 			row.btn_minus = xml:Init3tButton("btn_step", gp.wnd)
-			row.btn_minus:SetWndPos(vector2():set(264, ry))
+			local v_mp = safe_vec2(264, ry)
+			if v_mp then row.btn_minus:SetWndPos(v_mp) end
 			row.btn_minus:SetWndSize(vector2():set(24, 24))
 			row.btn_minus:TextControl():SetText("-")
 			local m_name = "btn_minus_" .. spec.id
@@ -793,7 +959,8 @@ function UIGpAimWnd:InitControls()
 
 			row.plus_bg = make_rect_static(gp.wnd, 444, ry, 24, 24, 210, 255, 255, 255, 'ui_gp_card_flat')
 			row.btn_plus = xml:Init3tButton("btn_step", gp.wnd)
-			row.btn_plus:SetWndPos(vector2():set(444, ry))
+			local v_pp = safe_vec2(444, ry)
+			if v_pp then row.btn_plus:SetWndPos(v_pp) end
 			row.btn_plus:SetWndSize(vector2():set(24, 24))
 			row.btn_plus:TextControl():SetText("+")
 			local p_name = "btn_plus_" .. spec.id
@@ -810,7 +977,8 @@ function UIGpAimWnd:InitControls()
 				local sb_bg = make_rect_static(gp.wnd, bx, ry, btn_w, 24, 200, 28, 26, 24)
 				local sb_bar = make_rect_static(gp.wnd, bx, ry + 22, btn_w, 2, 255, 240, 200, 112)
 				local sb = xml:Init3tButton("btn_seg", gp.wnd)
-				sb:SetWndPos(vector2():set(bx, ry))
+				local v_sp = safe_vec2(bx, ry)
+				if v_sp then sb:SetWndPos(v_sp) end
 				sb:SetWndSize(vector2():set(btn_w, 24))
 				local s_name = string.format("btn_seg_%s_%d", spec.id, oi)
 				self:Register(sb, s_name)
@@ -878,6 +1046,8 @@ function UIGpAimWnd:InitControls()
 	self.lbl_stick_cap:SetText(tr("ui_gp_aim_cap_stick"))
 
 	-- Подвал
+	self.aim_help = make_text(self.back, 30, 634, 510, 42, GetFontLetterica16Russian, 165, 158, 146, 0)
+	self.aim_help:SetTextComplexMode(true)
 	self.lbl_footer = xml:InitTextWnd("lbl_footer", self.back)
 	self.lbl_footer:SetText(tr("ui_gp_aim_footer_hint"))
 end
@@ -916,7 +1086,10 @@ function UIGpAimWnd:InitCallbacks()
 end
 
 function UIGpAimWnd:RefreshUI()
+	if not self._standalone_built then return end
 	local st = self.state
+	local selected = self.rows[self.selected_idx]
+	self.aim_help:SetText(selected and selected.spec.desc_id and tr(selected.spec.desc_id) or "")
 	for idx, row in ipairs(self.rows) do
 		local spec = row.spec
 		local is_sel = (idx == self.selected_idx)
@@ -952,7 +1125,7 @@ function UIGpAimWnd:RefreshUI()
 				row.bar_fill:SetWndSize(vector2():set(fill_w, 8))
 				row.bar_fill:Show(ratio > 0.0)
 			end
-			if row.bar_knob then
+			if row.bar_knob and type(row.y) == "number" and row.y == row.y and row.y ~= math.huge and row.y ~= -math.huge then
 				row.bar_knob:SetWndPos(vector2():set(294 + round_int(ratio * 140), row.y + 5))
 			end
 			local active_bars = round_int(ratio * 10)
@@ -988,6 +1161,7 @@ function UIGpAimWnd:RefreshUI()
 end
 
 function UIGpAimWnd:UpdateCurvePreview()
+	if not self._standalone_built then return end
 	local st = self.state
 	local x0, y0, W, H = 24, 226, 328, 190
 	local dzi = clamp((tonumber(st.dzi) or 15) / 100.0, 0.0, 0.30)
@@ -1034,6 +1208,7 @@ function UIGpAimWnd:UpdateCurvePreview()
 end
 
 function UIGpAimWnd:UpdateStickPreview()
+	if not self._standalone_built then return end
 	local st = self.state
 	local cx, cy, Rx, Ry = 188, 128, 68, 90
 	local dzi = clamp((tonumber(st.dzi) or 15) / 100.0, 0.0, 0.30)
@@ -1053,8 +1228,9 @@ function UIGpAimWnd:UpdateStickPreview()
 		self.stick_dz_ring:SetWndSize(vector2():set(dz_rx * 2, dz_ry * 2))
 	end
 
-	local rx, ry = sample_live_stick()
+	local rx, ry, _, ang_rad = sample_live_stick()
 	self.live_rx, self.live_ry = rx, ry
+	self.live_angle_rad = ang_rad or compute_stick_angle_rad(rx, ry)
 	local out_x, out_y, raw_mag, out_mag = eval_stick_preview(st, rx, ry)
 
 	self.stick_dot_raw:SetWndPos(vector2():set(cx + round_int(rx * Rx) - 3, cy - round_int(ry * Ry) - 4))
@@ -1093,6 +1269,7 @@ function UIGpAimWnd:OnResetClicked()
 end
 
 function UIGpAimWnd:OnTabWorld()
+	if self._native_owner ~= nil then return end
 	if _G.ui_gp_controls and type(_G.ui_gp_controls.open_tab) == "function" then
 		self:Close()
 		_G.ui_gp_controls.open_tab("world")
@@ -1103,6 +1280,7 @@ function UIGpAimWnd:OnTabWorld()
 end
 
 function UIGpAimWnd:OnTabMenu()
+	if self._native_owner ~= nil then return end
 	if _G.ui_gp_controls and type(_G.ui_gp_controls.open_tab) == "function" then
 		self:Close()
 		_G.ui_gp_controls.open_tab("menu")
@@ -1121,6 +1299,7 @@ function UIGpAimWnd:OnCloseClicked()
 end
 
 function UIGpAimWnd:Open()
+	self:EnsureStandaloneControls()
 	self.state = load_aim_state_from_engine()
 	self:RefreshUI()
 	if game and type(game.acquire_pause_token) == "function" and self.pause_token_id == 0 then
@@ -1136,8 +1315,12 @@ function UIGpAimWnd:Open()
 end
 
 function UIGpAimWnd:Close()
-	if self:IsShown() then
-		self:HideDialog()
+	save_calib()
+	if type(self.IsShown) == "function" and type(self.HideDialog) == "function" then
+		local ok_s, shown = pcall(self.IsShown, self)
+		if ok_s and shown then
+			pcall(self.HideDialog, self)
+		end
 	end
 	if self.pause_token_id ~= 0 and game and type(game.release_pause_token) == "function" then
 		pcall(game.release_pause_token, self.pause_token_id)
@@ -1208,15 +1391,23 @@ end
 --------------------------------------------------------------------------------
 -- Публичное API модуля ui_gp_aim (для вызова из ui_gp_controls / настроек / тестов)
 --------------------------------------------------------------------------------
-function get_gui()
+function get_gui(lazy_standalone)
 	if not AIM_GUI then
-		AIM_GUI = UIGpAimWnd()
+		-- Vanilla 1.5.3 LuaBind binds CUIScriptWnd wrap_base::m_self to the caller lua_State;
+		-- never construct it from a coroutine so CUIWindow::Update never runs on a yielded thread.
+		if coroutine and type(coroutine.running) == "function" and coroutine.running() ~= nil then
+			return nil
+		end
+		AIM_GUI = UIGpAimWnd(nil, lazy_standalone == true)
+	elseif not lazy_standalone and not AIM_GUI._native_owner and AIM_GUI.EnsureStandaloneControls then
+		AIM_GUI:EnsureStandaloneControls()
 	end
 	return AIM_GUI
 end
 
 function open(parent_controls_wnd)
 	local gui = get_gui()
+	if not gui then return nil end
 	gui.parent_controls_wnd = parent_controls_wnd
 	gui:Open()
 	return gui
@@ -1244,9 +1435,11 @@ function on_gamepad_button(btn_name)
 		AIM_GUI:OnResetClicked()
 		return true
 	elseif b == "LB" or b == "LSHOULDER" then
+		if AIM_GUI._native_owner ~= nil then return true end
 		AIM_GUI:OnTabMenu()
 		return true
 	elseif b == "RB" or b == "RSHOULDER" then
+		if AIM_GUI._native_owner ~= nil then return true end
 		AIM_GUI:OnTabWorld()
 		return true
 	elseif b == "DPAD_UP" or b == "UP" then
@@ -1285,6 +1478,16 @@ function selftest()
 	return true
 end
 
+local callbacks_registered = false
+function on_localization_change()
+	if AIM_GUI and not is_open() then
+		AIM_GUI = nil
+	end
+end
+
 function on_game_start()
-	-- Модуль открывается по требованию через ui_gp_aim.open() или вкладку «Прицеливание» в ui_gp_controls
+	if not callbacks_registered and type(_G.RegisterScriptCallback) == "function" then
+		callbacks_registered = true
+		pcall(_G.RegisterScriptCallback, "on_localization_change", on_localization_change)
+	end
 end

@@ -1,0 +1,44 @@
+; GAYS Universal - Tier 1 Crafted Profile: Old World Addon (Classic SoC/CoP UI) (U7-UI.11)
+
+[profile_meta]
+id              = old_world_addon
+priority        = 140
+title           = Old World Addon (Classic 2-Column UI)
+
+[screen_inventory]
+match_class            = UIInventory
+veto_cc_forbidden      = actor_belt
+veto_required_node     = owa_inventory_layout
+veto_forbidden_node    = equipment:sorter:btn_9
+feature_nodes          = owa_inventory_layout
+feature_absent_nodes   = equipment:sorter:btn_9
+slot_rect_mode         = live_cell_bounds
+equ_bg_override        = none
+panel_cycle_1          = actor_bag,actor_equ
+panel_cycle_2          = npc_bag,actor_bag,actor_equ
+allow_wide_rail        = false
+footer_layout          = compact_3col
+
+[screen_inventory@4x3]
+slot_rect_mode         = live_cell_bounds
+equ_bg_override        = none
+panel_cycle_1          = actor_bag,actor_equ
+panel_cycle_2          = npc_bag,actor_bag,actor_equ
+footer_layout          = compact_3col
+
+[screen_pda]
+match_rtti             = CUIPdaWnd
+veto_required_node     = owa_pda_classic
+veto_forbidden_node    = tab:eptTaskboard,tab:eptRadio
+feature_nodes          = owa_pda_classic
+feature_absent_nodes   = tab:eptTaskboard,tab:eptRadio
+tabs_order             = eptTasks,eptRanking,eptRelations,eptContacts,eptEncyclopedia,eptLogs
+dynamic_tabs           = eptNPC
+allow_paw              = false
+
+[screen_workshop]
+match_class            = UIWorkshop
+veto_required_node     = owa_inventory_layout
+feature_nodes          = owa_inventory_layout
+frame_tex_override     = none
+tabs_scale_mode        = proportional_frame

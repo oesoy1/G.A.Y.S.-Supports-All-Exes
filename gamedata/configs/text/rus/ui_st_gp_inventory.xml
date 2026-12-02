@@ -9,18 +9,6 @@
 	<string id="ui_mm_control_gamepad_gp_inventory_pause_desc">
 		<text>Пока открыт инвентарь, обыск, торговля или ремонт, мир стоит. Подсказки, сравнение и вес продолжают обновляться. Анимации (еда, лечение, переодевание) проигрываются сразу после закрытия окна.</text>
 	</string>
-	<string id="ui_mm_control_gamepad_gp_inventory_mode">
-		<text>Вид инвентаря</text>
-	</string>
-	<string id="ui_mm_control_gamepad_gp_inventory_mode_desc">
-		<text>Классический инвентарь G.A.M.M.A. с курсором геймпада (по умолчанию) или новый полноэкранный (по желанию, заработает, когда будет готов).</text>
-	</string>
-	<string id="ui_mm_lst_gp_inv_mode_gamma">
-		<text>Классический G.A.M.M.A. (курсор)</text>
-	</string>
-	<string id="ui_mm_lst_gp_inv_mode_full">
-		<text>Новый полноэкранный (по желанию)</text>
-	</string>
 	<string id="ui_gp_inv_hint_select">
 		<text>Взять</text>
 	</string>
@@ -39,17 +27,20 @@
 	<string id="ui_gp_inv_hint_close">
 		<text>Закрыть</text>
 	</string>
-	<string id="ui_gp_inv_hint_panel_bag">
-		<text>Рюкзак / Снаряжение</text>
-	</string>
-	<string id="ui_gp_inv_hint_item_actions">
-		<text>Взять / Надеть / Меню</text>
-	</string>
 
 	<string id="ui_gp_inv_hint_unequip">
 		<text>Снять</text>
 	</string>
 	<string id="ui_gp_inv_hint_desc">
 		<text>Описание</text>
+	</string>
+	<string id="ui_gp_dit_no_consume_lb">
+		<text>%sЗащита от уничтожения инструмента разборки,\nудерживайте [LB] для обхода%s</text>
+	</string>
+	<string id="ui_gp_st_awr_lb">
+		<text>%sДля предотвращения случайной разборки снаряжения\nудерживайте [LB]%s</text>
+	</string>
+	<string id="ui_gp_dis_tool_low">
+		<text>Инструмент разборки скоро сломается</text>
 	</string>
 </string_table>

@@ -1,0 +1,916 @@
+_GP_FILE_MARKER = "GAYS_REL1_20261114"
+-- gp_ui_fingerprint.script
+-- Per-Screen Bayesian + Hard-Veto UI Fingerprinting Engine (S1 + S2, U7-UI.3).
+-- Replaces global binary is_gamma() heuristics with per-screen Tier 1 / Tier 2 / Tier 3
+-- resolution that gracefully handles hybrid modlists and third-party UI overhauls.
+
+local CFG = {
+    tier1_min_score = 0.85,
+    tier1_min_delta = 0.15,
+    tier2_min_score = 0.55,
+    known_tier2_screens = {
+        inventory = true,
+        pda       = true,
+        talk      = true,
+        options   = true,
+        mcm       = true,
+        workshop  = true,
+        new_game  = true,
+        main_menu = true,
+        hud       = true,
+        wheel     = true,
+    },
+    xml_probes = {
+        inventory = {
+            file  = "ui_inventory.xml",
+            nodes = {
+                "equipment",
+                "equipment:cont_equ",
+                "equipment:sorter:btn_1",
+                "equipment:sorter:btn_8",
+                "equipment:sorter:btn_9",
+                "equipment:sorter:btn_10",
+                "equipment:actor_state_info:br_class_sensor",
+                "equipment:cont_pockets",
+                "equipment:cont_rig",
+                "player:cont_bag",
+            },
+        },
+        pda = {
+            file  = "pda.xml",
+            nodes = {
+                "tab:eptTasks",
+                "tab:eptTaskboard",
+                "tab:eptRadio",
+                "tab:eptInteractive",
+            },
+        },
+        talk = {
+            file  = "talk.xml",
+            nodes = {
+                "answers_list",
+                "questions_list",
+            },
+        },
+        options = {
+            file  = "ui_options.xml",
+            nodes = {
+                "main:tree_1",
+                "main:tree_3",
+                "main:st_tree",
+                "elements:btn_list",
+                "hint_wnd",
+            },
+        },
+        workshop = {
+            file  = "ui_workshop.xml",
+            nodes = {
+                "dlg_state:pic_toolkit_5_b",
+                "dlg_state:pic_toolkit_6_b",
+                "dlg_craft",
+                "frame",
+            },
+        },
+        hud = {
+            file  = "maingame_16.xml",
+            nodes = {
+                "quick_slot0",
+                "pick_up_item",
+            },
+        },
+    },
+}
+
+local MAX_CACHE_ENTRIES = 128
+
+local S = {
+    env                  = nil,
+    probing_env          = false,
+    cache                = {},
+    cache_count          = 0,
+    static_cache         = {},
+    mock_xml             = nil,
+    mock_aspect          = nil,
+    callbacks_registered = false,
+}
+
+local H = {}
+
+function H.is_dart_scale_equipment()
+    local dm = rawget(_G, "dart_module")
+    if type(dm) ~= "table" or type(dm.config) ~= "function" then
+        return false
+    end
+    local ok, cfg = pcall(dm.config, "inventory")
+    return ok and type(cfg) == "table" and cfg.scaleEquipment == true
+end
+
+local function static_globals_mask(sc)
+    if sc == "hud" then
+        return (rawget(_G, "ui_hud_dotmarks") ~= nil and 1 or 0)
+            + (rawget(_G, "zzz_player_injuries") ~= nil and 2 or 0)
+            + (rawget(_G, "mag_hud") ~= nil and 4 or 0)
+            + (rawget(_G, "efp_ui") ~= nil and 8 or 0)
+    elseif sc == "inventory" then
+        return H.is_dart_scale_equipment() and 1 or 0
+    end
+    return 0
+end
+
+function H.clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+function H.safe_obj_key(obj)
+    if rawequal(obj, nil) then return nil end
+    local tp = type(obj)
+    if tp == "string" or tp == "number" or tp == "boolean" then
+        return tostring(obj)
+    end
+    local ok, s = pcall(tostring, obj)
+    if ok and type(s) == "string" and s ~= "" then
+        return s
+    end
+    if tp == "userdata" and type(_G.class_info) == "function" then
+        local ok_c, ci = pcall(_G.class_info, obj)
+        if ok_c and ci and type(ci.name) == "string" and ci.name ~= "" then
+            return "ud:" .. ci.name
+        end
+    end
+    return tp
+end
+
+function H.fnv1a_32(str)
+    local h = 2166136261
+    for i = 1, #str do
+        local b = string.byte(str, i)
+        h = (h + b * 131) % 4294967296
+        h = (h * 16777619) % 4294967296
+    end
+    return h
+end
+
+function H.get_aspect()
+    local ratio = tonumber(S.mock_aspect)
+    if not ratio and type(_G.device) == "function" then
+        local ok, dev = pcall(_G.device)
+        if ok and dev then
+            local w = tonumber(dev.width) or 0
+            local h = tonumber(dev.height) or 0
+            if w > 0 and h > 0 then
+                ratio = w / h
+            end
+        end
+    end
+    ratio = ratio or (16.0 / 9.0)
+    local key = _G.gp_ui_profiles and _G.gp_ui_profiles.aspect_key_from_ratio(ratio) or "16x9"
+    return ratio, key
+end
+
+local XML_NODE_KEYS = {
+    "veto_required_node",
+    "veto_forbidden_node",
+    "feature_nodes",
+    "feature_absent_nodes",
+    "detect_xml_require_nodes",
+    "forbid_nodes",
+    "prefer_nodes",
+    "avoid_nodes",
+}
+
+function H.collect_xml_probe_list(screen_id, spec, aspect_key)
+    local probe_set = {}
+    local probe_list = {}
+    local function add_probe(np)
+        if type(np) == "string" and np ~= "" and not probe_set[np] then
+            probe_set[np] = true
+            probe_list[#probe_list + 1] = np
+        end
+    end
+    local function collect_tbl(tbl)
+        if type(tbl) ~= "table" then return end
+        local csv = _G.gp_ui_profiles and _G.gp_ui_profiles.split_csv
+        if type(csv) ~= "function" then return end
+        for _, k in ipairs(XML_NODE_KEYS) do
+            if type(tbl[k]) == "string" then
+                for _, np in ipairs(csv(tbl[k])) do add_probe(np) end
+            end
+        end
+    end
+    if type(spec) == "table" and type(spec.nodes) == "table" then
+        for _, np in ipairs(spec.nodes) do add_probe(np) end
+    end
+    if _G.gp_ui_profiles and type(_G.gp_ui_profiles.list_profiles) == "function" then
+        local get_spec = _G.gp_ui_profiles.get_screen_spec
+        for _, prof in ipairs(_G.gp_ui_profiles.list_profiles()) do
+            if type(get_spec) == "function" then
+                collect_tbl(get_spec(prof.id, screen_id, aspect_key))
+            end
+            local sc_tbl = prof.screens and prof.screens[screen_id]
+            if sc_tbl then
+                if type(sc_tbl.base) == "table" then
+                    collect_tbl(sc_tbl.base)
+                    if type(sc_tbl.aspects) == "table" then
+                        if aspect_key and type(sc_tbl.aspects[aspect_key]) == "table" then
+                            collect_tbl(sc_tbl.aspects[aspect_key])
+                        elseif not aspect_key then
+                            for _, asp_tbl in pairs(sc_tbl.aspects) do
+                                collect_tbl(asp_tbl)
+                            end
+                        end
+                    end
+                else
+                    collect_tbl(sc_tbl)
+                end
+            end
+        end
+    end
+    return probe_list
+end
+
+function H.probe_one_xml(screen_id, spec, aspect_key)
+    local nodes = {}
+    local rects = {}
+    local probed = false
+
+    if type(S.mock_xml) == "table" and type(S.mock_xml[screen_id]) == "table" then
+        local m = S.mock_xml[screen_id]
+        probed = true
+        if type(m.nodes) == "table" then
+            for k, v in pairs(m.nodes) do nodes[k] = (v == true) end
+        end
+        if type(m.rects) == "table" then
+            for k, v in pairs(m.rects) do rects[k] = v end
+        end
+    elseif not rawequal(_G.CScriptXmlInit, nil) then
+        local xml_file = spec.file
+        local fs_obj = nil
+        if type(_G.getFS) == "function" then
+            local ok_fs, fs = pcall(_G.getFS)
+            if ok_fs and fs and type(fs.exist) == "function" then
+                fs_obj = fs
+                local ok_base, base_ex = pcall(fs.exist, fs, "$game_config$", "ui\\ui_gp_native.xml")
+                if ok_base and not rawequal(base_ex, nil) then
+                    if screen_id == "talk" and aspect_key ~= "4x3" then
+                        local ok_16, ex_16 = pcall(fs.exist, fs, "$game_config$", "ui\\talk_16.xml")
+                        if ok_16 and not rawequal(ex_16, nil) then
+                            xml_file = "talk_16.xml"
+                        end
+                    end
+                    local ok_ex, ex = pcall(fs.exist, fs, "$game_config$", "ui\\" .. tostring(xml_file))
+                    if ok_ex and rawequal(ex, nil) then
+                        return { file = xml_file, probed = false, nodes = nodes, rects = rects, hash = H.fnv1a_32("") }
+                    end
+                end
+            end
+        end
+        local ok_c, xml = pcall(_G.CScriptXmlInit)
+        if ok_c and xml and type(xml.ParseFile) == "function" and type(xml.NodeExist) == "function" then
+            local ok_p = pcall(xml.ParseFile, xml, xml_file)
+            if ok_p then
+                -- Reject unconfigured stub CScriptXmlInit implementations that return true for every node name
+                local ok_s, sent = pcall(xml.NodeExist, xml, "__gp_nonexistent_probe_sentinel__")
+                if not (ok_s and sent == true) then
+                    local probe_list = H.collect_xml_probe_list(screen_id, spec, aspect_key)
+                    local any_hit = false
+                    for _, np in ipairs(probe_list) do
+                        local ok_e, ex = pcall(xml.NodeExist, xml, np)
+                        if ok_e and ex ~= nil then
+                            nodes[np] = (ex == true)
+                            if ex == true then any_hit = true end
+                        end
+                    end
+                    if screen_id == "talk" and type(xml.ReadAttribute) == "function" and nodes["answers_list"] == true then
+                        local ok_ax, raw_ax = pcall(xml.ReadAttribute, xml, "answers_list", 0, "x")
+                        local ax = ok_ax and tonumber(raw_ax) or nil
+                        if ax then
+                            rects["answers_list"] = { ax, 0, ax + 1, 1 }
+                        end
+                    end
+                    probed = any_hit
+                end
+            end
+        end
+    end
+
+    local hparts = {}
+    for _, np in ipairs(spec.nodes) do
+        local ex = nodes[np]
+        if ex ~= nil then
+            local r = rects[np]
+            if r then
+                local qx = math.floor((tonumber(r[1]) or 0) / 4)
+                local qy = math.floor((tonumber(r[2]) or 0) / 4)
+                local qw = math.floor((tonumber(r[3]) or 0) / 4)
+                local qh = math.floor((tonumber(r[4]) or 0) / 4)
+                hparts[#hparts + 1] = string.format("%s=%d:%d,%d,%d,%d", np, ex and 1 or 0, qx, qy, qw, qh)
+            else
+                hparts[#hparts + 1] = string.format("%s=%d", np, ex and 1 or 0)
+            end
+        end
+    end
+    local hash = H.fnv1a_32(table.concat(hparts, ";"))
+    return { probed = probed, nodes = nodes, rects = rects, hash = hash }
+end
+
+function H.read_abs_rect(wnd)
+    if rawequal(wnd, nil) or type(wnd.GetAbsoluteRect) ~= "function" or rawequal(_G.Frect, nil) then
+        return nil
+    end
+    local ok, r = pcall(function()
+        local fr = _G.Frect()
+        wnd:GetAbsoluteRect(fr)
+        local x1, y1, x2, y2 = tonumber(fr.x1), tonumber(fr.y1), tonumber(fr.x2), tonumber(fr.y2)
+        if x1 and y1 and x2 and y2 and x2 > x1 and y2 > y1 then
+            return { x1, y1, x2, y2 }
+        end
+        return nil
+    end)
+    return ok and r or nil
+end
+
+local STD_CC_KEYS = {
+    actor_bag = true, actor_equ = true, actor_belt = true, actor_quick = true,
+    actor_trade = true, actor_trade_bag = true,
+    npc_bag = true, npc_equ = true, npc_trade = true, npc_trade_bag = true,
+    picker = true,
+}
+
+function H.collect_lua_gui_sig(screen_id, gui)
+    local sig = {
+        luabind_class      = nil,
+        cc_keys            = {},
+        cc_map             = {},
+        has_nonstandard_cc = false,
+        sort_btn_count     = 0,
+        has_upx            = false,
+        equ_rect           = nil,
+        player_rect        = nil,
+        answers_x          = nil,
+        has_taskboard      = nil,
+        toolkit_count      = nil,
+        has_tree3          = nil,
+    }
+    if type(gui) ~= "table" and type(gui) ~= "userdata" then
+        return sig
+    end
+    if type(gui) == "table" then
+        if type(gui._class_name) == "string" then
+            sig.luabind_class = gui._class_name
+        end
+        if type(gui.sort_btn) == "table" then
+            sig.sort_btn_count = #gui.sort_btn
+        end
+        sig.has_upx = (type(gui.upx) == "table")
+        if type(gui.CC) == "table" then
+            for k in pairs(gui.CC) do
+                local ks = tostring(k)
+                sig.cc_keys[#sig.cc_keys + 1] = ks
+                sig.cc_map[ks] = true
+                if not STD_CC_KEYS[ks] then
+                    sig.has_nonstandard_cc = true
+                end
+            end
+            table.sort(sig.cc_keys)
+        end
+        sig.equ_rect = H.read_abs_rect(gui.equ_dialog)
+        sig.player_rect = H.read_abs_rect(gui.player_dialog)
+        if gui.answers_x ~= nil then
+            sig.answers_x = tonumber(gui.answers_x)
+        elseif gui.answers_list then
+            local ar = H.read_abs_rect(gui.answers_list)
+            if ar then sig.answers_x = ar[1] end
+        end
+        if gui.has_taskboard ~= nil then
+            sig.has_taskboard = (gui.has_taskboard == true)
+        elseif gui.tab and type(gui.tab.GetButtonById) == "function" then
+            local ok_b, b = pcall(gui.tab.GetButtonById, gui.tab, "eptTaskboard")
+            if ok_b then sig.has_taskboard = not rawequal(b, nil) end
+        end
+        if gui.toolkit_count ~= nil then
+            sig.toolkit_count = tonumber(gui.toolkit_count)
+        elseif type(gui.toolkits) == "table" then
+            sig.toolkit_count = #gui.toolkits
+        end
+        if gui.has_tree3 ~= nil then
+            sig.has_tree3 = (gui.has_tree3 == true)
+        elseif not rawequal(gui.tree_3, nil) then
+            sig.has_tree3 = true
+        end
+    end
+    if sig.answers_x == nil and screen_id == "talk" then
+        local ub = rawget(_G, "gp_universal_bridge")
+        if type(ub) == "table" and type(ub.talk_get_state) == "function" then
+            local ok_ts, ts = pcall(ub.talk_get_state)
+            if ok_ts and type(ts) == "table" and ts.open and type(ts.items) == "table"
+                and type(ts.items[1]) == "table" and tonumber(ts.items[1][1]) then
+                sig.answers_x = tonumber(ts.items[1][1])
+            end
+        end
+    end
+    if sig.answers_x == nil and screen_id == "talk" and type(gui.FindChild) == "function" then
+        local ok_al, al = pcall(gui.FindChild, gui, "answers_list")
+        if ok_al and not rawequal(al, nil) then
+            local ar = H.read_abs_rect(al)
+            if ar then
+                sig.answers_x = ar[1]
+            elseif type(al.GetWndPos) == "function" then
+                local ok_pos, pos = pcall(al.GetWndPos, al)
+                if ok_pos and pos and tonumber(pos.x) then
+                    sig.answers_x = tonumber(pos.x)
+                end
+            elseif type(al.GetWndRect) == "function" then
+                local ok_r, r = pcall(al.GetWndRect, al)
+                if ok_r and r then
+                    sig.answers_x = tonumber(r.x1 or r.x)
+                end
+            end
+        end
+    end
+    if not sig.luabind_class and type(_G.class_info) == "function" then
+        local ok_ci, ci = pcall(_G.class_info, gui)
+        if ok_ci and ci and type(ci.name) == "string" and ci.name ~= "" then
+            sig.luabind_class = ci.name
+        end
+    end
+    return sig
+end
+
+function H.eval_node(path, xml_info, gui_sig)
+    -- Live runtime S2 evidence overrides stale/missing XML when explicit
+    if path == "equipment:sorter:btn_10" and gui_sig.sort_btn_count > 0 then
+        return gui_sig.sort_btn_count >= 10
+    elseif path == "equipment:sorter:btn_9" and gui_sig.sort_btn_count > 0 then
+        return gui_sig.sort_btn_count >= 9
+    elseif path == "equipment:sorter:btn_8" and gui_sig.sort_btn_count > 0 then
+        return gui_sig.sort_btn_count >= 8
+    elseif (path == "equipment:cont_pockets" or path == "equipment:cont_rig") and #gui_sig.cc_keys > 0 then
+        for _, k in ipairs(gui_sig.cc_keys) do
+            local kl = k:lower()
+            if kl:find("pocket", 1, true) or kl:find("rig", 1, true) then
+                return true
+            end
+        end
+        return false
+    elseif path == "tab:eptTaskboard" and gui_sig.has_taskboard ~= nil then
+        return gui_sig.has_taskboard
+    elseif path == "dlg_state:pic_toolkit_6_b" and gui_sig.toolkit_count ~= nil then
+        return gui_sig.toolkit_count >= 6
+    elseif path == "dlg_state:pic_toolkit_5_b" and gui_sig.toolkit_count ~= nil then
+        return gui_sig.toolkit_count >= 5
+    elseif path == "main:tree_3" and gui_sig.has_tree3 ~= nil then
+        return gui_sig.has_tree3
+    end
+    if xml_info and xml_info.probed then
+        if xml_info.nodes[path] ~= nil then
+            return xml_info.nodes[path]
+        end
+        return false
+    end
+    return nil
+end
+
+function H.check_cc_pattern(cc_keys, pat)
+    local pl = pat:lower()
+    for _, k in ipairs(cc_keys) do
+        if k:lower():find(pl, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+function H.score_profile(prof, screen_id, env, gui_sig, cpp_fp, aspect_ratio, aspect_key)
+    local spec = _G.gp_ui_profiles.get_screen_spec(prof.id, screen_id, aspect_key)
+    if not spec then return 0.0, "no_screen_spec", nil end
+
+    local xml_info = env.xml[screen_id]
+    local csv = _G.gp_ui_profiles.split_csv
+
+    -- 1. Hard Veto Predicates (ANY failure -> score = 0.0 immediately)
+    if spec.match_class and gui_sig.luabind_class and gui_sig.luabind_class ~= spec.match_class then
+        return 0.0, "veto:class", spec
+    end
+    if spec.match_rtti and cpp_fp and type(cpp_fp.root_rtti) == "string" and cpp_fp.root_rtti ~= "" then
+        if not cpp_fp.root_rtti:find(spec.match_rtti, 1, true) then
+            return 0.0, "veto:rtti", spec
+        end
+    end
+    if spec.veto_sort_count ~= nil then
+        local req_n = tonumber(spec.veto_sort_count)
+        if gui_sig.sort_btn_count > 0 and gui_sig.sort_btn_count ~= req_n then
+            return 0.0, "veto:sort_count", spec
+        end
+    end
+    if type(spec.veto_required_node) == "string" then
+        for _, np in ipairs(csv(spec.veto_required_node)) do
+            local st = H.eval_node(np, xml_info, gui_sig)
+            if st == false then
+                return 0.0, "veto:req_node:" .. np, spec
+            end
+        end
+    end
+    if type(spec.veto_forbidden_node) == "string" then
+        for _, np in ipairs(csv(spec.veto_forbidden_node)) do
+            local st = H.eval_node(np, xml_info, gui_sig)
+            if st == true then
+                return 0.0, "veto:forbid_node:" .. np, spec
+            end
+        end
+    end
+    if type(spec.veto_required_global) == "string" then
+        for _, gname in ipairs(csv(spec.veto_required_global)) do
+            if rawget(_G, gname) == nil then
+                return 0.0, "veto:req_global:" .. gname, spec
+            end
+        end
+    end
+    if type(spec.veto_cc_required) == "string" and #gui_sig.cc_keys > 0 then
+        for _, pat in ipairs(csv(spec.veto_cc_required)) do
+            if not H.check_cc_pattern(gui_sig.cc_keys, pat) then
+                return 0.0, "veto:cc_req:" .. pat, spec
+            end
+        end
+    end
+    if type(spec.veto_cc_forbidden) == "string" and #gui_sig.cc_keys > 0 then
+        for _, pat in ipairs(csv(spec.veto_cc_forbidden)) do
+            if H.check_cc_pattern(gui_sig.cc_keys, pat) then
+                return 0.0, "veto:cc_forbid:" .. pat, spec
+            end
+        end
+    end
+    if spec.veto_rect_x ~= nil and spec.veto_rect_tol ~= nil then
+        local min_asp = tonumber(spec.veto_rect_min_aspect) or 0.0
+        if aspect_ratio >= min_asp then
+            local actual_x = nil
+            if spec.veto_rect_node == "equipment" and gui_sig.equ_rect then
+                actual_x = gui_sig.equ_rect[1]
+            elseif xml_info and xml_info.rects and spec.veto_rect_node and xml_info.rects[spec.veto_rect_node] then
+                actual_x = tonumber(xml_info.rects[spec.veto_rect_node][1])
+            end
+            if actual_x ~= nil then
+                local tol = tonumber(spec.veto_rect_tol) or 18
+                if math.abs(actual_x - tonumber(spec.veto_rect_x)) > tol then
+                    return 0.0, "veto:rect_x", spec
+                end
+            end
+        end
+    end
+    if type(spec.veto_ans_x_range) == "string" then
+        local parts = csv(spec.veto_ans_x_range)
+        local lo, hi = tonumber(parts[1]), tonumber(parts[2])
+        local ax = gui_sig.answers_x
+        if not ax and xml_info and xml_info.rects and xml_info.rects.answers_list then
+            ax = tonumber(xml_info.rects.answers_list[1])
+        end
+        if lo and hi and ax ~= nil then
+            if ax < lo or ax > hi then
+                return 0.0, "veto:ans_x", spec
+            end
+        end
+    end
+
+    -- 2. Weighted Soft Evidence f_i in [-1, +1]
+    local sum_wf = 0.0
+    local sum_w  = 0.0
+    local function add_feat(w, f)
+        sum_w  = sum_w + w
+        sum_wf = sum_wf + w * f
+    end
+
+    if spec.veto_sort_count ~= nil and gui_sig.sort_btn_count > 0 then
+        add_feat(2.0, (gui_sig.sort_btn_count == tonumber(spec.veto_sort_count)) and 1.0 or -1.0)
+    end
+    if spec.veto_rect_x ~= nil and gui_sig.equ_rect ~= nil then
+        local tol = tonumber(spec.veto_rect_tol) or 18
+        add_feat(1.5, (math.abs(gui_sig.equ_rect[1] - tonumber(spec.veto_rect_x)) <= tol) and 1.0 or -1.0)
+    end
+    if type(spec.veto_cc_required) == "string" and #gui_sig.cc_keys > 0 then
+        for _, pat in ipairs(csv(spec.veto_cc_required)) do
+            add_feat(2.0, H.check_cc_pattern(gui_sig.cc_keys, pat) and 1.0 or -1.0)
+        end
+    end
+    if type(spec.feature_nodes) == "string" then
+        for _, np in ipairs(csv(spec.feature_nodes)) do
+            local st = H.eval_node(np, xml_info, gui_sig)
+            if st == true then add_feat(1.5, 1.0)
+            elseif st == false then add_feat(1.5, -1.0)
+            else add_feat(0.5, 0.0) end
+        end
+    end
+    if type(spec.feature_absent_nodes) == "string" then
+        for _, np in ipairs(csv(spec.feature_absent_nodes)) do
+            local st = H.eval_node(np, xml_info, gui_sig)
+            if st == false then add_feat(1.5, 1.0)
+            elseif st == true then add_feat(1.5, -1.0)
+            else add_feat(0.5, 0.0) end
+        end
+    end
+    if type(spec.feature_globals) == "string" then
+        for _, gname in ipairs(csv(spec.feature_globals)) do
+            local gv = rawget(_G, gname)
+            local present = gv ~= nil and not (type(gv) == "table" and gv._GP_STUB == true)
+            add_feat(1.2, present and 1.0 or -0.7)
+        end
+    end
+    if type(spec.feature_absent_globals) == "string" then
+        for _, gname in ipairs(csv(spec.feature_absent_globals)) do
+            local gv = rawget(_G, gname)
+            local absent = gv == nil or (type(gv) == "table" and gv._GP_STUB == true)
+            add_feat(1.2, absent and 1.0 or -0.7)
+        end
+    end
+    if type(spec.feature_ans_x_range) == "string" then
+        local parts = csv(spec.feature_ans_x_range)
+        local lo, hi = tonumber(parts[1]), tonumber(parts[2])
+        local ax = gui_sig.answers_x
+        if not ax and xml_info and xml_info.rects and xml_info.rects.answers_list then
+            ax = tonumber(xml_info.rects.answers_list[1])
+        end
+        if lo and hi and ax ~= nil then
+            add_feat(2.0, (ax >= lo and ax <= hi) and 1.0 or -1.0)
+        end
+    end
+    if type(spec.veto_ans_x_range) == "string" and not spec.feature_ans_x_range then
+        local parts = csv(spec.veto_ans_x_range)
+        local lo, hi = tonumber(parts[1]), tonumber(parts[2])
+        local ax = gui_sig.answers_x
+        if not ax and xml_info and xml_info.rects and xml_info.rects.answers_list then
+            ax = tonumber(xml_info.rects.answers_list[1])
+        end
+        if lo and hi and ax ~= nil then
+            add_feat(2.0, (ax >= lo and ax <= hi) and 1.0 or -1.0)
+        end
+    end
+
+    local score = 0.5
+    if sum_w > 0.0 then
+        score = H.clamp(0.5 + 0.5 * (sum_wf / sum_w), 0.0, 1.0)
+    end
+    return score, "scored", spec
+end
+
+function H.make_tier2_spec(screen_id, aspect_key)
+    return {
+        slot_rect_mode         = "live_cell_bounds",
+        equ_bg_override        = "none",
+        frame_tex_override     = "none",
+        checkbox_y_shift       = 0,
+        allow_wide_rail        = false,
+        allow_footer_arrange   = false,
+        use_embedded_subtabs   = false,
+        footer_anchor          = "dialog_frame_inner",
+        tabs_scale_mode        = "proportional_frame",
+        avoid_disclaimer       = true,
+        aspect_key             = aspect_key,
+        screen_id              = screen_id,
+    }
+end
+
+function probe_static_env(force)
+    if S.probing_env then
+        return S.env
+    end
+    if S.env and not force then
+        return S.env
+    end
+    if _G.gp_ui_profiles then
+        _G.gp_ui_profiles.load_all(false)
+    end
+    local ratio, akey = H.get_aspect()
+    local xml = {}
+    S.env = {
+        aspect_ratio = ratio,
+        aspect_key   = akey,
+        xml          = xml,
+    }
+    S.probing_env = true
+    local ok, err = pcall(function()
+        for sc, probe in pairs(CFG.xml_probes) do
+            xml[sc] = H.probe_one_xml(sc, probe, akey)
+        end
+    end)
+    S.probing_env = false
+    if not ok then
+        error(err)
+    end
+    return S.env
+end
+
+function resolve_screen_profile(screen_id, gui_obj, root_ptr, opts)
+    local sc = tostring(screen_id or "unknown")
+    local force = (type(opts) == "table" and opts.force == true)
+    local env = probe_static_env(force)
+    local ratio, akey = H.get_aspect()
+
+    local has_root_ptr = not rawequal(root_ptr, nil) and not (type(root_ptr) == "number" and root_ptr == 0)
+    local is_static_nil = rawequal(gui_obj, nil) and not has_root_ptr
+    local static_gmask = is_static_nil and static_globals_mask(sc) or 0
+    local cache_key = nil
+    if not force then
+        if is_static_nil then
+            local entry = S.static_cache[sc]
+            if entry and entry.akey == akey and entry.gmask == static_gmask then
+                return entry.res
+            end
+        elseif not rawequal(gui_obj, nil) then
+            local gkey = H.safe_obj_key(gui_obj)
+            if gkey then
+                cache_key = sc .. ":" .. akey .. ":" .. gkey
+            end
+        elseif has_root_ptr then
+            local pkey = H.safe_obj_key(root_ptr)
+            if pkey then
+                cache_key = sc .. ":" .. akey .. ":ptr:" .. pkey
+            end
+        end
+        if cache_key and S.cache[cache_key] then
+            return S.cache[cache_key]
+        end
+    end
+
+    local gui_sig = H.collect_lua_gui_sig(sc, gui_obj)
+    local cpp_fp = nil
+    if has_root_ptr and _G.gp_universal_bridge and type(_G.gp_universal_bridge.fingerprint_window) == "function" then
+        cpp_fp = _G.gp_universal_bridge.fingerprint_window(root_ptr)
+    end
+
+    local profiles = _G.gp_ui_profiles and _G.gp_ui_profiles.list_profiles() or {}
+    local best = nil
+    local second_score = 0.0
+    local scores = {}
+
+    for _, prof in ipairs(profiles) do
+        local s, reason, spec = H.score_profile(prof, sc, env, gui_sig, cpp_fp, ratio, akey)
+        scores[prof.id] = { score = s, reason = reason }
+        if not best or s > best.score or (s == best.score and prof.priority > best.priority) then
+            if best then
+                second_score = math.max(second_score, best.score)
+            end
+            best = { id = prof.id, priority = prof.priority, score = s, reason = reason, spec = spec }
+        else
+            second_score = math.max(second_score, s)
+        end
+    end
+
+    local xml_info = env.xml[sc]
+    local has_evidence = (xml_info and xml_info.probed == true)
+        or (cpp_fp ~= nil)
+        or (gui_sig.sort_btn_count > 0)
+        or (gui_sig.has_nonstandard_cc == true)
+        or (gui_sig.equ_rect ~= nil)
+        or (gui_sig.answers_x ~= nil)
+        or (gui_sig.has_taskboard ~= nil)
+        or (gui_sig.toolkit_count ~= nil)
+        or (gui_sig.has_tree3 ~= nil)
+
+    if sc == "inventory" and best and best.id == "gamma_095" and type(best.spec) == "table" and H.is_dart_scale_equipment() then
+        best.spec.slot_rect_mode = "live_cell_bounds"
+        best.spec.equ_bg_override = "none"
+    end
+
+    local s_star = best and best.score or 0.0
+    local delta = s_star - second_score
+    local res
+
+    if best and s_star >= CFG.tier1_min_score and delta >= CFG.tier1_min_delta then
+        res = {
+            tier         = 1,
+            profile_id   = best.id,
+            score        = s_star,
+            delta        = delta,
+            spec         = best.spec,
+            aspect_key   = akey,
+            has_evidence = has_evidence,
+            scores       = scores,
+        }
+    elseif s_star >= CFG.tier2_min_score or CFG.known_tier2_screens[sc] then
+        res = {
+            tier         = 2,
+            profile_id   = "parametric_" .. sc,
+            matched_hint = best and best.id or nil,
+            score        = s_star,
+            delta        = delta,
+            spec         = H.make_tier2_spec(sc, akey),
+            aspect_key   = akey,
+            has_evidence = has_evidence,
+            scores       = scores,
+        }
+    else
+        res = {
+            tier         = 3,
+            profile_id   = "generic_tier3",
+            score        = s_star,
+            delta        = delta,
+            spec         = H.make_tier2_spec(sc, akey),
+            aspect_key   = akey,
+            has_evidence = has_evidence,
+            scores       = scores,
+        }
+    end
+
+    if not (sc == "talk" and gui_sig.answers_x == nil) then
+        if is_static_nil then
+            S.static_cache[sc] = { akey = akey, gmask = static_gmask, res = res }
+        elseif cache_key then
+            if S.cache[cache_key] == nil then
+                if (S.cache_count or 0) >= MAX_CACHE_ENTRIES then
+                    S.cache = {}
+                    S.cache_count = 0
+                end
+                S.cache_count = (S.cache_count or 0) + 1
+            end
+            S.cache[cache_key] = res
+        end
+    end
+    S.last_tier = S.last_tier or {}
+    S.last_tier[sc] = res.has_evidence and (tonumber(res.tier) or 1) or 1
+    return res
+end
+
+function get_last_screen_tier(screen_id)
+    local sc = tostring(screen_id or "")
+    if S.last_tier and S.last_tier[sc] then
+        return S.last_tier[sc]
+    end
+    return 1
+end
+
+function invalidate_screen(screen_id, gui_obj)
+    if not screen_id then
+        S.cache = {}
+        S.cache_count = 0
+        S.static_cache = {}
+        S.last_tier = {}
+        return
+    end
+    local sc_str = tostring(screen_id)
+    if S.last_tier then S.last_tier[sc_str] = nil end
+    if rawequal(gui_obj, nil) then
+        S.static_cache[sc_str] = nil
+    end
+    local prefix = sc_str .. ":"
+    local needle = H.safe_obj_key(gui_obj)
+    for k in pairs(S.cache) do
+        if k:sub(1, #prefix) == prefix then
+            if not needle or k:find(needle, 1, true) then
+                S.cache[k] = nil
+                S.cache_count = math.max(0, (S.cache_count or 0) - 1)
+            end
+        end
+    end
+end
+
+function set_mock_env_for_test(mock_xml, mock_aspect)
+    S.mock_xml = mock_xml
+    S.mock_aspect = mock_aspect
+    S.env = nil
+    S.probing_env = false
+    S.cache = {}
+    S.cache_count = 0
+    S.static_cache = {}
+end
+
+collect_xml_probe_list = H.collect_xml_probe_list
+
+function reset_for_test()
+    S.env = nil
+    S.probing_env = false
+    S.cache = {}
+    S.cache_count = 0
+    S.static_cache = {}
+    S.last_tier = {}
+    S.mock_xml = nil
+    S.mock_aspect = nil
+    S.callbacks_registered = false
+end
+
+function on_screen_resolution_changed()
+    S.env = nil
+    S.cache = {}
+    S.cache_count = 0
+    S.static_cache = {}
+    invalidate_screen(nil)
+end
+
+function on_dart_post_refresh()
+    on_screen_resolution_changed()
+end
+
+function on_game_start()
+    if _G.gp_ui_profiles then
+        _G.gp_ui_profiles.load_all(false)
+    end
+    probe_static_env(false)
+    if not S.callbacks_registered and type(_G.RegisterScriptCallback) == "function" then
+        S.callbacks_registered = true
+        pcall(_G.RegisterScriptCallback, "on_screen_resolution_changed", on_screen_resolution_changed)
+        if _G.gp_compat and type(_G.gp_compat.register_optional_callback) == "function" then
+            pcall(_G.gp_compat.register_optional_callback, "on_dart_post_refresh", on_dart_post_refresh)
+        else
+            pcall(_G.RegisterScriptCallback, "on_dart_post_refresh", on_dart_post_refresh)
+        end
+    end
+end

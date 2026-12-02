@@ -23,11 +23,11 @@ local function init_neutral(npc, ini, section, st, scheme)
     local gr = _G.game_relations
     local rel = gr.get_npcs_relation
     _G.character_community = function(obj)
-        if obj == nil or obj == db.actor then return "actor_stalker" end
+        if obj == nil or rawequal(obj, db.actor) then return "actor_stalker" end
         return cc(obj)
     end
     gr.get_npcs_relation = function(a, b)
-        if a == nil or b == nil or b == db.actor then return game_object.neutral end
+        if a == nil or b == nil or rawequal(b, db.actor) then return game_object.neutral end
         return rel(a, b)
     end
     local ok, err = pcall(orig_init_meet, npc, ini, section, st, scheme)
@@ -50,7 +50,8 @@ function flush_pending()
     pending = {}
     local n = 0
     for id, p in pairs(list) do
-        local npc = level.object_by_id(id)
+        local valid_id = type(id) == "number" and id == id and id >= 0 and id < 65535 and math.floor(id) == id
+        local npc = valid_id and level and type(level.object_by_id) == "function" and level.object_by_id(id) or nil
         if npc and p.st.meet_section == p.section then
             p.st.meet_section = nil
             local ok, err = pcall(orig_init_meet, npc, p.ini, p.section, p.st, p.scheme)
@@ -74,7 +75,12 @@ function install()
     return true
 end
 
+function on_net_destroy()
+    pending = {}
+end
+
 function on_game_start()
     install()
     RegisterScriptCallback("actor_on_update", flush_pending)
+    RegisterScriptCallback("actor_on_net_destroy", on_net_destroy)
 end

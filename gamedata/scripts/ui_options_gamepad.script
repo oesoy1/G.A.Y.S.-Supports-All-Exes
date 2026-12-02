@@ -14,12 +14,6 @@ local function exec_cmd(cmd)
 	end
 end
 
-local function open_wheel_settings()
-	if _G.ui_gp_qaw_settings and type(_G.ui_gp_qaw_settings.open) == "function" then
-		_G.ui_gp_qaw_settings.open()
-	end
-end
-
 function get_active_gamepad_name()
 	if _G.game and type(_G.game.gamepad_get_active_name) == "function" then
 		local ok, name = pcall(_G.game.gamepad_get_active_name)
@@ -84,7 +78,7 @@ end
 
 function start_gamepad_controls_ui(self)
 	if _G.ui_gp_native and type(_G.ui_gp_native.show_tab) == "function" and self and self.dialog then
-		_G.ui_gp_native.show_tab(self, "world")
+		_G.ui_gp_native.show_tab(self, "buttons")
 		return
 	end
 	if _G.ui_gp_controls and type(_G.ui_gp_controls.start_gamepad_controls_ui) == "function" then
@@ -111,6 +105,20 @@ end
 function start_gamepad_class_c_wizard_ui(self)
 	if self and self.On_Cancel then
 		pcall(self.On_Cancel, self)
+	end
+	local ub = rawget(_G, "gp_universal_bridge")
+	if type(ub) == "table" and type(ub.queue_or_run_dialog_action) == "function" then
+		ub.queue_or_run_dialog_action("wizard.open", function()
+			exec_cmd("gp_remap wizard")
+		end)
+		return
+	end
+	if type(_G.CreateTimeEvent) == "function" then
+		_G.CreateTimeEvent("gp_wizard_open", "open", 0, function()
+			exec_cmd("gp_remap wizard")
+			return true
+		end)
+		return
 	end
 	exec_cmd("gp_remap wizard")
 end
@@ -153,13 +161,58 @@ function cycle_gamepad_wheel_time_mode()
 	end
 end
 
-function on_ammo_wheel_max_types_changed()
-	if gp_wheel and gp_wheel.on_option_change then
-		pcall(gp_wheel.on_option_change)
+local mod_status_desc_item = nil
+local unavailable_desc_item = nil
+
+function is_gamepad_core_active()
+	if _G.gp_compat and type(_G.gp_compat.is_core_active) == "function" then
+		local ok, active = pcall(_G.gp_compat.is_core_active)
+		if ok then
+			return active == true
+		end
 	end
+	return true
 end
 
-local mod_status_desc_item = nil
+function refresh_gamepad_unavailable_desc()
+	if is_gamepad_core_active() then
+		return false
+	end
+	local reason = nil
+	if _G.gp_compat and type(_G.gp_compat.get_core_unavailable_reason) == "function" then
+		local ok, r = pcall(_G.gp_compat.get_core_unavailable_reason)
+		if ok then reason = r end
+	end
+	local key = "ui_mm_desc_gamepad_unavailable_engine"
+	if reason == "universal_b2_fallback" then
+		key = "ui_mm_desc_gamepad_unavailable_b2"
+	elseif reason == "universal_dll_failed" then
+		key = "ui_mm_desc_gamepad_unavailable_dll"
+	end
+	if unavailable_desc_item then
+		unavailable_desc_item.text = key
+	end
+	return true
+end
+
+function get_x_target_angle_curr()
+	if type(_G.get_console_cmd) == "function" then
+		local ok, v = pcall(_G.get_console_cmd, 2, "gp_x_target_angle")
+		if ok and type(v) == "number" then
+			return v
+		end
+	end
+	if type(_G.get_console) == "function" then
+		local ok_c, con = pcall(_G.get_console)
+		if ok_c and con and type(con.get_float) == "function" then
+			local ok_v, v = pcall(con.get_float, con, "gp_x_target_angle")
+			if ok_v and type(v) == "number" then
+				return v
+			end
+		end
+	end
+	return 10
+end
 
 function refresh_gamepad_mod_status_desc()
 	if mod_status_desc_item and gp_compat and type(gp_compat.get_options_status_text) == "function" then
@@ -209,49 +262,64 @@ local function inject_gamepad_tab()
 				size = { 512, 50 },
 			},
 			{
+				id = "desc_gamepad_unavailable",
+				type = "desc",
+				text = "ui_mm_desc_gamepad_unavailable_engine",
+				clr = { 255, 255, 195, 120 },
+				precondition = { refresh_gamepad_unavailable_desc },
+			},
+			{
 				id = "desc_gamepad_calib",
 				type = "desc",
 				text = "ui_mm_desc_gamepad_calib",
 				clr = { 255, 190, 205, 220 },
+				precondition = { is_gamepad_core_active },
 			},
 			{
 				id = "open_calibration",
 				type = "button",
 				functor_ui = { start_gamepad_calibration_ui },
+				precondition = { is_gamepad_core_active },
 				hint = "control_gamepad_open_calibration",
 			},
 			{
 				id = "reset_calibration",
 				type = "button",
 				functor = { reset_gamepad_calibration_defaults },
+				precondition = { is_gamepad_core_active },
 				hint = "control_gamepad_reset_calibration",
 			},
 			{
 				id = "line_gamepad_remap",
 				type = "line",
+				precondition = { is_gamepad_core_active },
 			},
 			{
 				id = "desc_gamepad_remap",
 				type = "desc",
 				text = "ui_mm_desc_gamepad_remap",
 				clr = { 255, 190, 205, 220 },
+				precondition = { is_gamepad_core_active },
 			},
 			{
 				id = "open_remap",
 				type = "button",
 				functor_ui = { start_gamepad_remap_ui },
+				precondition = { is_gamepad_core_active },
 				hint = "control_gamepad_open_remap",
 			},
 			{
 				id = "open_wizard_class_c",
 				type = "button",
 				functor_ui = { start_gamepad_class_c_wizard_ui },
+				precondition = { is_gamepad_core_active },
 				hint = "control_gamepad_open_wizard_class_c",
 			},
 			{
 				id = "reset_bindings",
 				type = "button",
 				functor = { reset_gamepad_bindings_defaults },
+				precondition = { is_gamepad_core_active },
 				hint = "control_gamepad_reset_bindings",
 			},
 			-- FIX-LIVE2 24: protection from accidental reload when a Dot Marks mark is aimed at (default ON)
@@ -260,6 +328,7 @@ local function inject_gamepad_tab()
 				type = "check",
 				val = 1,
 				def = true,
+				precondition = { is_gamepad_core_active },
 				hint = "control_gamepad_reload_guard",
 			},
 			-- INV-REWORK-16 (Misha 2026-11-12): inventory selection colour, variant 2 "deep blue" (gp_inv_rework.hl_deep)
@@ -268,61 +337,64 @@ local function inject_gamepad_tab()
 				type = "check",
 				val = 1,
 				def = false,
+				precondition = { is_gamepad_core_active },
 				hint = "control_gamepad_inv_hl_deep",
 			},
 			-- MENU-FOCUS-1 (2026-11-10, Misha): cursor size/brightness options removed from the menu; in menus the cursor is replaced by a white focus frame.
 			{
 				id = "line_gamepad_wheel",
 				type = "line",
+				precondition = { is_gamepad_core_active },
 			},
 			{
 				id = "desc_gamepad_wheel",
 				type = "desc",
 				text = "ui_mm_desc_gamepad_wheel",
 				clr = { 255, 190, 205, 220 },
+				precondition = { is_gamepad_core_active },
 			},
 			{
 				id = "open_wheel",
 				type = "button",
-				functor_ui = { open_wheel_settings },
+				functor_ui = { open_gamepad_wheel_settings },
+				precondition = { is_gamepad_core_active },
 				hint = "control_gamepad_open_wheel",
 			},
 			{
 				id = "cycle_wheel_time_mode",
 				type = "button",
 				functor = { cycle_gamepad_wheel_time_mode },
+				precondition = { is_gamepad_core_active },
 				hint = "control_gamepad_cycle_wheel_time_mode",
 			},
 			{
 				id = "line_gamepad_x_target",
 				type = "line",
+				precondition = { is_gamepad_core_active },
 			},
 			{
 				id = "gp_x_target_angle",
 				type = "track",
 				val = 2,
-				cmd = "gp_x_target_angle",
 				min = 0,
 				max = 30,
 				step = 1,
 				def = 10,
+				cmd = "gp_x_target_angle",
+				curr = { get_x_target_angle_curr },
+				precondition = { is_gamepad_core_active },
 				hint = "control_gamepad_x_target_angle",
 			},
 			{
 				id = "line_gamepad_ui_editor",
 				type = "line",
-			},
-			{
-				id = "gp_ui_editor",
-				type = "check",
-				val = 1,
-				def = false,
-				hint = "control_gamepad_ui_editor",
+				precondition = { is_gamepad_core_active },
 			},
 			{
 				id = "reset_ui_layout",
 				type = "button",
 				functor = { reset_ui_layout },
+				precondition = { is_gamepad_core_active },
 				hint = "control_gamepad_reset_ui_layout",
 			},
 			{
@@ -339,6 +411,7 @@ local function inject_gamepad_tab()
 		},
 	}
 
+	unavailable_desc_item = gamepad_tab.gr[2]
 	mod_status_desc_item = gamepad_tab.gr[#gamepad_tab.gr]
 
 	local insert_pos = keybind_idx and (keybind_idx + 1) or (#control_group.gr + 1)

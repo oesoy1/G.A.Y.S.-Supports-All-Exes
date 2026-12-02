@@ -1,32 +1,44 @@
 -- gp_new_game.script — W5-MENU (docs/ui/concept/00-windows-concept.md §4.1, §4.8, §4.9, §10; 02-new-game.md)
 -- Полное управление окном «Новая игра / Создание персонажа» (ui_mm_faction_select.UINewGame) с геймпада:
---   * В4: кнопка «Случайно» (footer.random) защищена удержанием A 0,3 + 0,7 с с кольцом на значке (раннее отпускание — отказ).
+--   * В4: кнопка «Случайно» (footer.random) защищена удержанием A 0,3 + 0,4 с с кольцом на значке в нижней полосе (раннее отпускание — отказ).
 --   * В10 [решено без Миши]: при нехватке очков снаряжения (cost > points_left) — тряска рамки + вибрация (w.deny)
 --     и красная вспышка счётчика g.text_points_left на 550 мс.
---   * В16: выпадающие списки (list_map, list_difficulty, list_economy, list_hardcore_*) открываются по A и закрываются по B без смены.
+--   * В16: все 6 выпадающих списков (list_map, list_difficulty, list_economy, list_hardcore_*, list_timer + динамические)
+--     работают через нативный Universal C++ путь и legacy/Lua fallback, подхватываются при открытии мышью и закрываются на КиМ.
+--   * Решение 7а: кнопки BACK / RANDOMIZE / START в едином родном виде без иконок поверх кнопок; все подсказки (включая Y Описание) в нижней полосе STRIP.
 --   * Значки Dot Marks через провайдер gp_icons (стиль/масштаб/режим подсказок gp_icons.hints_visible("menu") + gp_hint_align).
 
 _GP_FILE_MARKER = "GAYS_REL1_20261114"
-local w = gp_workshop
+local w = setmetatable({}, { __index = function(_, k) local gw = rawget(_G, [[gp_workshop]]); return gw and gw[k] end })
 local PANELS = {"character", "equipment", "available", "modes"}
 local MODE_FIELDS = {
-    {"list_difficulty"}, {"list_economy"}, {"ck_story", "OnCheckSetStory"},
+    {"list_difficulty", "OnSelectDifficulty"}, {"list_economy", "OnSelectEconomy"}, {"ck_story", "OnCheckSetStory"},
     {"ck_azazel_mode", "OnCheckSetAzazel"}, {"ck_survival", "OnCheckSetSurvival"},
     {"ck_soulslike_mode", "OnCheckSetSoulslike"}, {"ck_hardcore", "OnCheckHardcore"}, {"ck_warfare", "OnCheckSetWarfare"},
-    {"ck_campfire"}, {"ck_routes"}, {"ck_conditions"}, {"list_hardcore_lives"},
-    {"list_hardcore_regen"}, {"list_timer"},
+    {"ck_campfire"}, {"ck_routes"}, {"ck_conditions"}, {"list_hardcore_lives", "OnSelectHardcoreLives"},
+    {"list_hardcore_regen", "OnSelectHardcoreRegen"}, {"list_timer", "OnSelectTimer"},
+}
+local COMBO_FIELDS = {
+    {"list_map", "OnSelectMap"},
+    {"list_difficulty", "OnSelectDifficulty"},
+    {"list_economy", "OnSelectEconomy"},
+    {"list_hardcore_lives", "OnSelectHardcoreLives"},
+    {"list_hardcore_regen", "OnSelectHardcoreRegen"},
+    {"list_timer", "OnSelectTimer"},
 }
 local POINTS_FLASH_MS = 550
 local POINTS_RED = GetARGB(255, 235, 75, 75)
--- FIX-LIVE1 п.2 (Миша 2026-11-15): подсказки — нижняя полоса как в главном меню (ui_gp_pause.build_strip),
--- значки больше не стоят внутри кнопок «Начать»/«Случайно» и не висят над «Назад».
+-- Решение 7а: нижняя полоса как в главном меню (ui_gp_pause.build_strip),
+-- значки поверх кнопок BACK / RANDOMIZE / START убраны; Y «Описание» на панелях 1..4; A (удерж.) «Случайно» при фокусе на RANDOMIZE.
 local STRIP = {
-    { slot = "south", text = "st_gp_hint_select" },                      -- 1 A
-    { slot = "east", text = "st_gp_hint_back" },                         -- 2 B
-    { slot = "back", text = "st_gp_hint_panel" },                        -- 3 View (next block; FIX-LIVE2 p.4)
-    { slot = "back", text = "st_gp_hint_to_buttons" },                   -- 4 View (панели -> кнопки)
-    { slot = "back", text = "st_gp_hint_to_panels" },                    -- 5 View (кнопки -> панели)
-    { slot = "west", text = "st_gp_hint_start_game" },                   -- 6 X (удержание)
+    { slot = "south", text = "st_gp_hint_select" },                      -- 1 A: Выбрать
+    { slot = "south", text = "st_mm_btn_new_game_rand", hold = true },   -- 2 A (удерж.): Случайно (footer.random)
+    { slot = "east",  text = "st_gp_hint_back" },                        -- 3 B: Назад
+    { slot = "north", text = "ui_gp_inv_hint_desc" },                    -- 4 Y: Описание (панели 1..4)
+    { slot = "back",  text = "st_gp_hint_panel" },                       -- 5 View: Панель (панели 1..3)
+    { slot = "back",  text = "st_gp_hint_to_buttons" },                  -- 6 View: К кнопкам (панель 4)
+    { slot = "back",  text = "st_gp_hint_to_panels" },                   -- 7 View: К панелям (footer)
+    { slot = "west",  text = "st_gp_hint_start_game", hold = true },     -- 8 X (удерж.): Начать (панели 1..4 и footer)
 }
 local STRIP_GAP = 18       -- от нижнего края окна до середины полосы
 local STRIP_MAX_Y = 752
@@ -65,11 +77,130 @@ local function state(g)
     return g._gp_character
 end
 
+local function norm_rect(r)
+    if type(r) ~= "table" then return nil end
+    if type(r.x1) == "number" and type(r.y1) == "number" and type(r.x2) == "number" and type(r.y2) == "number" then
+        if (r.x2 - r.x1) > 1 and (r.y2 - r.y1) > 1 then
+            return { x1 = r.x1, y1 = r.y1, x2 = r.x2, y2 = r.y2 }
+        end
+        return nil
+    end
+    if type(r.x) == "number" and type(r.y) == "number" and type(r.w) == "number" and type(r.h) == "number" then
+        if r.w > 1 and r.h > 1 then
+            return { x1 = r.x, y1 = r.y, x2 = r.x + r.w, y2 = r.y + r.h }
+        end
+    end
+    return nil
+end
+
+local function combo_expanded(cb, ub)
+    if not cb then return false end
+    if type(cb.GamepadIsExpanded) == "function" and cb:GamepadIsExpanded() then return true end
+    if type(ub) == "table" and type(ub.combo_is_expanded) == "function" and ub.combo_is_expanded(cb) then return true end
+    return false
+end
+
+local function combo_cur_idx(cb, ub)
+    if not cb then return 0 end
+    if type(ub) == "table" and type(ub.combo_current_idx) == "function" then
+        local idx = tonumber(ub.combo_current_idx(cb))
+        if idx and idx >= 0 then return math.floor(idx) end
+    end
+    if type(cb.GetCurrentIdx) == "function" then
+        local ok, idx = pcall(cb.GetCurrentIdx, cb)
+        local n = ok and tonumber(idx) or nil
+        if n and n >= 0 then return math.floor(n) end
+    end
+    return 0
+end
+
+local function close_combo(g, s)
+    local cb = s.combo
+    if not cb then return end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if combo_expanded(cb, ub) then
+        if type(cb.GamepadShowList) == "function" then
+            pcall(cb.GamepadShowList, cb, false)
+        elseif type(ub) == "table" and type(ub.combo_show_list) == "function" then
+            pcall(ub.combo_show_list, cb, false, g)
+        end
+    end
+    s.combo, s.combo_cb = nil, nil
+end
+
+local function cancel_hold(s)
+    if not s.hold then return end
+    s.hold = nil
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.cancel_menu_hold) == "function" then
+        pcall(ub.cancel_menu_hold)
+    end
+end
+
+local function extra_mode_controls(g, seen)
+    local out = {}
+    local skip = {
+        list_map = true, ck_reset = true, ck_states = true,
+    }
+    local function scan(tbl)
+        if type(tbl) ~= "table" then return end
+        for k, v in pairs(tbl) do
+            if type(k) == "string" and not skip[k] and not k:match("_cap$")
+                and v ~= nil and not seen[v] and (type(v) == "userdata" or type(v) == "table")
+                and w.shown(v) and w.enabled(v) then
+                if (k:sub(1, 5) == "list_" or k:sub(1, 3) == "cb_" or k:sub(1, 6) == "combo_")
+                    and (type(v.CurrentID) == "function" or type(v.GetTextOf) == "function"
+                        or type(v.AddItem) == "function" or type(v.GamepadIsExpanded) == "function") then
+                    seen[v] = true
+                    out[#out + 1] = { field = k, ctrl = v, kind = "combo" }
+                elseif (k:sub(1, 3) == "ck_" or k:sub(1, 6) == "check_")
+                    and type(v.GetCheck) == "function" and type(v.SetCheck) == "function" then
+                    seen[v] = true
+                    out[#out + 1] = { field = k, ctrl = v, kind = "check" }
+                end
+            end
+        end
+    end
+    scan(g)
+    if type(g.templ_options) == "table" then scan(g.templ_options) end
+    table.sort(out, function(a, b) return a.field < b.field end)
+    return out
+end
+
+local function find_expanded_combo(g, ub)
+    local seen = {}
+    for _, entry in ipairs(COMBO_FIELDS) do
+        local cb = g[entry[1]]
+        if cb then
+            seen[cb] = true
+            if combo_expanded(cb, ub) then return cb, entry[2] end
+        end
+    end
+    for _, item in ipairs(extra_mode_controls(g, seen)) do
+        if item.kind == "combo" and combo_expanded(item.ctrl, ub) then
+            return item.ctrl, nil
+        end
+    end
+    return nil, nil
+end
+
 local function active_layer(g, s)
     if w.shown(g.dialog_1) then return "faction" end
     if w.shown(g.dialog_2) then return "profile" end
-    if s.combo and s.combo:GamepadIsExpanded() then return "combo" end
-    s.combo = nil
+    local ub = rawget(_G, "gp_universal_bridge")
+    if s.combo and combo_expanded(s.combo, ub) then
+        return "combo"
+    end
+    s.combo, s.combo_cb = nil, nil
+    local exp_cb, exp_name = find_expanded_combo(g, ub)
+    if exp_cb then
+        s.combo, s.combo_cb = exp_cb, exp_name
+        if not s.memory.combo then
+            s.memory.combo = "combo." .. tostring(combo_cur_idx(exp_cb, ub))
+            s.reveal = true
+        end
+        return "combo"
+    end
     return s.footer and "footer" or PANELS[s.panel]
 end
 
@@ -79,24 +210,29 @@ local function collect(g, s, layer)
         if not w.shown(control) or not w.enabled(control) then return end
         local t = extra or {}
         t.action, t.clip = action, clip
-        w.add_target(list, id, layer, control, w.abs_rect(control), "btn", t)
+        w.add_target(list, id, layer, control, w.abs_rect(control), t.kind or "btn", t)
     end
-    local controls = g.gp_controls
+    local controls = g.gp_controls or {}
     if layer == "character" then
-        add("character.faction", controls.faction, "OnFactionClicked")
-        add("character.profile", controls.icon, "OnIconClicked")
-        add("character.location", g.list_map, "combo")
+        add("character.faction", controls.faction or g.btn_faction, "OnFactionClicked")
+        add("character.profile", controls.icon or g.btn_icon, "OnIconClicked")
+        add("character.location", g.list_map, "combo", nil, {callback = "OnSelectMap"})
         add("character.name", g.character_name, "keyboard")
     elseif layer == "footer" then
-        add("footer.back", controls.back, "OnQuit")
-        add("footer.random", controls.random, "OnRandomize")
-        add("footer.start", controls.start, "OnStartGame")
+        add("footer.random", controls.random or g.btn_random or g.btn_rand, "OnRandomize")
     elseif layer == "modes" then
+        local seen = {}
         for _, entry in ipairs(MODE_FIELDS) do
             local field = entry[1]
+            local ctrl = g[field]
+            if ctrl then seen[ctrl] = true end
             local clip = field ~= "list_difficulty" and field ~= "list_economy" and g.scroll_options or nil
-            add("modes." .. field, g[field], field:sub(1, 5) == "list_" and "combo" or "check",
-                clip, {callback = entry[2]})
+            local is_list = (field:sub(1, 5) == "list_")
+            add("modes." .. field, ctrl, is_list and "combo" or "check",
+                clip, {callback = entry[2], kind = (not is_list) and "chksq" or nil})
+        end
+        for _, item in ipairs(extra_mode_controls(g, seen)) do
+            add("modes." .. item.field, item.ctrl, item.kind, g.scroll_options, item.kind == "check" and {kind = "chksq"} or nil)
         end
     elseif layer == "faction" then
         for key, control in pairs(g.btn_faction) do
@@ -107,13 +243,39 @@ local function collect(g, s, layer)
             add("profile." .. i, g.btn_icon[i], "OnIconSelect", g.scroll_icon, {value = i})
         end
     elseif layer == "combo" then
-        local scroll = s.combo:GamepadList()
-        local i = 0
-        while true do
-            local row = s.combo:GamepadListItem(i)
-            if not row then break end
-            add("combo." .. i, row, "select", scroll, {value = i})
-            i = i + 1
+        local ub = rawget(_G, "gp_universal_bridge")
+        if s.combo then
+            local scroll = (type(s.combo.GamepadList) == "function" and s.combo:GamepadList())
+                or (type(ub) == "table" and type(ub.combo_list) == "function" and ub.combo_list(s.combo)) or nil
+            local i = 0
+            while i < 256 do
+                local row = nil
+                if type(s.combo.GamepadListItem) == "function" then
+                    row = s.combo:GamepadListItem(i)
+                elseif type(ub) == "table" and type(ub.combo_list_item) == "function" then
+                    row = ub.combo_list_item(s.combo, i)
+                end
+                if not row then break end
+                add("combo." .. i, row, "select", scroll, {value = i, idx = i})
+                i = i + 1
+            end
+            if #list == 0 and type(ub) == "table" and type(ub.combo_count) == "function" then
+                local n = tonumber(ub.combo_count(s.combo)) or 0
+                if n > 0 then
+                    local base = w.abs_rect(s.combo) or { x1 = 0, y1 = 0, x2 = 100, y2 = 24 }
+                    for idx = 0, math.min(n, 256) - 1 do
+                        local ir = (type(ub.combo_item_rect) == "function" and norm_rect(ub.combo_item_rect(s.combo, idx))) or nil
+                        local r = ir or {
+                            x1 = base.x1, y1 = base.y2 + idx * 20,
+                            x2 = base.x2, y2 = base.y2 + (idx + 1) * 20,
+                        }
+                        w.add_target(list, "combo." .. idx, "combo", s.combo, r, "btn", {
+                            action = "select", value = idx, idx = idx,
+                            native_combo = true, has_rect = (ir ~= nil),
+                        })
+                    end
+                end
+            end
         end
     else
         local container = layer == "equipment" and "inventory" or "loadout"
@@ -125,7 +287,7 @@ local function collect(g, s, layer)
             target.id = layer .. ".item." .. section .. "." .. counts[section]
             target.action, target.container = "item", container
         end
-        if layer == "equipment" then add("equipment.reset", g.ck_reset, "OnCheckResetList") end
+        if layer == "equipment" then add("equipment.reset", g.ck_reset, "OnCheckResetList", nil, {kind = "chksq"}) end
     end
     return list
 end
@@ -133,7 +295,7 @@ end
 local function focus(g, s, layer, list)
     local target = w.by_id(list, s.memory[layer])
     if target then return target end
-    if layer == "footer" then return w.by_id(list, "footer.start") end
+    if layer == "footer" then return w.by_id(list, "footer.start") or list[1] end
     if layer == "faction" then
         return w.by_id(list, "faction." .. tostring(g.selected_faction)) or w.reading_first(list)
     end
@@ -142,7 +304,9 @@ local function focus(g, s, layer, list)
             if icon == g.selected_icon then return w.by_id(list, "profile." .. i) or list[1] end
         end
     elseif layer == "combo" then
-        return w.by_id(list, "combo." .. s.combo:GetCurrentIdx()) or list[1]
+        local ub = rawget(_G, "gp_universal_bridge")
+        local cidx = combo_cur_idx(s.combo, ub)
+        return w.by_id(list, "combo." .. tostring(cidx)) or list[1]
     end
     if layer == "equipment" or layer == "available" then
         local previous = s.last_rect and s.last_rect[layer]
@@ -161,6 +325,9 @@ local function focus(g, s, layer, list)
 end
 
 local function clipped(t)
+    if t.native_combo then
+        return t.has_rect and t.r or nil
+    end
     local view = t.view or (t.clip and w.abs_rect(t.clip))
     local r = t.r
     if not view then return r end
@@ -170,6 +337,18 @@ local function clipped(t)
 end
 
 local function reveal(t)
+    if not t then return end
+    if t.native_combo then
+        local ub = rawget(_G, "gp_universal_bridge")
+        if type(ub) == "table" and type(ub.combo_reveal_item) == "function" then
+            local nr = norm_rect(ub.combo_reveal_item(t.w, t.idx))
+            if nr then
+                t.r = nr
+                t.has_rect = true
+            end
+        end
+        return
+    end
     local view = t.view or (t.clip and w.abs_rect(t.clip))
     if not view then return end
     local r, dy = t.r, 0
@@ -177,11 +356,36 @@ local function reveal(t)
     elseif r.y2 > view.y2 then dy = r.y2 - view.y2 end
     if dy == 0 then return end
     if t.cc then
-        t.cc:Scroll_SetPos(t.cc.scroll_pos + dy)
-    else
+        if type(t.cc.Scroll_SetPos) == "function" then
+            local base = tonumber(t.cc.scroll_pos)
+                or (t.cc.scroll and type(t.cc.scroll.GetCurrentScrollPos) == "function" and tonumber(t.cc.scroll:GetCurrentScrollPos()))
+                or 0
+            t.cc:Scroll_SetPos(math.max(0, base + dy), true)
+        elseif t.cc.scroll and type(t.cc.scroll.SetScrollPos) == "function" then
+            local scroll = t.cc.scroll
+            local value = (tonumber(scroll:GetCurrentScrollPos()) or 0) + dy
+            local mn = tonumber(scroll:GetMinScrollPos()) or 0
+            local mx = tonumber(scroll:GetMaxScrollPos()) or value
+            local pos = math.floor(math.max(mn, math.min(mx, value)) + 0.5)
+            scroll:SetScrollPos(pos)
+            t.cc.scroll_pos = pos
+        end
+    elseif t.clip and type(t.clip.GetCurrentScrollPos) == "function" and type(t.clip.SetScrollPos) == "function" then
         local scroll = t.clip
-        local value = scroll:GetCurrentScrollPos() + dy
-        scroll:SetScrollPos(math.floor(math.max(scroll:GetMinScrollPos(), math.min(scroll:GetMaxScrollPos(), value)) + 0.5))
+        local value = (tonumber(scroll:GetCurrentScrollPos()) or 0) + dy
+        local mn = tonumber(scroll:GetMinScrollPos()) or 0
+        local mx = tonumber(scroll:GetMaxScrollPos()) or value
+        scroll:SetScrollPos(math.floor(math.max(mn, math.min(mx, value)) + 0.5))
+    end
+    local nr = w.abs_rect(t.w)
+    if nr then t.r = nr end
+end
+
+local function set_frame_rect(g, layer, t, r)
+    if (layer == "equipment" or layer == "available") and t and t.action == "item" and r then
+        g._rw_frame_rect = r
+    else
+        g._rw_frame_rect = nil
     end
 end
 
@@ -189,11 +393,27 @@ function query(g, x, y)
     local s = state(g)
     local layer = active_layer(g, s)
     local target = focus(g, s, layer, collect(g, s, layer))
+    if target and target.native_combo and (not target.has_rect or s.reveal) then
+        reveal(target)
+        s.reveal = nil
+    end
     local r = target and clipped(target)
     if not r then return w.no_hit(x, y) end
     local cx, cy = w.center(r)
     return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=%s",
         cx, cy, r.x2 - r.x1, r.y2 - r.y1, target.kind)
+end
+
+function focused_widget(g, x, y)
+    if not (g and w.shown(g)) then return nil end
+    local s = state(g)
+    local layer = active_layer(g, s)
+    local list = collect(g, s, layer)
+    local cur = (x and y) and w.target_at(list, x, y) or focus(g, s, layer, list)
+    if cur and (cur.kind == "chksq" or cur.kind == "trk") and cur.w then
+        return cur.w, cur.kind
+    end
+    return nil
 end
 
 -- FIX-LIVE2 p.4 (Misha 2026-11-16, 4a): LS moves the frame freely over the whole window. Inside the current
@@ -212,33 +432,118 @@ local function enter_layer(s, layer)
     end
 end
 
+local function best_modes_dir(list, cur, dir)
+    if dir == 1 or dir == 2 then
+        return w.best_dir(list, cur.r, dir)
+    end
+    local cx, cy = w.center(cur.r)
+    local same_best, same_score
+    local col_best, col_score
+    for _, t in ipairs(list) do
+        if not rawequal(t, cur) then
+            local tx, ty = w.center(t.r)
+            local along = (dir == 4) and (tx - cx) or (cx - tx)
+            if along > 1 then
+                local y_overlap = t.r.y1 < cur.r.y2 - 1 and t.r.y2 > cur.r.y1 + 1
+                local dy = math.abs(ty - cy)
+                if y_overlap or dy <= 14 then
+                    local sc = along + dy * 2
+                    if not same_score or sc < same_score then
+                        same_best, same_score = t, sc
+                    end
+                else
+                    local strict_x = (dir == 4) and (t.r.x1 >= cur.r.x2 - 1) or (t.r.x2 <= cur.r.x1 + 1)
+                    local allowed = strict_x and (cur.clip == nil or t.clip ~= nil)
+                    if allowed then
+                        local sc = dy * 3 + along
+                        if not col_score or sc < col_score then
+                            col_best, col_score = t, sc
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return same_best or col_best
+end
+
 function snap(g, x, y, dir)
     local s = state(g)
     local layer = active_layer(g, s)
     if layer == "combo" and dir > 2 then return w.stay(x, y) end
     local list = collect(g, s, layer)
     local cur = focus(g, s, layer, list)
-    local target = cur and w.best_dir(list, cur.r, dir)
-    if not target and cur and (layer == "footer" or layer == PANELS[s.panel]) then
-        local others = {}
-        for _, name in ipairs({ "character", "equipment", "available", "modes", "footer" }) do
-            if name ~= layer then
-                for _, t in ipairs(collect(g, s, name)) do
-                    if clipped(t) then others[#others + 1] = t end
+    local target, to
+
+    if not cur and layer == "available" then
+        local order = (dir == 3 and {"equipment", "character"})
+            or (dir == 2 and {"modes", "footer"})
+            or (dir == 1 and {"character"}) or nil
+        if order then
+            for _, dst in ipairs(order) do
+                local dlist = collect(g, s, dst)
+                local pick = focus(g, s, dst, dlist)
+                if pick then
+                    target, to = pick, dst
+                    break
                 end
             end
         end
-        local cr = clipped(cur) or cur.r
-        target = w.best_dir(others, cr, dir)
-        if target then
-            local to = layer_of(target.id)
-            enter_layer(s, to)
-            s.memory[to], s.reveal, s.hold = target.id, true, nil
-            return w.stay(x, y)
+    elseif cur then
+        if layer == "combo" and cur.native_combo then
+            local step = (dir == 2) and 1 or -1
+            target = w.by_id(list, "combo." .. tostring((cur.idx or 0) + step))
+        elseif layer == "modes" then
+            target = best_modes_dir(list, cur, dir)
+        else
+            target = w.best_dir(list, cur.r, dir)
+        end
+
+        if not target and (layer == "footer" or layer == PANELS[s.panel]) then
+            local cr = clipped(cur) or cur.r
+            if layer == "modes" and dir == 2 then
+                local cx = w.center(cr)
+                local best_f, best_dx
+                for _, ft in ipairs(collect(g, s, "footer")) do
+                    local ftx = w.center(ft.r)
+                    local dx = math.abs(ftx - cx)
+                    if not best_dx or dx < best_dx then best_f, best_dx = ft, dx end
+                end
+                if best_f then target, to = best_f, "footer" end
+            end
+            if not target then
+                local others = {}
+                for _, name in ipairs({ "character", "equipment", "available", "modes", "footer" }) do
+                    if name ~= layer then
+                        for _, t in ipairs(collect(g, s, name)) do
+                            if clipped(t) then others[#others + 1] = t end
+                        end
+                    end
+                end
+                local pick = w.best_dir(others, cr, dir)
+                if pick then
+                    target, to = pick, layer_of(pick.id)
+                end
+            end
         end
     end
+
     if target then
-        s.memory[layer], s.reveal, s.hold = target.id, true, nil
+        cancel_hold(s)
+        local dst = to or layer
+        if to then enter_layer(s, to) end
+        s.memory[dst] = target.id
+        reveal(target)
+        local nr = clipped(target)
+        if nr then
+            s.reveal = nil
+            w.move_cursor(w.center(nr))
+            s.last_rect = s.last_rect or {}
+            s.last_rect[dst] = target.r
+            set_frame_rect(g, dst, target, nr)
+        else
+            s.reveal = true
+        end
     end
     return w.stay(x, y)
 end
@@ -254,21 +559,30 @@ function button(g, name, phase)
     if phase ~= "press" then
         local hold = s.hold
         s.hold = nil
-        if phase == "hold" and name == "X" and hold == layer then
-            return queue(s, "start", layer)
+        if name == "X" and hold and hold == layer then
+            if phase == "hold" then
+                return queue(s, "start", layer)
+            end
+            if phase == "release" then
+                return w.deny()
+            end
+            return "used"
         end
         if hold == "footer.random" and name == "A" then
             if phase == "hold" and layer == "footer" then
                 return queue(s, "random_hold", layer, "footer.random")
             end
-            return w.deny()
+            if phase == "release" then
+                return w.deny()
+            end
+            return "used"
         end
         return "used"
     end
     if name == "X" and (layer == "footer" or layer == PANELS[s.panel]) then
         s.hold = layer
         local ring = w.ring_suffix(s.start_icon)
-        if ring == "" then ring = w.ring_suffix(g.gp_controls and g.gp_controls.start) end
+        if ring == "" then ring = w.ring_suffix((g.gp_controls and g.gp_controls.start) or g.btn_start) end
         return "hold:300:400" .. ring
     end
     -- FIX-LIVE2 p.4: LB/RB no longer switch blocks (swallowed, nothing happens)
@@ -276,12 +590,13 @@ function button(g, name, phase)
         return "used"
     end
     local cur = focus(g, s, layer, collect(g, s, layer))
-    -- В4: «Случайно» в подвале Новой игры требует удержания 0,3 + 0,7 с с белым кольцом.
+    -- В4: «Случайно» в подвале Новой игры требует удержания 0,3 + 0,4 с с белым кольцом на значке нижней полосы.
     if name == "A" and layer == "footer" and cur and cur.id == "footer.random" then
         s.hold = "footer.random"
-        local ring = w.ring_suffix(s.random_icon)
+        local ring = w.ring_suffix(s.random_hold_icon)
+        if ring == "" then ring = w.ring_suffix(s.random_icon) end
         if ring == "" then ring = w.ring_suffix(cur.w) end
-        return "hold:300:700" .. ring
+        return "hold:300:400" .. ring
     end
     return queue(s, name, layer, cur and cur.id)
 end
@@ -300,8 +615,9 @@ local function execute(g, s, e)
     local layer = active_layer(g, s)
     if layer ~= e.layer then return end
     if e.name == "B" then
-        s.hold = nil
-        if layer == "combo" then s.combo:GamepadShowList(false); s.combo = nil
+        cancel_hold(s)
+        if layer == "combo" then
+            close_combo(g, s)
         elseif layer == "faction" then g:PopupFaction_Show(false)
         elseif layer == "profile" then g:PopupIcon_Show(false)
         elseif layer == "footer" then s.footer = nil
@@ -317,13 +633,31 @@ local function execute(g, s, e)
         if not target then return end
         local action = target.action
         if action == "combo" then
-            s.combo, s.memory.combo, s.reveal = target.w, nil, true
-            s.combo:GamepadShowList(true)
+            local ub = rawget(_G, "gp_universal_bridge")
+            local cb_name = target.callback or (rawequal(target.w, g.list_map) and "OnSelectMap" or nil)
+            if type(target.w.GamepadShowList) == "function" then
+                local cidx = combo_cur_idx(target.w, ub)
+                s.combo, s.combo_cb, s.memory.combo, s.reveal = target.w, cb_name, "combo." .. tostring(cidx), true
+                s.combo:GamepadShowList(true)
+            elseif type(ub) == "table" and type(ub.combo_show_list) == "function" and ub.combo_show_list(target.w, true, g) then
+                local cidx = combo_cur_idx(target.w, ub)
+                s.combo, s.combo_cb, s.memory.combo, s.reveal = target.w, cb_name, "combo." .. tostring(cidx), true
+            end
         elseif action == "select" then
-            s.combo:GamepadSelect(target.value)
-            s.combo = nil
+            local cb, cb_name = s.combo, s.combo_cb
+            local ub = rawget(_G, "gp_universal_bridge")
+            s.combo, s.combo_cb = nil, nil
+            if cb and type(cb.GamepadSelect) == "function" then
+                cb:GamepadSelect(target.value)
+            elseif cb and type(ub) == "table" and type(ub.combo_select) == "function" then
+                ub.combo_select(cb, target.value, g, function()
+                    if cb_name and type(g[cb_name]) == "function" then
+                        g[cb_name](g)
+                    end
+                end)
+            end
         elseif action == "keyboard" then
-            game.gamepad_new_game_keyboard(g.character_name)
+            game.gamepad_new_game_keyboard(g.character_name, "NewGameName", nil, { owner = g })
         elseif action == "item" then
             local cost = target.ci.flags.value
             if not cost or cost <= 0 or (layer == "available" and cost > g.points_left) then
@@ -347,20 +681,29 @@ local function execute(g, s, e)
         elseif action == "OnStartGame" then
             start(g, s)
         else
-            if action == "OnCheckResetList" or action == "OnFactionSelect" then
+            if action == "OnCheckResetList" then
+                if type(target.w.GetCheck) == "function" and type(target.w.SetCheck) == "function" then
+                    target.w:SetCheck(not target.w:GetCheck())
+                end
+                s.memory.equipment, s.memory.available, s.last_rect = nil, nil, nil
+            elseif action == "OnFactionSelect" then
                 s.memory.equipment, s.memory.available, s.last_rect = nil, nil, nil
             end
-            g[action](g, target.value)
+            if type(g[action]) == "function" then
+                g[action](g, target.value)
+            end
             s.reveal = true
         end
     elseif layer == "footer" and e.name == "View" then
         -- FIX-LIVE2 p.4: View goes round: blocks 1..4 -> bottom buttons -> block 1
-        s.footer, s.hold, s.panel, s.reveal = nil, nil, 1, true
+        cancel_hold(s)
+        s.footer, s.panel, s.reveal = nil, 1, true
     elseif layer == PANELS[s.panel] then
         if e.name == "View" then
+            cancel_hold(s)
             if s.panel < #PANELS then s.panel, s.reveal = s.panel + 1, true
-            else s.footer = true end
-            s.hold = nil
+            elseif #collect(g, s, "footer") > 0 then s.footer = true
+            else s.panel, s.reveal = 1, true end
         elseif e.name == "Y" then
             -- FIX-LIVE3 п.3/4: Y во всех блоках скрывает/показывает и карточку предмета, и подсказки режимов
             -- FIX-LIVE2 p.30 (30a): own flag for this opening; the card hook keeps it hidden on every Update
@@ -375,25 +718,110 @@ local function execute(g, s, e)
     end
 end
 
+local function scroll_cc(s, cc, key, y, dt)
+    if not cc then return false end
+    local step = (tonumber(y) or 0) * 260 * (tonumber(dt) or 0) / 1000
+    if type(cc.Scroll_SetPos) == "function" then
+        local cur = (cc.scroll and type(cc.scroll.GetCurrentScrollPos) == "function" and tonumber(cc.scroll:GetCurrentScrollPos()))
+            or tonumber(cc.scroll_pos) or 0
+        s.scroll_acc = s.scroll_acc or {}
+        local acc = s.scroll_acc[key]
+        if not acc or math.floor(acc + 0.5) ~= math.floor(cur + 0.5) then acc = cur end
+        acc = math.max(0, acc + step)
+        local ip = math.floor(acc + 0.5)
+        if ip ~= math.floor(cur + 0.5) then
+            cc:Scroll_SetPos(ip, true)
+            local after = (cc.scroll and type(cc.scroll.GetCurrentScrollPos) == "function" and tonumber(cc.scroll:GetCurrentScrollPos()))
+                or tonumber(cc.scroll_pos) or ip
+            if after ~= ip then acc = after end
+        end
+        s.scroll_acc[key] = acc
+        return true
+    elseif cc.scroll then
+        w.sv_scroll(cc.scroll, key, y, dt, 260)
+        if type(cc.scroll.GetCurrentScrollPos) == "function" then
+            cc.scroll_pos = cc.scroll:GetCurrentScrollPos()
+        end
+        return true
+    end
+    return false
+end
+
+local function rebind_visible_focus(g, s, layer)
+    local list = collect(g, s, layer)
+    local cur = focus(g, s, layer, list)
+    if not cur or clipped(cur) then return end
+    local cx, cy = w.center(cur.r)
+    local best, best_d
+    for _, t in ipairs(list) do
+        local same_container = (cur.cc and rawequal(t.cc, cur.cc))
+            or (cur.clip and rawequal(t.clip, cur.clip))
+            or (not cur.cc and not cur.clip)
+        if same_container and clipped(t) then
+            local tx, ty = w.center(t.r)
+            local d = (tx - cx)^2 + (ty - cy)^2
+            if not best_d or d < best_d then best, best_d = t, d end
+        end
+    end
+    if best then
+        s.memory[layer] = best.id
+        s.reveal = nil
+        local nr = clipped(best)
+        if nr then
+            w.move_cursor(w.center(nr))
+            s.last_rect = s.last_rect or {}
+            s.last_rect[layer] = best.r
+            set_frame_rect(g, layer, best, nr)
+        end
+    end
+end
+
 function scroll(g, y, dt)
     local s = state(g)
     local layer = active_layer(g, s)
     if layer == "character" then
         if w.shown(g.scroll_desc) then w.sv_scroll(g.scroll_desc, "new_game_desc", y, dt, 260) end
     elseif layer == "modes" then
-        if w.shown(g.scroll_options) then w.sv_scroll(g.scroll_options, "new_game_opts", y, dt, 260) end
+        if w.shown(g.scroll_options) then
+            w.sv_scroll(g.scroll_options, "new_game_opts", y, dt, 260)
+            rebind_visible_focus(g, s, layer)
+        end
     elseif layer == "faction" then
-        if w.shown(g.scroll_faction) then w.sv_scroll(g.scroll_faction, "new_game_fac", y, dt, 260) end
+        if w.shown(g.scroll_faction) then
+            w.sv_scroll(g.scroll_faction, "new_game_fac", y, dt, 260)
+            rebind_visible_focus(g, s, layer)
+        end
     elseif layer == "profile" then
-        if w.shown(g.scroll_icon) then w.sv_scroll(g.scroll_icon, "new_game_ico", y, dt, 260) end
+        if w.shown(g.scroll_icon) then
+            w.sv_scroll(g.scroll_icon, "new_game_ico", y, dt, 260)
+            rebind_visible_focus(g, s, layer)
+        end
+    elseif layer == "combo" then
+        local ub = rawget(_G, "gp_universal_bridge")
+        local sv = s.combo and ((type(s.combo.GamepadList) == "function" and s.combo:GamepadList())
+            or (type(ub) == "table" and type(ub.combo_list) == "function" and ub.combo_list(s.combo))) or nil
+        if w.shown(sv) then
+            w.sv_scroll(sv, "new_game_combo", y, dt, 260)
+            rebind_visible_focus(g, s, layer)
+        elseif s.combo and type(ub) == "table" and type(ub.combo_scroll_px) == "function" then
+            local dy_px = (tonumber(y) or 0) * 260 * (tonumber(dt) or 0) / 1000
+            if dy_px ~= 0 then
+                local ok_sc, first_idx, first_rect = ub.combo_scroll_px(s.combo, dy_px)
+                if ok_sc and type(first_idx) == "number" then
+                    s.memory.combo = "combo." .. tostring(math.floor(first_idx))
+                    s.reveal = nil
+                    local nr = norm_rect(first_rect)
+                    if nr then w.move_cursor(w.center(nr)) end
+                end
+            end
+        end
     elseif layer == "equipment" or layer == "available" then
         -- FIX-LIVE2 p.30/31 (31a): RS scrolls the item card first; hidden (Y) or short card -> the list under the frame
         local m = inv_mod()
         if not (m and m.info_scroll and m.info_scroll(g.item_info, y, dt)) then
-            local cc = g.CC[layer == "equipment" and "inventory" or "loadout"]
-            if cc and cc.scroll then
-                w.sv_scroll(cc.scroll, "new_game_items", y, dt, 260)
-                cc.scroll_pos = cc.scroll:GetCurrentScrollPos()
+            local cc = g.CC and g.CC[layer == "equipment" and "inventory" or "loadout"]
+            if scroll_cc(s, cc, "new_game_items_" .. layer, y, dt) then
+                rebind_visible_focus(g, s, layer)
             end
         end
     end
@@ -412,9 +840,14 @@ function update(g)
         -- FIX-LIVE2 p.30: cards hidden by Y come back on the next opening of the window
         s.desc_hidden = nil
         if g.item_info then g.item_info._gp_own_hide = false end
+        close_combo(g, s)
+        g._rw_frame_rect = nil
     end
     if not rawequal(current(), g) or not w.is_gamepad() then
-        s.queue, s.hold = {}, nil
+        close_combo(g, s)
+        cancel_hold(s)
+        s.queue = {}
+        g._rw_frame_rect = nil
         if s.points_flash_until and g.text_points_left and g.text_points_left.SetTextColor and s.points_base_color then
             s.points_flash_until = nil
             g.text_points_left:SetTextColor(s.points_base_color)
@@ -443,7 +876,10 @@ function update(g)
     end
     if not rawequal(current(), g) then return end
     local layer = active_layer(g, s)
-    if layer ~= s.layer then s.layer, s.hold, s.reveal = layer, nil, true end
+    if layer ~= s.layer then
+        cancel_hold(s)
+        s.layer, s.reveal = layer, true
+    end
     local t = focus(g, s, layer, collect(g, s, layer))
     if t then
         if s.reveal then reveal(t); s.reveal = nil end
@@ -453,30 +889,57 @@ function update(g)
             s.memory[layer] = t.id
             s.last_rect = s.last_rect or {}
             s.last_rect[layer] = t.r
+            set_frame_rect(g, layer, t, r)
+        else
+            g._rw_frame_rect = nil
         end
+    else
+        g._rw_frame_rect = nil
     end
 
     local ic = rawget(_G, "gp_icons")
     local hints_on = (not ic or not ic.hints_visible) or ic.hints_visible("menu")
     if not s.strip then
         s.strip = ui_gp_pause.build_strip(g, STRIP)
-        s.start_icon = ui_gp_pause.strip_icon(s.strip, 6)
+        s.start_icon = ui_gp_pause.strip_icon(s.strip, 8)
+        s.random_hold_icon = ui_gp_pause.strip_icon(s.strip, 2)
         s.random_icon = ui_gp_pause.strip_icon(s.strip, 1)
         s.marker = w.xmlh():InitTextWnd("measure16", g.dialog)
         s.marker:SetText(">")
     end
     local panel = layer == PANELS[s.panel]
+    local on_random = (layer == "footer" and t ~= nil and t.id == "footer.random")
     local vis = {
-        hints_on, hints_on, hints_on and panel and s.panel < #PANELS, hints_on and panel and s.panel == #PANELS,
-        hints_on and layer == "footer", hints_on and (panel or layer == "footer"),
+        hints_on and not on_random,                        -- 1 A: Выбрать
+        hints_on and on_random,                            -- 2 A (удерж.): Случайно
+        hints_on,                                          -- 3 B: Назад
+        hints_on and panel,                                -- 4 Y: Описание (панели 1..4)
+        hints_on and panel and s.panel < #PANELS,          -- 5 View: Панель
+        hints_on and panel and s.panel == #PANELS,         -- 6 View: К кнопкам
+        hints_on and layer == "footer",                    -- 7 View: К панелям
+        hints_on and (panel or layer == "footer"),         -- 8 X (удерж.): Начать
     }
     local r = w.abs_rect(g.dialog)
     local cy = math.min(STRIP_MAX_Y, (r and r.y2 or 700) + STRIP_GAP)
     ui_gp_pause.update_strip(s.strip, vis, cy)
 
-    local cap = g.gp_controls[({"cap_character", "cap_inventory", "cap_loadout", "cap_options"})[s.panel]]
-    local title = cap:GetWndPos()
-    s.marker:SetWndPos(vector2():set(title.x - 12, title.y))
-    s.marker:SetWndSize(vector2():set(12, cap:GetHeight()))
-    s.marker:Show(panel and hints_on)
+    local controls = g.gp_controls or {}
+    local cap = controls[({"cap_character", "cap_inventory", "cap_loadout", "cap_options"})[s.panel]]
+    if cap and cap.GetWndPos and cap.GetHeight then
+        local title = cap:GetWndPos()
+        local tx = title and title.x or nil
+        local ty = title and title.y or nil
+        local ch = cap:GetHeight()
+        if type(tx) == "number" and tx == tx and tx ~= math.huge and tx ~= -math.huge
+            and type(ty) == "number" and ty == ty and ty ~= math.huge and ty ~= -math.huge
+            and type(ch) == "number" and ch == ch and ch ~= math.huge and ch ~= -math.huge then
+            s.marker:SetWndPos(vector2():set(math.max(2, tx - 12), ty))
+            s.marker:SetWndSize(vector2():set(12, ch))
+            s.marker:Show(panel and hints_on)
+        else
+            s.marker:Show(false)
+        end
+    else
+        s.marker:Show(false)
+    end
 end

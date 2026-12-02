@@ -102,6 +102,7 @@ local cur_style = "white"
 local cur_scale = 100
 local cur_hint_mode = "always"
 local cached_set = nil
+local cached_axby = false
 local cached_override = nil
 local cur_revision = 1
 
@@ -126,13 +127,15 @@ local function resolve_profile_path()
 end
 
 local function is_forbidden_write_path(path)
-    local low = tostring(path or ""):lower():gsub("/", "\\")
-    return low == "" or low:find("d:\\stalker", 1, true) ~= nil
+    local low = tostring(path or ""):lower():gsub("/", "\\"):gsub("^%s+", ""):gsub("%s+$", "")
+    if low == "" then return true end
+    local base = low:match("([^\\]+)$") or low
+    return base == "user.ltx" or base == "axr_options.ltx" or base == "gamecontrollerdb.txt"
 end
 
 local function clamp_scale(v)
     local n = tonumber(v)
-    if not n then return nil end
+    if not n or n ~= n or math.abs(n) >= math.huge then return nil end
     local r = math.floor(n + 0.5)
     if r < 50 then r = 50 end
     if r > 150 then r = 150 end
@@ -245,8 +248,9 @@ function sync_profile()
     end
 
     table.insert(out, "[glyphs]")
-    if #glyph_extra == 0 and gp_bridge and gp_bridge.get_glyph_override then
-        table.insert(out, "style_override = " .. tostring(gp_bridge.get_glyph_override() or "auto"))
+    local _gb = rawget(_G, "gp_bridge")
+    if #glyph_extra == 0 and _gb and _gb.get_glyph_override then
+        table.insert(out, "style_override = " .. tostring(_gb.get_glyph_override() or "auto"))
     else
         for i = 1, #glyph_extra do
             table.insert(out, glyph_extra[i])
@@ -282,30 +286,34 @@ function button_suffix(button)
 end
 
 local function query_engine_set()
-    local raw = nil
-    if gp_bridge and type(gp_bridge.get_glyph_set) == "function" then
-        raw = gp_bridge.get_glyph_set()
-    elseif game and type(game.get_gamepad_glyph_set) == "function" then
-        local ok, res = pcall(game.get_gamepad_glyph_set)
-        if ok then raw = res end
+    local raw, axby
+    if game and type(game.get_gamepad_glyph_appearance) == "function" then
+        local ok, family, swapped = pcall(game.get_gamepad_glyph_appearance)
+        if ok then raw, axby = family, swapped end
+    end
+    if not raw then
+        if gp_bridge and type(gp_bridge.get_glyph_set) == "function" then
+            raw = gp_bridge.get_glyph_set()
+        elseif game and type(game.get_gamepad_glyph_set) == "function" then
+            local ok, family = pcall(game.get_gamepad_glyph_set)
+            if ok then raw = family end
+        end
     end
     local ov = nil
     if gp_bridge and type(gp_bridge.get_glyph_override) == "function" then
         ov = gp_bridge.get_glyph_override()
     end
-    return normalize_set(raw), tostring(ov or "auto")
+    return normalize_set(raw), tostring(ov or "auto"), axby == true
 end
 
 function set()
     ensure_loaded()
-    local resolved, ov = query_engine_set()
+    local resolved, ov, axby = query_engine_set()
     if cached_set == nil then
-        cached_set = resolved
-        cached_override = ov
-    elseif resolved ~= cached_set or ov ~= cached_override then
+        cached_set, cached_override, cached_axby = resolved, ov, axby
+    elseif resolved ~= cached_set or ov ~= cached_override or axby ~= cached_axby then
         local ov_changed = (ov ~= cached_override)
-        cached_set = resolved
-        cached_override = ov
+        cached_set, cached_override, cached_axby = resolved, ov, axby
         cur_revision = cur_revision + 1
         if ov_changed then
             sync_profile()
@@ -318,8 +326,22 @@ function get_effective_set()
     return set()
 end
 
+function is_color_style_allowed()
+    return rawget(_G, "ui_hud_dotmarks") ~= nil
+end
+
+function list_styles()
+    if is_color_style_allowed() then
+        return { "white", "dark", "color" }
+    end
+    return { "white", "dark" }
+end
+
 function get_icon_style()
     ensure_loaded()
+    if cur_style == "color" and not is_color_style_allowed() then
+        return "white"
+    end
     return cur_style
 end
 
@@ -331,6 +353,9 @@ function set_icon_style(v)
     ensure_loaded()
     local norm = VALID_STYLES[trim(v):lower()]
     if not norm then
+        return false
+    end
+    if norm == "color" and not is_color_style_allowed() then
         return false
     end
     if cur_style ~= norm then
@@ -391,22 +416,36 @@ function hints_visible(where)
     return m ~= "off"
 end
 
-function tex(button, shape)
+local function texture_suffix(button, axby)
+    local suffix = button_suffix(button)
+    if axby then
+        if suffix == "east" then return "west" end
+        if suffix == "west" then return "east" end
+    end
+    return suffix
+end
+
+function tex(button, shape, is_hold)
     local st = set()
     local st_style = get_icon_style()
-    local suf = button_suffix(button)
+    local suf = texture_suffix(button, cached_axby)
     if suf == "share" and st ~= "xbox" then
         st = "xbox"
     end
+    local prefix = (is_hold == true) and "ui_gp_hold_" or "ui_gp_"
     if shape == "key" then
-        return "ui_gp_" .. st_style .. "_key_" .. st .. "_" .. suf
+        return prefix .. st_style .. "_key_" .. st .. "_" .. suf
     end
-    return "ui_gp_" .. st_style .. "_" .. st .. "_" .. suf
+    return prefix .. st_style .. "_" .. st .. "_" .. suf
+end
+
+function tex_hold(button, shape)
+    return tex(button, shape, true)
 end
 
 function dims(button, shape, set_override)
     local st = set_override and normalize_set(set_override) or set()
-    local suf = button_suffix(button)
+    local suf = texture_suffix(button, not set_override and cached_axby)
     if suf == "share" and st ~= "xbox" then
         st = "xbox"
     end
@@ -439,10 +478,9 @@ end
 function refresh()
     local prev_style, prev_scale, prev_hints, prev_set = cur_style, cur_scale, cur_hint_mode, cached_set
     load_from_profile()
-    local new_set, new_ov = query_engine_set()
-    cached_set = new_set
-    cached_override = new_ov
-    if cur_style ~= prev_style or cur_scale ~= prev_scale or cur_hint_mode ~= prev_hints or cached_set ~= prev_set then
+    local prev_axby = cached_axby
+    cached_set, cached_override, cached_axby = query_engine_set()
+    if cur_style ~= prev_style or cur_scale ~= prev_scale or cur_hint_mode ~= prev_hints or cached_set ~= prev_set or cached_axby ~= prev_axby then
         cur_revision = cur_revision + 1
     end
     return cur_revision

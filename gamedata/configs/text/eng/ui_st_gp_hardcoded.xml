@@ -72,9 +72,6 @@
     <string id="ui_gp_inv_side_menu">
         <text>Menu</text>
     </string>
-    <string id="ui_gp_pda_lbl_tabs">
-        <text>Tabs</text>
-    </string>
     <string id="ui_gp_pda_lbl_tasks_legend">
         <text>Tasks / Legend</text>
     </string>
@@ -358,7 +355,7 @@
         <text>Open a game screen (e.g. "Settings" from pause menu).</text>
     </string>
     <string id="ui_gp_uidbg_tip_enable">
-        <text>Enable "UI Editor" in gamepad settings.</text>
+        <text>Launch the game with -dbg or enable "Detailed trace" in gamepad settings ("Other").</text>
     </string>
     <string id="ui_gp_uidbg_scr_options">
         <text>Settings</text>

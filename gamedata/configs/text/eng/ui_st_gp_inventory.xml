@@ -9,18 +9,6 @@
 	<string id="ui_mm_control_gamepad_gp_inventory_pause_desc">
 		<text>While the inventory, looting, trade, or repair window is open, the world pauses. Tooltips, comparison, and weight keep updating. Animations (eating, healing, changing outfits) play right after the window closes.</text>
 	</string>
-	<string id="ui_mm_control_gamepad_gp_inventory_mode">
-		<text>Inventory style</text>
-	</string>
-	<string id="ui_mm_control_gamepad_gp_inventory_mode_desc">
-		<text>Classic G.A.M.M.A. inventory with the gamepad cursor (default) or the new fullscreen mode (optional, available when ready).</text>
-	</string>
-	<string id="ui_mm_lst_gp_inv_mode_gamma">
-		<text>Classic G.A.M.M.A. (cursor)</text>
-	</string>
-	<string id="ui_mm_lst_gp_inv_mode_full">
-		<text>New fullscreen (optional)</text>
-	</string>
 	<string id="ui_gp_inv_hint_select">
 		<text>Take</text>
 	</string>
@@ -39,17 +27,20 @@
 	<string id="ui_gp_inv_hint_close">
 		<text>Close</text>
 	</string>
-	<string id="ui_gp_inv_hint_panel_bag">
-		<text>Backpack / Equipment</text>
-	</string>
-	<string id="ui_gp_inv_hint_item_actions">
-		<text>Take / Equip / Menu</text>
-	</string>
 
 	<string id="ui_gp_inv_hint_unequip">
 		<text>Remove</text>
 	</string>
 	<string id="ui_gp_inv_hint_desc">
 		<text>Details</text>
+	</string>
+	<string id="ui_gp_dit_no_consume_lb">
+		<text>%sDisassembly tool destruction protection,\nhold [LB] to bypass%s</text>
+	</string>
+	<string id="ui_gp_st_awr_lb">
+		<text>%sTo prevent accidental gear disassembly\nhold [LB]%s</text>
+	</string>
+	<string id="ui_gp_dis_tool_low">
+		<text>Disassembly tool is about to break</text>
 	</string>
 </string_table>

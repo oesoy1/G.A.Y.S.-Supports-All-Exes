@@ -10,12 +10,61 @@ _GP_FILE_MARKER = "GAYS_REL1_20261114"
     04/01/2024
 ]]
 
-local XMLOP = CScriptXmlInit()
-XMLOP:ParseFile("ui_gp_qaw_fb_option.xml")
-wheel_states = gp_qaw_fallback_arm.States
+local XMLOP = nil
+wheel_states = nil
+local snd_attach_addon = nil
+local snd_detach_addon = nil
+
+local function ensure_resources()
+    if not XMLOP and CScriptXmlInit then
+        XMLOP = CScriptXmlInit()
+        XMLOP:ParseFile("ui_gp_qaw_fb_option.xml")
+    end
+    if not wheel_states and gp_qaw_fallback_arm then
+        wheel_states = gp_qaw_fallback_arm.States
+    end
+    if not snd_attach_addon and sound_object then
+        snd_attach_addon = sound_object([[interface\inv_attach_addon]])
+    end
+    if not snd_detach_addon and sound_object then
+        snd_detach_addon = sound_object([[interface\inv_detach_addon]])
+    end
+end
 GUI = nil
 TAB_MANAGER = nil
 MCM_SETTINGS = {}
+local function is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function is_valid_obj_id(id)
+    return type(id) == "number" and id == id and id >= 0 and id < 65535 and math.floor(id) == id
+end
+
+local function safe_vec2(x, y)
+    if vector2 and is_finite_num(x) and is_finite_num(y) then
+        return vector2():set(x, y)
+    end
+    return nil
+end
+
+local function safe_actor_object(sec)
+    if not (db and db.actor and type(db.actor.object) == "function") then return nil end
+    if type(sec) ~= "string" or sec == "" then return nil end
+    return db.actor:object(sec)
+end
+
+local function safe_level_object_by_id(id)
+    if not (level and type(level.object_by_id) == "function" and is_valid_obj_id(id)) then return nil end
+    return level.object_by_id(id)
+end
+
+local function safe_alife_object(id)
+    if not (type(alife_object) == "function" and is_valid_obj_id(id)) then return nil end
+    return alife_object(id)
+end
+
+local DEFAULT_SCANNED_SLOTS = { [1]=true, [2]=true, [3]=true, [4]=true, [7]=true, [8]=true, [9]=true, [10]=true, [11]=true, [12]=true }
 
 override_quick_keys = {
     [61] = 4,
@@ -47,9 +96,7 @@ add_to_qaw_functor = {
 -- defaults for dynamic item tabs
 tab_categories = {[2] = "devices", [3] = "attachments", [4] = "food", [5] = "meds", [6] = "grenades", [7] = "ammo", [8] = "slots"}
 
--- cache sound objects
-local snd_attach_addon = sound_object([[interface\inv_attach_addon]])
-local snd_detach_addon = sound_object([[interface\inv_detach_addon]])
+-- sound objects are lazily initialized in ensure_resources()
 
 -- HarukaSai: special function to init elements with proper scaling automatically
 function InitEx(xml, type, path, parent, scale, offset)
@@ -60,17 +107,21 @@ function InitEx(xml, type, path, parent, scale, offset)
     scale = scale or {["w"] = 1, ["h"] = 1}
     offset = offset or {["x"] = 0, ["y"] = 0}
 	
-    local ratio = (device().height / device().width) / 0.75
+    local dev = device and device() or nil
+    local ratio = (dev and is_finite_num(dev.width) and is_finite_num(dev.height) and dev.width > 0)
+        and ((dev.height / dev.width) / 0.75) or 0.75
 
-    element:SetWndSize(vector2():set(
-		element:GetWidth() * ratio * scale.w, 
-		element:GetHeight() * scale.h
-	))
+    local sw = element:GetWidth()
+    local sh = element:GetHeight()
+    local vsz = (is_finite_num(sw) and is_finite_num(sh) and is_finite_num(scale.w) and is_finite_num(scale.h))
+        and safe_vec2(sw * ratio * scale.w, sh * scale.h) or nil
+    if vsz then element:SetWndSize(vsz) end
 
-    element:SetWndPos(vector2():set(
-		pos.x * ratio * scale.w + offset.x, 
-		pos.y * scale.h + offset.y
-	))
+    local vpos = (pos and is_finite_num(pos.x) and is_finite_num(pos.y)
+        and is_finite_num(scale.w) and is_finite_num(scale.h)
+        and is_finite_num(offset.x) and is_finite_num(offset.y))
+        and safe_vec2(pos.x * ratio * scale.w + offset.x, pos.y * scale.h + offset.y) or nil
+    if vpos then element:SetWndPos(vpos) end
 
     return element
 end
@@ -145,7 +196,7 @@ function DynamicItemTab:GetItemTable()
     local t = {}
 
     for sec, _ in pairs(self.valid_sections) do
-        local obj = db.actor:object(sec)
+        local obj = safe_actor_object(sec)
         if obj then
             t[#t + 1] = {sec = sec, obj = obj}
         end
@@ -203,8 +254,8 @@ function DynamicAttachmentTab:GetItemTable()
         scopes = str_explode(scopes, ",")
 
         for _, scope in pairs(scopes) do
-            if scope ~= "none" then
-                local obj = db.actor:object(scope)
+            if type(scope) == "string" and scope ~= "" and scope ~= "none" then
+                local obj = safe_actor_object(scope)
                 if obj then
                     t[#t + 1] = {sec = scope, obj = obj}
                 end
@@ -214,8 +265,8 @@ function DynamicAttachmentTab:GetItemTable()
 
     for param, _ in pairs(self.addon_params) do
         local addon = utils_item.get_wpn_param(wpn, sec, param)
-        if addon then
-            local obj = db.actor:object(addon)
+        if type(addon) == "string" and addon ~= "" then
+            local obj = safe_actor_object(addon)
             if obj then
                 t[#t + 1] = {sec = addon, obj = obj}
             end
@@ -256,7 +307,7 @@ function DynamicAmmoTab:GetItemTable()
 
         for id, data in pairs(carried_mags) do
             if magazine_binder.is_compatible(wpn, data.section) then
-                local obj = level.object_by_id(id)
+                local obj = safe_level_object_by_id(id)
                 local p = obj and obj:parent()
 
                 if p and p:id() == AC_ID then -- I'd rather not need to check this, but we all want something in life
@@ -264,16 +315,17 @@ function DynamicAmmoTab:GetItemTable()
                 end
             end
         end
-    else
+    elseif type(wpn.cast_Weapon) == "function" then
         local cwpn = wpn:cast_Weapon()
-
-        cwpn:AmmoTypeForEach(function(i, ammo_sec)
-            local obj = db.actor:object(ammo_sec)
+        if cwpn and type(cwpn.AmmoTypeForEach) == "function" then
+            cwpn:AmmoTypeForEach(function(i, ammo_sec)
+            local obj = safe_actor_object(ammo_sec)
 
             if obj then
                 t[#t + 1] = {obj = obj, sec = ammo_sec}
             end
-        end)
+            end)
+        end
     end
     
     return t
@@ -518,6 +570,7 @@ end
 class "ItemWheelOption" (gp_qaw_fallback_arm.WheelOption)
 
 function ItemWheelOption:__init(xml, parent, section)
+    ensure_resources()
     super(xml, parent)
     
     self.section = section
@@ -627,10 +680,14 @@ function ItemWheelOption:ResizeAndCenterCell()
     self:UpdateItemCell()
     local ci =  self:GetCellItem()
     
-    ci.cell:SetWndSize(vector2():set(ci.W * utils_xml.screen_ratio(), ci.H))
+    local ratio = utils_xml and utils_xml.screen_ratio and utils_xml.screen_ratio() or 0.75
+    local vsz = (is_finite_num(ci.W) and is_finite_num(ratio) and is_finite_num(ci.H))
+        and safe_vec2(ci.W * ratio, ci.H) or nil
+    if vsz then ci.cell:SetWndSize(vsz) end
     local st_x = (self.item_cont.prof:GetWidth() /2) - (ci.cell:GetWidth() /2)
     local st_y = (self.item_cont.prof:GetHeight() /2) - (ci.cell:GetHeight() /2)
-    ci.cell:SetWndPos(vector2():set(st_x , st_y))
+    local vpos = safe_vec2(st_x, st_y)
+    if vpos then ci.cell:SetWndPos(vpos) end
 end
 
 function ItemWheelOption:Destroy()
@@ -639,14 +696,14 @@ function ItemWheelOption:Destroy()
 end
 
 function ItemWheelOption:Update()
-    local obj = db.actor:object(self.section)
+    local obj = safe_actor_object(self.section)
     self:GetCellItem():Colorize(obj and "def" or "hide")
 
     return obj
 end
 
 function ItemWheelOption:OnClick()
-    local obj = db.actor:object(self.section)
+    local obj = safe_actor_object(self.section)
 
     if (not obj) then
         return
@@ -688,7 +745,7 @@ function ObjectWheelOption:Draw(x, y)
 
     -- make progress bar act like it's not manual
     local ci = self:GetCellItem()
-    _add_progress = ci.Add_ProgressBar
+    local _add_progress = ci.Add_ProgressBar
     ci.Add_ProgressBar = function(_ci, xml, obj, sec, clsid)
         _ci.manual = false
         _add_progress(_ci, xml, obj, sec, clsid)
@@ -722,7 +779,7 @@ function ObjectWheelOption:OnClick()
 end
 
 function ObjectWheelOption:GetObject()
-    local obj = level.object_by_id(self.item_id)
+    local obj = safe_level_object_by_id(self.item_id)
 
     if (not obj) then
         return
@@ -785,7 +842,7 @@ function get_obj_inv_slot(obj)
 
     local id = obj:id()
 
-    for slot, _ in pairs(SCANNED_SLOTS) do
+    for slot, _ in pairs(SCANNED_SLOTS or DEFAULT_SCANNED_SLOTS) do
         local item_in_slot = db.actor:item_in_slot(slot)
 
         if item_in_slot and item_in_slot:id() == id then
@@ -925,23 +982,43 @@ function is_fast_anim()
 end
 
 function cycle_detector(prev, next, is_fast)
+    if not (db and db.actor and prev and next) then return end
+    local prev_id = prev:id()
+    local next_id = next:id()
     db.actor:hide_detector(is_fast)
-
+    if RemoveTimeEvent then RemoveTimeEvent(script_name(), "hide_device") end
+    local tries = 0
     CreateTimeEvent(script_name(), "hide_device", 0, function()
-        if prev:get_state() == 3 then
-            equip_and_show_detector(next)
+        tries = tries + 1
+        if not (db and db.actor and db.actor:alive()) or tries > 180 then
             return true
         end
-
+        local cur_prev = safe_level_object_by_id(prev_id)
+        if not cur_prev or cur_prev:get_state() == 3 then
+            local cur_next = safe_level_object_by_id(next_id)
+            if cur_next then
+                equip_and_show_detector(cur_next)
+            end
+            return true
+        end
         return false
     end)
 end
 
 function equip_and_show_detector(obj)
+    if not (db and db.actor and obj) then return end
+    local obj_id = obj:id()
     db.actor:move_to_slot(obj, 9)
-
+    if RemoveTimeEvent then RemoveTimeEvent(script_name(), "show_device") end
     CreateTimeEvent(script_name(), "show_device", 0.1, function()
-        db.actor:show_detector(is_fast_anim())
+        if not (db and db.actor and db.actor:alive()) then
+            return true
+        end
+        local cur = safe_level_object_by_id(obj_id)
+        local in_slot = db.actor:item_in_slot(9)
+        if cur and in_slot and in_slot:id() == obj_id then
+            db.actor:show_detector(is_fast_anim())
+        end
         return true
     end)
 end
@@ -960,12 +1037,18 @@ function AttachmentWheelOption:IsAttached()
 end
 
 function AttachmentWheelOption:Attach(obj, wpn)
-    snd_attach_addon:play(db.actor,0,sound_object.s2d)
+    ensure_resources()
+    if db and db.actor and snd_attach_addon and type(snd_attach_addon.play) == "function" then
+        snd_attach_addon:play(db.actor, 0, sound_object.s2d)
+    end
     -- do something to attach the attachment
 end
 
 function AttachmentWheelOption:Detach(wpn)
-    snd_detach_addon:play(db.actor,0,sound_object.s2d)
+    ensure_resources()
+    if db and db.actor and snd_detach_addon and type(snd_detach_addon.play) == "function" then
+        snd_detach_addon:play(db.actor, 0, sound_object.s2d)
+    end
     -- do something to detach the attachment
 end
 
@@ -1003,7 +1086,7 @@ function AttachmentWheelOption:OnClick()
     if self:IsAttached(wpn) then
         self:Detach(wpn)
     else
-        local obj = db.actor:object(self.section)
+        local obj = safe_actor_object(self.section)
 
         if obj then
             if self:CanAttach(obj, wpn) then
@@ -1114,9 +1197,9 @@ function QScopeWheelOption:Attach(obj, wpn)
     end
 
     AttachmentWheelOption.Attach(self, obj, wpn)
-    local cwpn = wpn:cast_Weapon()
+    local cwpn = type(wpn.cast_Weapon) == "function" and wpn:cast_Weapon() or nil
 
-    if cwpn:GetScopeName() then
+    if cwpn and type(cwpn.GetScopeName) == "function" and cwpn:GetScopeName() then
         utils_item.attach_addon(wpn, obj, "scope", true)
         return
     end
@@ -1141,14 +1224,17 @@ function QScopeWheelOption:Attach(obj, wpn)
     
     local slot = get_obj_inv_slot(wpn)
 
-    local old_wpn = alife_object(wpn:id())
+    local wid = wpn and type(wpn.id) == "function" and wpn:id() or nil
+    local old_wpn = safe_alife_object(wid)
     local new_wpn = old_wpn and alife_clone_weapon(old_wpn, child_section)
 
     if (not new_wpn) then
         return
     end
 
-    alife_release(obj)
+    if obj ~= nil and type(alife_release) == "function" then
+        alife_release(obj)
+    end
 
     if slot then
         self:ReturnWeaponToSlot(slot)
@@ -1164,9 +1250,9 @@ function QScopeWheelOption:Detach(wpn)
 
     AttachmentWheelOption.Detach(self, wpn)
 
-    local cwpn = wpn:cast_Weapon()
+    local cwpn = type(wpn.cast_Weapon) == "function" and wpn:cast_Weapon() or nil
 
-    if cwpn:GetScopeName() then
+    if cwpn and type(cwpn.GetScopeName) == "function" and cwpn:GetScopeName() then
         utils_item.detach_addon(wpn, self.section, "scope")
         return
     end
@@ -1183,7 +1269,8 @@ function QScopeWheelOption:Detach(wpn)
     
     local slot = get_obj_inv_slot(wpn)
 
-    local old_wpn = alife_object(wpn:id())
+    local wid = wpn and type(wpn.id) == "function" and wpn:id() or nil
+    local old_wpn = safe_alife_object(wid)
     local new_wpn = old_wpn and alife_clone_weapon(old_wpn, parent_section)
     
     if (not new_wpn) then
@@ -1317,9 +1404,13 @@ function QAmmoWheelOption:UpdateCanLoad()
         return
     end
     
-    local cwpn = wpn:cast_Weapon()
+    local cwpn = type(wpn.cast_Weapon) == "function" and wpn:cast_Weapon() or nil
+    if not cwpn or type(cwpn.AmmoTypeForEach) ~= "function" then
+        self:ResetCanLoad()
+        return
+    end
     
-    if supports_magazines(wpn) and (not wpn:weapon_in_grenade_mode()) then
+    if supports_magazines(wpn) and (type(wpn.weapon_in_grenade_mode) ~= "function" or not wpn:weapon_in_grenade_mode()) then
         self:ResetCanLoad()
         return
     end
@@ -1349,7 +1440,9 @@ function QAmmoWheelOption:LoadInActiveWeapon()
     local wpn = db.actor:active_item()
     wpn:unload_magazine(true)
     wpn:set_ammo_type(self.ammo_type)
-    db.actor:reload_weapon()
+    if type(db.actor.reload_weapon) == "function" then
+        db.actor:reload_weapon()
+    end
 end
 
 function QAmmoWheelOption.CanAddToTab(obj, sec)
@@ -1401,9 +1494,9 @@ function QEquipWheelOption:Update()
     if self:IsEquipped() then
         self:GetCellItem():Colorize("def")
         self.selected_bg:Show(db.actor:active_slot() == self.slot)
+    else
+        self.selected_bg:Show(false)
     end
-    
-    self.selected_bg:Show(false)
 end
 
 function QEquipWheelOption:IsEquipped()
@@ -1428,6 +1521,7 @@ function QEquipWheelOption.CanAddToTab(obj, sec)
 end
 
 function patch_GUI(GUI)
+    ensure_resources()
     GUI.stay_open = false
     GUI.tab_category = InitEx(GUI.xml, "Static", "tab_category", GUI.bg)
     GUI.title = InitEx(GUI.xml, "TextWnd", "title", GUI.bg)
@@ -1442,8 +1536,9 @@ function patch_GUI(GUI)
 
         local pos = GUI.tab_icons[i]:GetWndPos()
         local w = GUI.tab_icons[i]:GetWidth()
-
-        GUI.tab_icons[i]:SetWndPos(vector2():set(pos.x + ((w + 5) * (i - 1)), pos.y))
+        local vpos = (pos and is_finite_num(pos.x) and is_finite_num(pos.y) and is_finite_num(w))
+            and safe_vec2(pos.x + ((w + 5) * (i - 1)), pos.y) or nil
+        if vpos then GUI.tab_icons[i]:SetWndPos(vpos) end
     end
 
     function GUI:UpdateCallback()
@@ -1524,20 +1619,35 @@ function patch_GUI(GUI)
     function GUI:Close()
         self.stay_open = false
 
-        self:HideDialog()
+        if type(self.HideDialog) == "function" then
+            pcall(self.HideDialog, self)
+        end
+
+        if type(self.AllowCursor) == "function" then pcall(self.AllowCursor, self, true) end
+        if type(self.AllowCenterCursor) == "function" then pcall(self.AllowCenterCursor, self, true) end
 
         if MCM_SETTINGS.slowmo then
             exec_console_cmd("time_factor 1")
         end
 
-        Unregister_UI("UIHaruQAW")
+        if type(Unregister_UI) == "function" then
+            pcall(Unregister_UI, "UIHaruQAW")
+        end
+
+        local ub = rawget(_G, "gp_universal_bridge")
+        local gp_active = self.gp_opened
+            or (type(ub) == "table" and type(ub.get_active_source) == "function" and ub.get_active_source() == "gamepad")
+            or (game and type(game.is_gamepad_active_source) == "function" and game.is_gamepad_active_source() == true)
+        if gp_active and type(ub) == "table" and type(ub.notify_wheel_closed) == "function" then
+            pcall(ub.notify_wheel_closed, self, "qaw_fb_close")
+        end
     end
 
     return GUI
 end
 
 function create_GUI()
-    GUI = patch_GUI(gp_qaw_fallback_arm.UIAdvancedRadialMenu("ui_gp_qaw_fb_radial_menu.xml"))
+    GUI = patch_GUI(gp_qaw_fallback_arm.create_radial_menu("ui_gp_qaw_fb_radial_menu.xml"))
     
     GUI:UpdateItems()
 end
@@ -1555,6 +1665,20 @@ function open_radial_menu(temp_tab)
         TAB_MANAGER.temp_tab = temp_tab or false
 
         TAB_MANAGER:SetCurrentTab(TAB_MANAGER.temp_tab or TAB_MANAGER.current_tab, TAB_MANAGER.temp_tab)
+        local ub = rawget(_G, "gp_universal_bridge")
+        local gp_active = (type(ub) == "table" and type(ub.get_active_source) == "function" and ub.get_active_source() == "gamepad")
+            or (game and type(game.is_gamepad_active_source) == "function" and game.is_gamepad_active_source() == true)
+        if gp_active then
+            if type(ub) == "table" and type(ub.prepare_wheel_dialog_cursor) == "function" then
+                pcall(ub.prepare_wheel_dialog_cursor, GUI, true, "qaw_fb_open")
+            else
+                if type(GUI.AllowCursor) == "function" then pcall(GUI.AllowCursor, GUI, false) end
+                if type(GUI.AllowCenterCursor) == "function" then pcall(GUI.AllowCenterCursor, GUI, false) end
+            end
+        else
+            if type(GUI.AllowCursor) == "function" then pcall(GUI.AllowCursor, GUI, true) end
+            if type(GUI.AllowCenterCursor) == "function" then pcall(GUI.AllowCenterCursor, GUI, true) end
+        end
 		GUI:ShowDialog(true)
 
         if MCM_SETTINGS.slowmo then
@@ -1563,15 +1687,35 @@ function open_radial_menu(temp_tab)
 
         _GUIs_keyfree["UIHaruQAW"] = true
 		Register_UI("UIHaruQAW", script_name())
+        if gp_active then
+            if type(ub) == "table" and type(ub.sync_context_hints) == "function" then
+                pcall(ub.sync_context_hints, true)
+            elseif gp_bridge and type(gp_bridge.sync_context_hints) == "function" then
+                pcall(gp_bridge.sync_context_hints, true)
+            end
+        end
 	end
 end
 
 -- even GUIs need to be cleaned up like this, not just HUDs
 function actor_on_net_destroy()
-    if GUI and GUI:IsShown() then
-        GUI:Close()
+    if RemoveTimeEvent then
+        RemoveTimeEvent(script_name(), "hide_device")
+        RemoveTimeEvent(script_name(), "show_device")
     end
-    
+    if GUI then
+        local ok_s, shown = false, false
+        if type(GUI.IsShown) == "function" then
+            ok_s, shown = pcall(GUI.IsShown, GUI)
+        end
+        if ok_s and shown and type(GUI.Close) == "function" then
+            pcall(GUI.Close, GUI)
+        end
+    end
+    if type(Unregister_UI) == "function" then
+        pcall(Unregister_UI, "UIHaruQAW")
+    end
+
     GUI = nil
 end
 
@@ -1813,6 +1957,8 @@ end
 -- override and no context functor (gp_qaw_patch adds its own); TabManager keeps load_state/save_state.
 function activate()
     if fallback_active then return true end
+    if type(_G.dup_table) ~= "function" then return false end
+    ensure_resources()
     load_defaults()
     MCM_SETTINGS.hold = false
     MCM_SETTINGS.slowmo = false

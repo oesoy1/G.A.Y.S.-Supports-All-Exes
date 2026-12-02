@@ -8,9 +8,16 @@ _GP_FILE_MARKER = "GAYS_REL1_20261114"
 
 BIND_CAPTION = "LB + View"
 
-local live = {}
+local live = setmetatable({}, { __mode = "k" })
 local installed = false
 local update_cb_registered = false
+
+local function safe_vec2(x, y)
+    if not vector2 then return nil end
+    if type(x) ~= "number" or x ~= x or x == math.huge or x == -math.huge then return nil end
+    if type(y) ~= "number" or y ~= y or y == math.huge or y == -math.huge then return nil end
+    return vector2():set(x, y)
+end
 
 function is_gamepad()
     if gp_bridge and type(gp_bridge.is_gamepad_active) == "function" then
@@ -59,6 +66,18 @@ function on_gamepad_hold()
     return fire(true)
 end
 
+function on_gamepad_chord(is_hold)
+    if is_hold == true then
+        return on_gamepad_hold()
+    elseif is_hold == false then
+        return on_gamepad_tap()
+    end
+    if find_prompt(true) then
+        return on_gamepad_hold()
+    end
+    return on_gamepad_tap()
+end
+
 function get_live_count()
     local n = 0
     for _ in pairs(live) do n = n + 1 end
@@ -75,6 +94,7 @@ function sync_prompt_glyphs(p)
     if p._gp_base_lx == nil then
         local lp = p.textlabel and p.textlabel:GetWndPos() or nil
         p._gp_base_lx = lp and lp.x or ((p.args and p.args.label_x) or 0)
+        p._gp_applied_lx = p._gp_base_lx
     end
     if p._gp_base_bx == nil then
         local bp = p.shownbind and p.shownbind:GetWndPos() or nil
@@ -86,9 +106,13 @@ function sync_prompt_glyphs(p)
     if not gp then
         if p.shownbind then p.shownbind:Show(true) end
         if p._gp_bar then p._gp_bar:Show(false) end
-        if p.textlabel and vector2 then
+        if p.textlabel and vector2 and p._gp_applied_lx ~= p._gp_base_lx then
             local lp = p.textlabel:GetWndPos()
-            p.textlabel:SetWndPos(vector2():set(p._gp_base_lx, lp.y))
+            local v = lp and safe_vec2(p._gp_base_lx, lp.y)
+            if v then
+                p.textlabel:SetWndPos(v)
+                p._gp_applied_lx = p._gp_base_lx
+            end
         end
         return "kbm"
     end
@@ -97,9 +121,13 @@ function sync_prompt_glyphs(p)
     local ic = rawget(_G, "gp_icons")
     if type(ic) == "table" and type(ic.hints_visible) == "function" and ic.hints_visible("world") ~= true then
         if p._gp_bar then p._gp_bar:Show(false) end
-        if p.textlabel and vector2 then
+        if p.textlabel and vector2 and p._gp_applied_lx ~= p._gp_base_bx then
             local lp = p.textlabel:GetWndPos()
-            p.textlabel:SetWndPos(vector2():set(p._gp_base_bx, lp.y))
+            local v = lp and safe_vec2(p._gp_base_bx, lp.y)
+            if v then
+                p.textlabel:SetWndPos(v)
+                p._gp_applied_lx = p._gp_base_bx
+            end
         end
         return "off"
     end
@@ -146,8 +174,10 @@ function sync_prompt_glyphs(p)
         local h1_px = math.max(10, math.floor(th1 * k_px + 0.5))
         local w1, h1 = al.px_w(w1_px), al.px_h(h1_px)
         p._gp_ilb:InitTexture(tex_lb)
-        p._gp_ilb:SetWndPos(vector2():set(al.snap_x(p._gp_base_bx - pad_ui), al.snap_y(cy - h1 * 0.5)))
-        p._gp_ilb:SetWndSize(vector2():set(w1, h1))
+        local p1 = safe_vec2(al.snap_x(p._gp_base_bx - pad_ui), al.snap_y(cy - h1 * 0.5))
+        if p1 then p._gp_ilb:SetWndPos(p1) end
+        local s1 = safe_vec2(w1, h1)
+        if s1 then p._gp_ilb:SetWndSize(s1) end
         p._gp_ilb:Show(true)
 
         local vis1_r = p._gp_base_bx + al.px_w(vw1 * k_px)
@@ -160,8 +190,10 @@ function sync_prompt_glyphs(p)
                 tc:SetTextColor(GetARGB(255, 225, 225, 225))
             end
         end
-        p._gp_plus:SetWndPos(vector2():set(al.snap_x(vis1_r + gap), al.label_y(cy, 20, font)))
-        p._gp_plus:SetWndSize(vector2():set(pw, 20))
+        local pp = safe_vec2(al.snap_x(vis1_r + gap), al.label_y(cy, 20, font))
+        if pp then p._gp_plus:SetWndPos(pp) end
+        local ps = safe_vec2(pw, 20)
+        if ps then p._gp_plus:SetWndSize(ps) end
         p._gp_plus:Show(true)
 
         local tex_vw = ic.tex("view", "round")
@@ -171,29 +203,46 @@ function sync_prompt_glyphs(p)
         local w2, h2 = al.px_w(w2_px), al.px_h(h2_px)
         local vis2_l = vis1_r + gap + pw + gap
         p._gp_ivw:InitTexture(tex_vw)
-        p._gp_ivw:SetWndPos(vector2():set(al.snap_x(vis2_l - pad_ui), al.snap_y(cy - h2 * 0.5)))
-        p._gp_ivw:SetWndSize(vector2():set(w2, h2))
+        local p2 = safe_vec2(al.snap_x(vis2_l - pad_ui), al.snap_y(cy - h2 * 0.5))
+        if p2 then p._gp_ivw:SetWndPos(p2) end
+        local s2 = safe_vec2(w2, h2)
+        if s2 then p._gp_ivw:SetWndSize(s2) end
         p._gp_ivw:Show(true)
 
         local total_r = vis2_l + al.px_w(vw2 * k_px) + al.px_w(math.max(4, math.floor(6 * sh / 1080 + 0.5)))
-        p._gp_bar:SetWndPos(vector2():set(0, 0))
-        p._gp_bar:SetWndSize(vector2():set(total_r, 28))
+        local bp = safe_vec2(0, 0)
+        if bp then p._gp_bar:SetWndPos(bp) end
+        local bs = safe_vec2(total_r, 28)
+        if bs then p._gp_bar:SetWndSize(bs) end
         p._gp_text_lx = math.max(p._gp_base_lx, total_r)
     end
 
     p._gp_bar:Show(true)
-    if p.textlabel then
+    local target_lx = p._gp_text_lx or p._gp_base_lx
+    if p.textlabel and p._gp_applied_lx ~= target_lx then
         local lp = p.textlabel:GetWndPos()
-        p.textlabel:SetWndPos(vector2():set(p._gp_text_lx or p._gp_base_lx, lp.y))
+        local v = lp and safe_vec2(target_lx, lp.y)
+        if v then
+            p.textlabel:SetWndPos(v)
+            p._gp_applied_lx = target_lx
+        end
     end
     return "gamepad"
+end
+
+function clear_live()
+    live = setmetatable({}, { __mode = "k" })
 end
 
 function sync_all_live()
     local n = 0
     for p in pairs(live) do
-        sync_prompt_glyphs(p)
-        n = n + 1
+        local ok = pcall(sync_prompt_glyphs, p)
+        if ok then
+            n = n + 1
+        else
+            live[p] = nil
+        end
     end
     return n
 end
@@ -235,6 +284,7 @@ function install()
     if not update_cb_registered and type(RegisterScriptCallback) == "function" then
         update_cb_registered = true
         RegisterScriptCallback("actor_on_update", sync_all_live)
+        RegisterScriptCallback("actor_on_net_destroy", clear_live)
     end
     sync_all_live()
     return "installed"
@@ -243,9 +293,10 @@ end
 function reset_for_test()
     if update_cb_registered and type(UnregisterScriptCallback) == "function" then
         pcall(UnregisterScriptCallback, "actor_on_update", sync_all_live)
+        pcall(UnregisterScriptCallback, "actor_on_net_destroy", clear_live)
     end
     update_cb_registered = false
-    live = {}
+    clear_live()
     installed = false
 end
 

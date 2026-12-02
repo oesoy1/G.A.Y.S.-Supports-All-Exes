@@ -1,0 +1,1545 @@
+_GP_FILE_MARKER = "GAYS_REL1_20261114"
+-- gp_ui_generic.script
+-- Tier 3 Zero-Knowledge Universal UI Controller (U7-UI.7, U7-UI.8, U7-UI.9, U7-UI.10).
+-- Implements:
+--   GEO: Structural-anisotropic Layout Decomposition into 6 canonical archetypes + panel_ring.
+--   SEM: CP1251-aware RU/EN/UKR Semantic Role Classifier with danger_hold (300+700 ms).
+--   NAV: Spatial cost graph J(u->v|d, a_mem), Axial Lane Memory, Panel Ring, RADIAL_RING, FocusIdentity.
+--   OVL: 5-anchor Auto-Docking Pill solver + GenericOverlayState payload builder.
+--   OBS: Structural observability index O(W) + Tier 3b Magnetic Smart-Cursor gravity wells.
+-- Strictly < 15 top-level locals, Windows-1251 without BOM.
+
+local CFG = {
+    GF_ENABLED     = 1,
+    GF_CHECKED     = 2,
+    GF_IS_TAB      = 4,
+    GF_IN_SCROLL   = 8,
+    GF_VIS_IN_CLIP = 16,
+    GF_HAS_RCLICK  = 32,
+    GF_HAS_DBCLICK = 64,
+
+    GK_BUTTON      = 1,
+    GK_BTN3T       = 2,
+    GK_CHECK       = 3,
+    GK_CHKSQ       = 4,
+    GK_RADIO       = 5,
+    GK_RADTEX      = 6,
+    GK_TAB         = 7,
+    GK_TRACK       = 8,
+    GK_COMBO       = 9,
+    GK_EDIT        = 10,
+    GK_KEYBIND     = 11,
+    GK_LISTITEM    = 12,
+    GK_SPIN        = 13,
+    GK_STATIC_CB   = 14,
+    GK_CELL_SCRIPT = 15,
+    GK_CELL_CPP    = 16,
+
+    TAU_GAP            = 42.0,
+    FRAME_PENALTY      = 48.0,
+    HALF_PLANE_EPS     = 2.0,
+    DANGER_PAUSE_MS    = 300,
+    DANGER_FILL_MS     = 400,
+    DANGER_TOTAL_MS    = 700,
+    OBS_AUTO_THRESHOLD = 0.45,
+    MAG_SIGMA          = 10.0,
+    MAG_SNAP_DIST      = 12.0,
+    MAG_INSET          = 4.0,
+    MAG_SNAP_MS        = 90,
+
+    KW_CANCEL_SUB = {
+        "отмен", "закрыт", "выход", "назад",
+        "скасув", "закрит", "вихід",
+        "cancel", "close", "back", "exit", "quit",
+    },
+    KW_CANCEL_WORD = { "нет", "ні", "no" },
+
+    KW_SUBMIT_SUB = {
+        "примен", "сохран", "загруз", "подтвер", "начать", "купит", "создат", "использ",
+        "застос", "зберег", "завантаж", "підтвер", "почат", "створ",
+        "apply", "accept", "save", "load", "confirm", "start", "buy", "craft", "use",
+    },
+    KW_SUBMIT_WORD = { "ок", "да", "так", "ok", "yes" },
+
+    KW_DESTRUCTIVE_SUB = {
+        "удал", "выброс", "разобр", "стерет", "сбросить вс", "перезапис",
+        "видал", "викинут", "розібр", "стерт",
+        "delete", "remove", "drop", "disassembl", "destroy", "wipe", "reset all", "overwrite",
+    },
+
+    KW_SECONDARY_SUB = {
+        "взять вс", "забрать вс", "сложить вс", "сброс", "очист", "обнов",
+        "взяти вс", "скласти вс", "скинут", "онов",
+        "take all", "loot all", "put all", "reset", "clear", "refresh",
+    },
+}
+
+local S = {
+    active_root_ptr     = 0,
+    last_sig64          = "0",
+    dlg_rect            = { 0, 0, 1024, 768 },
+    fp                  = nil,
+    targets             = {},
+    regions             = {},
+    region_by_id        = {},
+    panel_ring          = {},
+    roles               = {},
+    focus_idx           = 0,
+    focus_identity      = nil,
+    cur_region_id       = 0,
+    x_lane              = 512.0,
+    y_lane              = 384.0,
+    region_last_ptr     = {},
+    obs_index           = 1.0,
+    auto_cursor_enabled = false,
+    manual_cursor_user  = false,
+    combo_open_ptr      = 0,
+    propbox_open        = false,
+    hold_btn            = nil,
+    hold_target_idx     = 0,
+    hold_start_ms       = 0,
+    hold_fired          = false,
+    pill_state          = nil,
+    provider            = nil, -- optional test override { gather, fingerprint, sig64, reveal, click, rclick, spin, deny, flush, set_cursor }
+}
+
+DANGER_PAUSE_MS = CFG.DANGER_PAUSE_MS
+DANGER_FILL_MS = CFG.DANGER_FILL_MS
+
+local H   = {}
+local GEO = {}
+local SEM = {}
+local NAV = {}
+local OVL = {}
+local OBS = {}
+
+-- ---------------------------------------------------------------------------
+-- H: CP1251 normalization, geometry & bitflag helpers
+-- ---------------------------------------------------------------------------
+
+function H.lower_cp1251(str)
+    if type(str) ~= "string" or str == "" then return "" end
+    local out = {}
+    for i = 1, #str do
+        local b = string.byte(str, i)
+        if b >= 0x41 and b <= 0x5A then
+            b = b + 32
+        elseif b >= 0xC0 and b <= 0xDF then
+            b = b + 32
+        elseif b == 0xA8 then
+            b = 0xB8 -- Ё -> ё
+        elseif b == 0xB2 then
+            b = 0xB3 -- І -> і
+        elseif b == 0xAF then
+            b = 0xBF -- Ї -> ї
+        elseif b == 0xAA then
+            b = 0xBA -- Є -> є
+        elseif b == 0xA5 then
+            b = 0xB4 -- Ґ -> ґ
+        end
+        out[i] = string.char(b)
+    end
+    return table.concat(out)
+end
+
+function H.has_flag(t, bit_val)
+    if type(t) ~= "table" then return false end
+    local f = t.flags
+    if type(f) == "number" then
+        return bit.band(f, bit_val) ~= 0
+    end
+    if bit_val == CFG.GF_ENABLED then return t.enabled ~= false end
+    if bit_val == CFG.GF_CHECKED then return t.checked == true end
+    if bit_val == CFG.GF_IS_TAB then return t.is_tab == true end
+    if bit_val == CFG.GF_IN_SCROLL then return (tonumber(t.sv_ptr) or 0) ~= 0 end
+    if bit_val == CFG.GF_VIS_IN_CLIP then return t.vis_in_clip ~= false end
+    if bit_val == CFG.GF_HAS_RCLICK then return t.has_rclick == true end
+    if bit_val == CFG.GF_HAS_DBCLICK then return t.has_dbclick == true end
+    return false
+end
+
+function H.kind_id(t)
+    local k = tonumber(t.kind_id)
+    if k and k > 0 then return k end
+    local ks = tostring(t.kind or "")
+    if ks == "btn" then return CFG.GK_BUTTON
+    elseif ks == "btn3t" then return CFG.GK_BTN3T
+    elseif ks == "chk" then return CFG.GK_CHECK
+    elseif ks == "chksq" then return CFG.GK_CHKSQ
+    elseif ks == "rad" then return CFG.GK_RADIO
+    elseif ks == "radtex" then return CFG.GK_RADTEX
+    elseif ks == "tab" then return CFG.GK_TAB
+    elseif ks == "trk" then return CFG.GK_TRACK
+    elseif ks == "cmb" then return CFG.GK_COMBO
+    elseif ks == "edt" then return CFG.GK_EDIT
+    elseif ks == "ekb" then return CFG.GK_KEYBIND
+    elseif ks == "lst" then return CFG.GK_LISTITEM
+    elseif ks == "spin" then return CFG.GK_SPIN
+    elseif ks == "static_cb" then return CFG.GK_STATIC_CB
+    elseif ks == "cell_script" then return CFG.GK_CELL_SCRIPT
+    elseif ks == "cell_cpp" then return CFG.GK_CELL_CPP
+    end
+    return CFG.GK_BUTTON
+end
+
+function H.is_button_kind(t)
+    local kid = H.kind_id(t)
+    return kid == CFG.GK_BUTTON or kid == CFG.GK_BTN3T or kid == CFG.GK_STATIC_CB
+end
+
+function H.world_rect(t)
+    local wr = t.world_rect
+    local x1 = wr and tonumber(wr[1]) or tonumber(t.x1) or 0.0
+    local y1 = wr and tonumber(wr[2]) or tonumber(t.y1) or 0.0
+    local x2 = wr and tonumber(wr[3]) or tonumber(t.x2) or x1
+    local y2 = wr and tonumber(wr[4]) or tonumber(t.y2) or y1
+    return x1, y1, x2, y2
+end
+
+function H.clip_rect(t)
+    local cr = t.clip_rect
+    if cr and #cr >= 4 then
+        return tonumber(cr[1]) or 0.0, tonumber(cr[2]) or 0.0, tonumber(cr[3]) or 1024.0, tonumber(cr[4]) or 768.0
+    end
+    return 0.0, 0.0, 1024.0, 768.0
+end
+
+function H.rect_overlap(a, b)
+    local ox = math.min(a[3], b[3]) - math.max(a[1], b[1])
+    local oy = math.min(a[4], b[4]) - math.max(a[2], b[2])
+    if ox <= 0.0 or oy <= 0.0 then return 0.0 end
+    return ox * oy
+end
+
+function H.is_word_delim(b)
+    if b == nil then return true end
+    if (b >= 0x30 and b <= 0x39) or (b >= 0x61 and b <= 0x7A) or (b >= 0xE0 and b <= 0xFF) or b == 0xB8 or b == 0xB3 or b == 0xBF or b == 0xBA or b == 0xB4 or b == 0xA5 then
+        return false
+    end
+    return true
+end
+
+function H.matches_keywords(text_low, sub_list, word_list)
+    if not text_low or text_low == "" then return false end
+    for _, kw in ipairs(sub_list) do
+        if text_low:find(kw, 1, true) then
+            return true
+        end
+    end
+    if word_list then
+        for _, kw in ipairs(word_list) do
+            local pos = 1
+            while true do
+                local s, e = text_low:find(kw, pos, true)
+                if not s then break end
+                local prev_b = (s > 1) and string.byte(text_low, s - 1) or nil
+                local next_b = (e < #text_low) and string.byte(text_low, e + 1) or nil
+                if H.is_word_delim(prev_b) and H.is_word_delim(next_b) then
+                    return true
+                end
+                pos = e + 1
+            end
+        end
+    end
+    return false
+end
+
+-- ---------------------------------------------------------------------------
+-- GEO: Layout Decomposition (6 Region Archetypes + panel_ring)
+-- ---------------------------------------------------------------------------
+
+function GEO.is_radial_cluster(items, targets)
+    if #items < 4 then return false, 0, 0 end
+    local sum_x, sum_y = 0.0, 0.0
+    for _, idx in ipairs(items) do
+        local t = targets[idx]
+        if (tonumber(t.sv_ptr) or 0) ~= 0 then return false, 0, 0 end
+        local x1, y1, x2, y2 = H.world_rect(t)
+        sum_x = sum_x + (x1 + x2) * 0.5
+        sum_y = sum_y + (y1 + y2) * 0.5
+    end
+    local cx = sum_x / #items
+    local cy = sum_y / #items
+
+    local radii = {}
+    local angles = {}
+    local r_sum = 0.0
+    for i, idx in ipairs(items) do
+        local x1, y1, x2, y2 = H.world_rect(targets[idx])
+        local dx = (x1 + x2) * 0.5 - cx
+        local dy = (y1 + y2) * 0.5 - cy
+        local r = math.sqrt(dx * dx + dy * dy)
+        radii[i] = r
+        r_sum = r_sum + r
+        angles[i] = math.atan2(dy, dx)
+    end
+    local r_mean = r_sum / #items
+    if r_mean < 60.0 then return false, 0, 0 end
+
+    local var = 0.0
+    for _, r in ipairs(radii) do
+        local d = r - r_mean
+        var = var + d * d
+    end
+    local r_std = math.sqrt(var / #items)
+    if (r_std / r_mean) >= 0.22 then return false, 0, 0 end
+
+    table.sort(angles)
+    local max_gap = 0.0
+    for i = 1, #angles - 1 do
+        local g = angles[i + 1] - angles[i]
+        if g > max_gap then max_gap = g end
+    end
+    local wrap_gap = (2.0 * math.pi) - (angles[#angles] - angles[1])
+    if wrap_gap > max_gap then max_gap = wrap_gap end
+    local span_deg = ((2.0 * math.pi) - max_gap) * (180.0 / math.pi)
+    if span_deg < 180.0 then return false, 0, 0 end
+    return true, cx, cy
+end
+
+function GEO.count_rows_cols(items, targets)
+    local rows = {}
+    local cols = {}
+    for _, idx in ipairs(items) do
+        local x1, y1, x2, y2 = H.world_rect(targets[idx])
+        local w = math.max(1.0, x2 - x1)
+        local h = math.max(1.0, y2 - y1)
+        local cx = (x1 + x2) * 0.5
+        local cy = (y1 + y2) * 0.5
+
+        local r_found = false
+        for _, r in ipairs(rows) do
+            if math.abs(cy - r.cy) <= 0.4 * math.min(h, r.h) then
+                r.cnt = r.cnt + 1
+                r.cy = r.cy + (cy - r.cy) / r.cnt
+                r.h = math.min(r.h, h)
+                r_found = true
+                break
+            end
+        end
+        if not r_found then rows[#rows + 1] = { cy = cy, h = h, cnt = 1 } end
+
+        local c_found = false
+        for _, c in ipairs(cols) do
+            local ov = math.min(x2, c.x2) - math.max(x1, c.x1)
+            if math.abs(cx - c.cx) <= 0.4 * math.min(w, c.w) or ov >= 0.4 * math.min(w, c.w) then
+                c.cnt = c.cnt + 1
+                c.cx = c.cx + (cx - c.cx) / c.cnt
+                c.x1 = math.min(c.x1, x1)
+                c.x2 = math.max(c.x2, x2)
+                c.w = math.min(c.w, w)
+                c_found = true
+                break
+            end
+        end
+        if not c_found then cols[#cols + 1] = { cx = cx, x1 = x1, x2 = x2, w = w, cnt = 1 } end
+    end
+    return #rows, #cols
+end
+
+function GEO.decompose_layout(targets, dlg_rect)
+    local dr = dlg_rect or { 0.0, 0.0, 1024.0, 768.0 }
+    local dlg_x1, dlg_y1, dlg_x2, dlg_y2 = dr[1], dr[2], dr[3], dr[4]
+    local dlg_w = math.max(1.0, dlg_x2 - dlg_x1)
+    local dlg_h = math.max(1.0, dlg_y2 - dlg_y1)
+
+    local active_indices = {}
+    for i, t in ipairs(targets) do
+        t._idx = i
+        t.region_id = 0
+        if H.has_flag(t, CFG.GF_ENABLED) then
+            active_indices[#active_indices + 1] = i
+        end
+    end
+    if #active_indices == 0 then
+        return {}, {}
+    end
+
+    -- 1. Group items with sv_ptr ~= 0 into scroll groups
+    local sv_groups = {}
+    local sv_order = {}
+    local free_items = {}
+    for _, idx in ipairs(active_indices) do
+        local sv = tonumber(targets[idx].sv_ptr) or 0
+        if sv ~= 0 then
+            if not sv_groups[sv] then
+                sv_groups[sv] = { sv_ptr = sv, items = {}, bbox = { 1e9, 1e9, -1e9, -1e9 } }
+                sv_order[#sv_order + 1] = sv
+            end
+            local g = sv_groups[sv]
+            g.items[#g.items + 1] = idx
+            local x1, y1, x2, y2 = H.world_rect(targets[idx])
+            g.bbox[1] = math.min(g.bbox[1], x1)
+            g.bbox[2] = math.min(g.bbox[2], y1)
+            g.bbox[3] = math.max(g.bbox[3], x2)
+            g.bbox[4] = math.max(g.bbox[4], y2)
+        else
+            free_items[#free_items + 1] = idx
+        end
+    end
+
+    -- 2. Attach single top input/preset directly [-2..48] UI above a CUIScrollView into its group
+    local remaining_free = {}
+    for _, idx in ipairs(free_items) do
+        local t = targets[idx]
+        local kid = H.kind_id(t)
+        local glued = false
+        if kid == CFG.GK_EDIT or kid == CFG.GK_COMBO then
+            local x1, y1, x2, y2 = H.world_rect(t)
+            for _, sv in ipairs(sv_order) do
+                local g = sv_groups[sv]
+                local gap_y = g.bbox[2] - y2
+                local ov_x = math.min(x2, g.bbox[3]) - math.max(x1, g.bbox[1])
+                if gap_y >= -2.0 and gap_y <= 48.0 and ov_x > 0.0 then
+                    g.items[#g.items + 1] = idx
+                    g.bbox[1] = math.min(g.bbox[1], x1)
+                    g.bbox[2] = math.min(g.bbox[2], y1)
+                    g.bbox[3] = math.max(g.bbox[3], x2)
+                    g.bbox[4] = math.max(g.bbox[4], y2)
+                    glued = true
+                    break
+                end
+            end
+        end
+        if not glued then
+            remaining_free[#remaining_free + 1] = idx
+        end
+    end
+
+    local raw_groups = {}
+    for _, sv in ipairs(sv_order) do
+        raw_groups[#raw_groups + 1] = sv_groups[sv]
+    end
+
+    -- 3a. Pre-detect RADIAL_RING on same-frame free items (sectors on radius >= 60 can exceed tau_gap=42)
+    local by_frame = {}
+    local frame_order = {}
+    for _, idx in ipairs(remaining_free) do
+        local fk = tonumber(targets[idx].frame_anc_ptr) or 0
+        if not by_frame[fk] then
+            by_frame[fk] = {}
+            frame_order[#frame_order + 1] = fk
+        end
+        by_frame[fk][#by_frame[fk] + 1] = idx
+    end
+
+    local to_cluster = {}
+    for _, fk in ipairs(frame_order) do
+        local grp = by_frame[fk]
+        local is_rad, rcx, rcy = GEO.is_radial_cluster(grp, targets)
+        if is_rad then
+            raw_groups[#raw_groups + 1] = { sv_ptr = 0, items = grp, forced_radial = true, rad_cx = rcx, rad_cy = rcy }
+        else
+            for _, idx in ipairs(grp) do to_cluster[#to_cluster + 1] = idx end
+        end
+    end
+
+    -- 3b. Structural-anisotropic connected-components clustering (tau_gap = 42.0 UI)
+    local n_cl = #to_cluster
+    local visited = {}
+    for i = 1, n_cl do
+        if not visited[i] then
+            visited[i] = true
+            local comp = { to_cluster[i] }
+            local queue = { i }
+            local qh = 1
+            while qh <= #queue do
+                local ui = queue[qh]
+                qh = qh + 1
+                local u = targets[to_cluster[ui]]
+                local ux1, uy1, ux2, uy2 = H.world_rect(u)
+                local uf = tonumber(u.frame_anc_ptr) or 0
+                for j = 1, n_cl do
+                    if not visited[j] then
+                        local v = targets[to_cluster[j]]
+                        local vx1, vy1, vx2, vy2 = H.world_rect(v)
+                        local vf = tonumber(v.frame_anc_ptr) or 0
+                        local gx = math.max(0.0, vx1 - ux2, ux1 - vx2)
+                        local gy = math.max(0.0, vy1 - uy2, uy1 - vy2)
+                        local d_layout = 1.0 * gx + 1.25 * gy + ((uf ~= vf) and CFG.FRAME_PENALTY or 0.0)
+                        if d_layout <= CFG.TAU_GAP then
+                            visited[j] = true
+                            comp[#comp + 1] = to_cluster[j]
+                            queue[#queue + 1] = j
+                        end
+                    end
+                end
+            end
+            raw_groups[#raw_groups + 1] = { sv_ptr = 0, items = comp }
+        end
+    end
+
+    -- 4. Compute bbox & geometric features for every raw region
+    local regions = {}
+    for rid, g in ipairs(raw_groups) do
+        local x1, y1, x2, y2 = 1e9, 1e9, -1e9, -1e9
+        local all_tab = true
+        local all_btn = true
+        local has_cell = false
+        local h_sum = 0.0
+        local heights = {}
+        for _, idx in ipairs(g.items) do
+            local t = targets[idx]
+            local tx1, ty1, tx2, ty2 = H.world_rect(t)
+            x1 = math.min(x1, tx1)
+            y1 = math.min(y1, ty1)
+            x2 = math.max(x2, tx2)
+            y2 = math.max(y2, ty2)
+            local th = math.max(1.0, ty2 - ty1)
+            heights[#heights + 1] = th
+            h_sum = h_sum + th
+            local kid = H.kind_id(t)
+            if kid ~= CFG.GK_TAB and not H.has_flag(t, CFG.GF_IS_TAB) then all_tab = false end
+            if not H.is_button_kind(t) then all_btn = false end
+            if kid == CFG.GK_CELL_SCRIPT or kid == CFG.GK_CELL_CPP then has_cell = true end
+        end
+        local h_mean = h_sum / math.max(1, #heights)
+        local h_var = 0.0
+        for _, th in ipairs(heights) do
+            local d = th - h_mean
+            h_var = h_var + d * d
+        end
+        local h_std = math.sqrt(h_var / math.max(1, #heights))
+        local n_rows, n_cols = GEO.count_rows_cols(g.items, targets)
+
+        regions[#regions + 1] = {
+            id       = rid,
+            sv_ptr   = g.sv_ptr or 0,
+            items    = g.items,
+            bbox     = { x1, y1, x2, y2 },
+            n_rows   = n_rows,
+            n_cols   = n_cols,
+            h_mean   = h_mean,
+            h_std    = h_std,
+            all_tab  = all_tab,
+            all_btn  = all_btn,
+            has_cell = has_cell,
+            rad_cx   = g.rad_cx,
+            rad_cy   = g.rad_cy,
+            forced_radial = g.forced_radial == true,
+            type     = "VERTICAL_LIST",
+        }
+    end
+
+    -- 5. Classify each region into one of 6 canonical archetypes
+    for _, R in ipairs(regions) do
+        local cnt = #R.items
+        local rx1, ry1, rx2, ry2 = R.bbox[1], R.bbox[2], R.bbox[3], R.bbox[4]
+        local rw = rx2 - rx1
+        local is_rad = R.forced_radial
+        if not is_rad and R.sv_ptr == 0 and cnt >= 4 then
+            local ok_r, rcx, rcy = GEO.is_radial_cluster(R.items, targets)
+            if ok_r then
+                is_rad = true
+                R.rad_cx, R.rad_cy = rcx, rcy
+            end
+        end
+
+        if is_rad then
+            R.type = "RADIAL_RING"
+        elseif R.all_tab or (R.n_rows == 1 and cnt >= 2 and ry2 <= dlg_y1 + 0.22 * dlg_h and (R.h_std / math.max(1.0, R.h_mean)) < 0.15) then
+            R.type = "HEADER_TAB_BAR"
+        elseif R.all_btn and cnt <= 6 and ry1 >= dlg_y2 - 0.18 * dlg_h and (R.n_rows == 1 or cnt <= 2) then
+            R.type = "FOOTER_ACTION_BAR"
+        else
+            -- Check SIDEBAR_TREE: single column, >= 3 items, narrow <= 28% dlg_w, non-overlapping neighbor on X
+            local has_x_neighbor = false
+            if R.n_cols == 1 and cnt >= 3 and rw <= 0.28 * dlg_w then
+                for _, O in ipairs(regions) do
+                    if O.id ~= R.id then
+                        if O.bbox[1] >= rx2 - 4.0 or O.bbox[3] <= rx1 + 4.0 then
+                            has_x_neighbor = true
+                            break
+                        end
+                    end
+                end
+            end
+            if has_x_neighbor then
+                R.type = "SIDEBAR_TREE"
+            elseif R.has_cell or (R.n_rows >= 2 and R.n_cols >= 2 and (cnt / (R.n_rows * R.n_cols)) >= 0.40) then
+                R.type = "GRID_2D"
+            else
+                R.type = "VERTICAL_LIST"
+            end
+        end
+    end
+
+    -- 6. Sort regions & build panel_ring (left-to-right X1, top-to-bottom Y1, FOOTER_ACTION_BAR last)
+    table.sort(regions, function(a, b)
+        local fa = (a.type == "FOOTER_ACTION_BAR") and 1 or 0
+        local fb = (b.type == "FOOTER_ACTION_BAR") and 1 or 0
+        if fa ~= fb then return fa < fb end
+        if math.abs(a.bbox[1] - b.bbox[1]) > 8.0 then return a.bbox[1] < b.bbox[1] end
+        return a.bbox[2] < b.bbox[2]
+    end)
+
+    local panel_ring = {}
+    for new_id, R in ipairs(regions) do
+        R.id = new_id
+        for _, idx in ipairs(R.items) do
+            targets[idx].region_id = new_id
+        end
+        if R.type ~= "HEADER_TAB_BAR" then
+            panel_ring[#panel_ring + 1] = new_id
+        end
+    end
+    if #panel_ring == 0 and #regions > 0 then
+        panel_ring[1] = regions[1].id
+    end
+    return regions, panel_ring
+end
+
+-- ---------------------------------------------------------------------------
+-- SEM: Semantic Role Classifier (CP1251 RU/EN/UKR + danger_hold)
+-- ---------------------------------------------------------------------------
+
+function SEM.classify_actions(regions, targets, dlg_rect)
+    local dr = dlg_rect or { 0.0, 0.0, 1024.0, 768.0 }
+    local roles = {
+        cancel_idx      = nil,
+        submit_idx      = nil,
+        secondary_x_idx = nil,
+        tabs_region_id  = nil,
+        scroll_sv_ptr   = 0,
+        destructive     = {},
+    }
+
+    local footer_ids = {}
+    local max_sv_area = -1.0
+    for _, R in ipairs(regions) do
+        if R.type == "FOOTER_ACTION_BAR" then
+            footer_ids[R.id] = true
+        elseif R.type == "HEADER_TAB_BAR" and not roles.tabs_region_id then
+            roles.tabs_region_id = R.id
+        end
+        if R.sv_ptr ~= 0 then
+            local a = (R.bbox[3] - R.bbox[1]) * (R.bbox[4] - R.bbox[2])
+            if a > max_sv_area then
+                max_sv_area = a
+                roles.scroll_sv_ptr = R.sv_ptr
+            end
+        end
+    end
+
+    for i, t in ipairs(targets) do
+        local name_low  = H.lower_cp1251(t.name)
+        local label_low = H.lower_cp1251(t.label)
+        local cb_low    = H.lower_cp1251(t.cb or t.callback or "")
+        local combined  = name_low .. " " .. label_low .. " " .. cb_low
+        local sem_role  = H.lower_cp1251(t.semantic_role or t.role or t.cpp_role or "")
+        local is_btn    = H.is_button_kind(t)
+        t.requires_hold_ms = 0
+
+        -- 1) Explicit callback/C++ semantic role first; keyword dictionary as additional signal.
+        local is_destr = (t.is_destructive == true) or (sem_role == "destructive")
+            or (is_btn and H.matches_keywords(combined, CFG.KW_DESTRUCTIVE_SUB, nil))
+        if is_destr and is_btn then
+            t.requires_hold_ms = CFG.DANGER_TOTAL_MS
+            roles.destructive[i] = true
+        end
+
+        -- 2) Geometry-first corner [x] close button in top-right sector (language-independent).
+        local x1, y1, x2, y2 = H.world_rect(t)
+        local w, h = x2 - x1, y2 - y1
+        local xc, yc = (x1 + x2) * 0.5, (y1 + y2) * 0.5
+        local is_corner_x = is_btn and (xc > dr[3] - 48.0) and (yc < dr[2] + 48.0) and (w <= 44.0) and (h <= 44.0)
+        if is_corner_x and not roles.cancel_idx then
+            roles.cancel_idx = i
+        end
+
+        -- 3) Semantic or footer-scoped cancel & submit (keywords add weight, never block A-click on unknown text).
+        local is_cancel_sem = (t.is_cancel == true) or (sem_role == "cancel")
+        local is_submit_sem = (t.is_submit == true) or (sem_role == "submit")
+        if is_cancel_sem and is_btn then
+            roles.cancel_idx = i
+        elseif is_submit_sem and is_btn and not roles.submit_idx then
+            roles.submit_idx = i
+        elseif footer_ids[t.region_id] then
+            if H.matches_keywords(combined, CFG.KW_CANCEL_SUB, CFG.KW_CANCEL_WORD) then
+                roles.cancel_idx = i -- footer Cancel takes priority over decorative corner button
+            elseif not roles.submit_idx and H.matches_keywords(combined, CFG.KW_SUBMIT_SUB, CFG.KW_SUBMIT_WORD) then
+                roles.submit_idx = i
+            end
+        end
+
+        -- 4) Secondary X button (explicit semantic or Take All / Reset / Clear / Refresh).
+        local is_sec_sem = (t.is_secondary == true) or (sem_role == "secondary")
+        if not roles.secondary_x_idx and is_btn and not roles.destructive[i]
+            and (is_sec_sem or (footer_ids[t.region_id] and H.matches_keywords(combined, CFG.KW_SECONDARY_SUB, nil))) then
+            roles.secondary_x_idx = i
+        end
+    end
+
+    return roles
+end
+
+-- ---------------------------------------------------------------------------
+-- NAV: Spatial Graph J(u->v|d, a_mem), Panel Ring, RADIAL_RING, FocusIdentity
+-- ---------------------------------------------------------------------------
+
+function NAV.scroll_delta_for(t)
+    local x1, y1, x2, y2 = H.world_rect(t)
+    local cx1, cy1, cx2, cy2 = H.clip_rect(t)
+    local dy = 0.0
+    if y2 > cy2 then dy = y2 - cy2
+    elseif y1 < cy1 then dy = cy1 - y1 end
+    local dx = 0.0
+    if x2 > cx2 then dx = x2 - cx2
+    elseif x1 < cx1 then dx = cx1 - x1 end
+    return dy + dx
+end
+
+function NAV.pick_step(cur_idx, dir, st)
+    local targets = st.targets
+    local u = targets[cur_idx]
+    if not u then return nil end
+
+    local ux1, uy1, ux2, uy2 = H.world_rect(u)
+    local uxc, uyc = (ux1 + ux2) * 0.5, (uy1 + uy2) * 0.5
+    local uw, uh = math.max(1.0, ux2 - ux1), math.max(1.0, uy2 - uy1)
+    local usv = tonumber(u.sv_ptr) or 0
+    local ureg = u.region_id or 0
+    local is_vert = (dir == "up" or dir == "down")
+
+    local best_idx = nil
+    local best_score = 1e18
+    local n_t = #targets
+    local last_ptr_map = st.region_last_ptr
+    local max, min, abs = math.max, math.min, math.abs
+    local eps = CFG.HALF_PLANE_EPS
+    local xl, yl = st.x_lane, st.y_lane
+    local cancel_idx = st.roles and st.roles.cancel_idx or nil
+    local sec_idx = st.roles and st.roles.secondary_x_idx or nil
+    local has_other = false
+    if cancel_idx or sec_idx then
+        for i = 1, n_t do
+            if i ~= cancel_idx and i ~= sec_idx then
+                local tv = targets[i]
+                local tvf = tv and tv.flags
+                local tv_en = (tvf ~= nil) and (bit.band(tvf, 1) ~= 0) or (tv and tv.enabled ~= false)
+                if tv_en then
+                    has_other = true
+                    break
+                end
+            end
+        end
+    end
+
+    local cur_reg = st.region_by_id and st.region_by_id[ureg] or nil
+    local in_footer = (cur_reg and cur_reg.type == "FOOTER_ACTION_BAR") or (cur_idx == cancel_idx) or (cur_idx == sec_idx)
+    for idx = 1, n_t do
+        local skip_shortcut = (not in_footer) and has_other and (idx == cancel_idx or idx == sec_idx)
+        if idx ~= cur_idx and not skip_shortcut then
+            local v = targets[idx]
+            local vf = v.flags
+            local v_en
+            if vf ~= nil then v_en = (bit.band(vf, 1) ~= 0) else v_en = (v.enabled ~= false) end
+            if v_en then
+                local vsv = v.sv_ptr or 0
+                local v_vis
+                if vf ~= nil then v_vis = (bit.band(vf, 16) ~= 0) else v_vis = (v.vis_in_clip ~= false) end
+                -- Skip elements hidden inside a DIFFERENT scroll view's clip
+                if not (vsv ~= 0 and vsv ~= usv and not v_vis) then
+                    local vr = v.world_rect
+                    local vx1, vy1, vx2, vy2
+                    if vr then
+                        vx1, vy1, vx2, vy2 = vr[1], vr[2], vr[3], vr[4]
+                    else
+                        vx1, vy1, vx2, vy2 = H.world_rect(v)
+                    end
+                    local vxc, vyc = (vx1 + vx2) * 0.5, (vy1 + vy2) * 0.5
+                    local vw, vh = max(1.0, vx2 - vx1), max(1.0, vy2 - vy1)
+
+                local in_half = false
+                local d_par = 0.0
+                local omega_perp = 0.0
+                local d_perp = 0.0
+
+                if dir == "right" then
+                    if vxc > uxc + eps and vx2 > ux2 + eps then
+                        in_half = true
+                        d_par = (vx1 >= ux2) and (vx1 - ux2) or (0.25 * (vxc - uxc))
+                        omega_perp = max(0.0, min(uy2, vy2) - max(uy1, vy1)) / max(1.0, min(uh, vh))
+                        local dist_seg = (yl < vy1) and (vy1 - yl) or ((yl > vy2) and (yl - vy2) or 0.0)
+                        d_perp = dist_seg + 0.15 * abs(vyc - yl)
+                    end
+                elseif dir == "left" then
+                    if vxc < uxc - eps and vx1 < ux1 - eps then
+                        in_half = true
+                        d_par = (vx2 <= ux1) and (ux1 - vx2) or (0.25 * (uxc - vxc))
+                        omega_perp = max(0.0, min(uy2, vy2) - max(uy1, vy1)) / max(1.0, min(uh, vh))
+                        local dist_seg = (yl < vy1) and (vy1 - yl) or ((yl > vy2) and (yl - vy2) or 0.0)
+                        d_perp = dist_seg + 0.15 * abs(vyc - yl)
+                    end
+                elseif dir == "down" then
+                    if vyc > uyc + eps and vy2 > uy2 + eps then
+                        in_half = true
+                        d_par = (vy1 >= uy2) and (vy1 - uy2) or (0.25 * (vyc - uyc))
+                        omega_perp = max(0.0, min(ux2, vx2) - max(ux1, vx1)) / max(1.0, min(uw, vw))
+                        local dist_seg = (xl < vx1) and (vx1 - xl) or ((xl > vx2) and (xl - vx2) or 0.0)
+                        d_perp = dist_seg + 0.15 * abs(vxc - xl)
+                    end
+                elseif dir == "up" then
+                    if vyc < uyc - eps and vy1 < uy1 - eps then
+                        in_half = true
+                        d_par = (vy2 <= uy1) and (uy1 - vy2) or (0.25 * (uyc - vyc))
+                        omega_perp = max(0.0, min(ux2, vx2) - max(ux1, vx1)) / max(1.0, min(uw, vw))
+                        local dist_seg = (xl < vx1) and (vx1 - xl) or ((xl > vx2) and (xl - vx2) or 0.0)
+                        d_perp = dist_seg + 0.15 * abs(vxc - xl)
+                    end
+                end
+
+                if in_half then
+                    local w_perp = 2.4 * (1.0 - 0.75 * omega_perp)
+                    local p_cone = max(0.0, 4.0 * (d_perp - 1.75 * d_par - 24.0))
+                    local p_reg  = (v.region_id == ureg) and 0.0 or 320.0
+                    local b_mem  = (v.region_id ~= ureg and last_ptr_map[v.region_id] == v.wnd_ptr) and -45.0 or 0.0
+                    local p_scr  = (vsv ~= 0 and not v_vis) and (18.0 + 0.5 * NAV.scroll_delta_for(v)) or 0.0
+                    local score  = d_par + w_perp * d_perp + p_cone + p_reg + b_mem + p_scr
+                    if score < best_score then
+                        best_score = score
+                        best_idx = idx
+                    end
+                end
+            end
+            end
+        end
+    end
+
+    return best_idx, best_score, is_vert
+end
+
+function NAV.commit_focus(st, idx, preserve_axis)
+    local t = st.targets[idx]
+    if not t then return false end
+    local x1, y1, x2, y2 = H.world_rect(t)
+    local xc, yc = (x1 + x2) * 0.5, (y1 + y2) * 0.5
+
+    st.focus_idx = idx
+    st.cur_region_id = t.region_id or 0
+    if t.region_id and t.region_id > 0 and (tonumber(t.wnd_ptr) or 0) ~= 0 then
+        st.region_last_ptr[t.region_id] = t.wnd_ptr
+    end
+    if preserve_axis == "x" then
+        -- Vertical move: preserve x_lane, update y_lane!
+        st.y_lane = yc
+    elseif preserve_axis == "y" then
+        -- Horizontal move: update x_lane, preserve y_lane!
+        st.x_lane = xc
+    else
+        st.x_lane = xc
+        st.y_lane = yc
+    end
+    st.focus_identity = {
+        wnd_ptr   = t.wnd_ptr or 0,
+        region_id = t.region_id or 0,
+        name      = t.name or "",
+        label     = t.label or "",
+        x_lane    = st.x_lane,
+        y_lane    = st.y_lane,
+    }
+    return true
+end
+
+function NAV.first_target_in_region(st, rid)
+    local R = st.region_by_id[rid]
+    if not R then return nil end
+    local last_ptr = st.region_last_ptr[rid]
+    if last_ptr and last_ptr ~= 0 then
+        for _, idx in ipairs(R.items) do
+            local t = st.targets[idx]
+            if t and t.wnd_ptr == last_ptr and H.has_flag(t, CFG.GF_ENABLED) then
+                return idx
+            end
+        end
+    end
+    local fallback = nil
+    for _, idx in ipairs(R.items) do
+        local t = st.targets[idx]
+        if t and H.has_flag(t, CFG.GF_ENABLED) then
+            if H.has_flag(t, CFG.GF_VIS_IN_CLIP) and H.kind_id(t) ~= CFG.GK_EDIT then
+                return idx
+            end
+            if not fallback then fallback = idx end
+        end
+    end
+    return fallback
+end
+
+function NAV.step_panel_ring(st, delta)
+    local ring = st.panel_ring
+    if #ring == 0 then return false end
+    local d = (tonumber(delta) or 1) >= 0 and 1 or -1
+    local cur_pos = 0
+    for i, rid in ipairs(ring) do
+        if rid == st.cur_region_id then cur_pos = i break end
+    end
+    for step = 1, #ring do
+        local next_pos = ((cur_pos - 1 + d * step) % #ring) + 1
+        local rid = ring[next_pos]
+        local idx = NAV.first_target_in_region(st, rid)
+        if idx then
+            NAV.commit_focus(st, idx, nil)
+            return true, idx
+        end
+    end
+    return false
+end
+
+function NAV.step_radial(st, ls_x, ls_y)
+    local x = tonumber(ls_x) or 0.0
+    local y = tonumber(ls_y) or 0.0
+    if (x * x + y * y) < (0.35 * 0.35) then return false end
+    local R = st.region_by_id[st.cur_region_id]
+    if not R or R.type ~= "RADIAL_RING" then
+        for _, reg in ipairs(st.regions) do
+            if reg.type == "RADIAL_RING" then R = reg break end
+        end
+    end
+    if not R then return false end
+
+    local stick_ang = math.atan2(-y, x)
+    local best_idx = nil
+    local best_diff = 1e9
+    for _, idx in ipairs(R.items) do
+        local t = st.targets[idx]
+        if t and H.has_flag(t, CFG.GF_ENABLED) then
+            local x1, y1, x2, y2 = H.world_rect(t)
+            local ang = math.atan2((y1 + y2) * 0.5 - (R.rad_cy or 384.0), (x1 + x2) * 0.5 - (R.rad_cx or 512.0))
+            local diff = math.abs(math.atan2(math.sin(ang - stick_ang), math.cos(ang - stick_ang)))
+            if diff < best_diff then
+                best_diff = diff
+                best_idx = idx
+            end
+        end
+    end
+    if best_idx then
+        NAV.commit_focus(st, best_idx, nil)
+        return true, best_idx
+    end
+    return false
+end
+
+function NAV.restore_focus(st, prev_id)
+    local targets = st.targets
+    if #targets == 0 then
+        st.focus_idx = 0
+        return 0
+    end
+    if prev_id then
+        -- 1. Exact wnd_ptr match
+        if (tonumber(prev_id.wnd_ptr) or 0) ~= 0 then
+            for i, t in ipairs(targets) do
+                if t.wnd_ptr == prev_id.wnd_ptr and H.has_flag(t, CFG.GF_ENABLED) then
+                    NAV.commit_focus(st, i, nil)
+                    st.x_lane = prev_id.x_lane or st.x_lane
+                    st.y_lane = prev_id.y_lane or st.y_lane
+                    return i
+                end
+            end
+        end
+        -- 2. Same region_id + non-empty (name, label) match
+        local old_reg = st.region_by_id[prev_id.region_id]
+        if old_reg and #old_reg.items > 0 then
+            local has_key = (prev_id.name and prev_id.name ~= "") or (prev_id.label and prev_id.label ~= "")
+            if has_key then
+                for _, idx in ipairs(old_reg.items) do
+                    local t = targets[idx]
+                    if t and H.has_flag(t, CFG.GF_ENABLED)
+                        and (t.name or "") == (prev_id.name or "")
+                        and (t.label or "") == (prev_id.label or "") then
+                        NAV.commit_focus(st, idx, nil)
+                        return idx
+                    end
+                end
+            end
+            -- 3. Same region_id: nearest element to (x_lane, y_lane) — NEVER jump to footer while region non-empty!
+            local best_i, best_d2 = nil, 1e18
+            local lx = prev_id.x_lane or 512.0
+            local ly = prev_id.y_lane or 384.0
+            for _, idx in ipairs(old_reg.items) do
+                local t = targets[idx]
+                if t and H.has_flag(t, CFG.GF_ENABLED) then
+                    local x1, y1, x2, y2 = H.world_rect(t)
+                    local dx = (x1 + x2) * 0.5 - lx
+                    local dy = (y1 + y2) * 0.5 - ly
+                    local d2 = dx * dx + dy * dy
+                    if d2 < best_d2 then
+                        best_d2 = d2
+                        best_i = idx
+                    end
+                end
+            end
+            if best_i then
+                NAV.commit_focus(st, best_i, nil)
+                return best_i
+            end
+        end
+    end
+
+    -- 4. Initial entry: first panel in panel_ring
+    for _, rid in ipairs(st.panel_ring) do
+        local idx = NAV.first_target_in_region(st, rid)
+        if idx then
+            NAV.commit_focus(st, idx, nil)
+            return idx
+        end
+    end
+    NAV.commit_focus(st, 1, nil)
+    return 1
+end
+
+function NAV.sync_focus_after_manual_scroll(st, sv_ptr, scroll_dir)
+    if (tonumber(sv_ptr) or 0) == 0 then return false end
+    local cur = st.targets[st.focus_idx]
+    if not cur or (tonumber(cur.sv_ptr) or 0) ~= sv_ptr then return false end
+    if H.has_flag(cur, CFG.GF_VIS_IN_CLIP) then return false end
+    -- Focus scrolled out of clip: re-anchor to nearest visible item in same ScrollView
+    local best_idx = nil
+    local best_y = (scroll_dir or 1) > 0 and 1e9 or -1e9
+    for idx, t in ipairs(st.targets) do
+        if (tonumber(t.sv_ptr) or 0) == sv_ptr and H.has_flag(t, CFG.GF_ENABLED) and H.has_flag(t, CFG.GF_VIS_IN_CLIP) then
+            local _, y1, _, y2 = H.world_rect(t)
+            local cy = (y1 + y2) * 0.5
+            if (scroll_dir or 1) > 0 then
+                if cy < best_y then best_y = cy; best_idx = idx end
+            else
+                if cy > best_y then best_y = cy; best_idx = idx end
+            end
+        end
+    end
+    if best_idx then
+        NAV.commit_focus(st, best_idx, "x")
+        return true, best_idx
+    end
+    return false
+end
+
+-- ---------------------------------------------------------------------------
+-- OVL: 5-Anchor Auto-Docking Pill Solver (U7-UI.9)
+-- ---------------------------------------------------------------------------
+
+function OVL.solve_auto_docking_pill(dlg_rect, targets, pill_w, pill_h, stick_active)
+    local dr = dlg_rect or { 0.0, 0.0, 1024.0, 768.0 }
+    local pw = math.max(80.0, tonumber(pill_w) or 380.0)
+    local ph = math.max(22.0, tonumber(pill_h) or 28.0)
+    local dlg_cx = (dr[1] + dr[3]) * 0.5
+    local anchors = {
+        { 512.0, 744.0 },
+        { dlg_cx, math.min(746.0, dr[4] + 18.0) },
+        { 1008.0 - pw * 0.5, 744.0 },
+        { 16.0 + pw * 0.5, 744.0 },
+        { 512.0, 22.0 },
+    }
+
+    local best_rect = nil
+    local best_cost = 1e18
+    local best_overlap = 1e18
+    local best_anchor_idx = 1
+
+    for m, anc in ipairs(anchors) do
+        local x1 = math.max(4.0, math.min(1020.0 - pw, anc[1] - pw * 0.5))
+        local y1 = math.max(4.0, math.min(764.0 - ph, anc[2] - ph * 0.5))
+        local cand = { x1, y1, x1 + pw, y1 + ph }
+        local ov_sum = 0.0
+        for _, t in ipairs(targets) do
+            if H.has_flag(t, CFG.GF_ENABLED) and H.has_flag(t, CFG.GF_VIS_IN_CLIP) then
+                local tx1, ty1, tx2, ty2 = H.world_rect(t)
+                ov_sum = ov_sum + H.rect_overlap(cand, { tx1, ty1, tx2, ty2 })
+            end
+        end
+        local cost = ov_sum * 1000.0 + 10.0 * (m - 1)
+        if cost < best_cost then
+            best_cost = cost
+            best_overlap = ov_sum
+            best_rect = cand
+            best_anchor_idx = m
+        end
+    end
+
+    local alpha = (best_overlap > 0.0 and stick_active) and 0.25 or 1.0
+    return {
+        rect       = best_rect,
+        overlap    = best_overlap,
+        anchor_idx = best_anchor_idx,
+        alpha      = alpha,
+    }
+end
+
+-- ---------------------------------------------------------------------------
+-- OBS: Structural Observability O(W) & Magnetic Smart-Cursor Gravity Wells (U7-UI.10)
+-- ---------------------------------------------------------------------------
+
+function OBS.compute_observability(fp)
+    if type(fp) ~= "table" then return 1.0, 0 end
+    local n_eff = (tonumber(fp.std_widget_cnt) or 0)
+                + (tonumber(fp.callback_static_cnt) or 0)
+                + (tonumber(fp.cell_item_cnt) or 0)
+    local rho = math.min(1.0, math.max(0.0, (tonumber(fp.canvas_area_permille) or 0) * 0.001))
+    local canvas_pen = (n_eff <= 2) and (1.0 - 0.65 * rho * rho) or 1.0
+    local obs_index = (1.0 - math.exp(-n_eff / 2.0)) * canvas_pen
+    return obs_index, n_eff
+end
+
+function OBS.should_auto_cursor(obs_index, regions)
+    if (tonumber(obs_index) or 1.0) >= CFG.OBS_AUTO_THRESHOLD then
+        return false
+    end
+    for _, R in ipairs(regions or {}) do
+        if R.type == "RADIAL_RING" then return false end
+    end
+    return true
+end
+
+function OBS.point_to_rect_dist(px, py, t)
+    local x1, y1, x2, y2 = H.world_rect(t)
+    local dx = 0.0
+    if px < x1 then dx = x1 - px elseif px > x2 then dx = px - x2 end
+    local dy = 0.0
+    if py < y1 then dy = y1 - py elseif py > y2 then dy = py - y2 end
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+function OBS.magnetic_velocity_mult(cx, cy, targets)
+    local d_min = 1e9
+    local nearest_idx = nil
+    for i, t in ipairs(targets or {}) do
+        if H.has_flag(t, CFG.GF_ENABLED) and H.has_flag(t, CFG.GF_VIS_IN_CLIP) then
+            local d = OBS.point_to_rect_dist(cx, cy, t)
+            if d < d_min then
+                d_min = d
+                nearest_idx = i
+            end
+        end
+    end
+    if not nearest_idx then return 1.0, 1e9, nil end
+    local denom = 2.0 * CFG.MAG_SIGMA * CFG.MAG_SIGMA
+    local v_mult = 1.0 - 0.45 * math.exp(-(d_min * d_min) / denom)
+    return v_mult, d_min, nearest_idx
+end
+
+function OBS.magnetic_snap_point(cx, cy, targets)
+    local best_idx, best_d = nil, 1e9
+    local near_cnt = 0
+    for i, t in ipairs(targets or {}) do
+        if H.has_flag(t, CFG.GF_ENABLED) and H.has_flag(t, CFG.GF_VIS_IN_CLIP) then
+            local d = OBS.point_to_rect_dist(cx, cy, t)
+            if d > 0.0 and d <= CFG.MAG_SNAP_DIST then
+                near_cnt = near_cnt + 1
+                if d < best_d then
+                    best_d = d
+                    best_idx = i
+                end
+            elseif d == 0.0 then
+                return nil, nil, nil -- already inside a control
+            end
+        end
+    end
+    if near_cnt ~= 1 or not best_idx then return nil, nil, nil end
+    local x1, y1, x2, y2 = H.world_rect(targets[best_idx])
+    local ix1 = math.min((x1 + x2) * 0.5, x1 + CFG.MAG_INSET)
+    local ix2 = math.max((x1 + x2) * 0.5, x2 - CFG.MAG_INSET)
+    local iy1 = math.min((y1 + y2) * 0.5, y1 + CFG.MAG_INSET)
+    local iy2 = math.max((y1 + y2) * 0.5, y2 - CFG.MAG_INSET)
+    local sx = math.max(ix1, math.min(ix2, cx))
+    local sy = math.max(iy1, math.min(iy2, cy))
+    return sx, sy, best_idx
+end
+
+-- ---------------------------------------------------------------------------
+-- Public Controller API (called by gp_universal_bridge.script & tests)
+-- ---------------------------------------------------------------------------
+
+function decompose_layout(targets, dlg_rect)
+    return GEO.decompose_layout(targets, dlg_rect)
+end
+
+function classify_actions(regions, targets, dlg_rect)
+    return SEM.classify_actions(regions, targets, dlg_rect)
+end
+
+function lower_cp1251(str)
+    return H.lower_cp1251(str)
+end
+
+function compute_observability(fp, regions)
+    local obs, n_eff = OBS.compute_observability(fp)
+    return obs, n_eff, OBS.should_auto_cursor(obs, regions)
+end
+
+function solve_auto_docking_pill(dlg_rect, targets, pill_w, pill_h, stick_active)
+    return OVL.solve_auto_docking_pill(dlg_rect, targets, pill_w, pill_h, stick_active)
+end
+
+function magnetic_velocity_mult(cx, cy, targets)
+    return OBS.magnetic_velocity_mult(cx, cy, targets or S.targets)
+end
+
+function magnetic_snap_point(cx, cy, targets)
+    return OBS.magnetic_snap_point(cx, cy, targets or S.targets)
+end
+
+function get_state()
+    return S
+end
+
+function set_provider_for_test(prov)
+    S.provider = prov
+end
+
+function reset_state()
+    if S.auto_cursor_enabled then
+        if S.provider and type(S.provider.set_cursor) == "function" then
+            S.provider.set_cursor(false, "generic_close")
+        elseif _G.gp_cursor and type(_G.gp_cursor.set_mouse_mode) == "function" then
+            pcall(_G.gp_cursor.set_mouse_mode, false, "generic_close")
+        end
+    end
+    S.active_root_ptr = 0
+    S.last_sig64 = "0"
+    S.dlg_rect = { 0, 0, 1024, 768 }
+    S.fp = nil
+    S.targets = {}
+    S.regions = {}
+    S.region_by_id = {}
+    S.panel_ring = {}
+    S.roles = {}
+    S.focus_idx = 0
+    S.focus_identity = nil
+    S.cur_region_id = 0
+    S.x_lane = 512.0
+    S.y_lane = 384.0
+    S.region_last_ptr = {}
+    S.obs_index = 1.0
+    S.auto_cursor_enabled = false
+    S.manual_cursor_user = false
+    S.combo_open_ptr = 0
+    S.propbox_open = false
+    S.hold_btn = nil
+    S.hold_target_idx = 0
+    S.hold_start_ms = 0
+    S.hold_fired = false
+    S.pill_state = nil
+end
+
+function refresh_window(root_ptr, force)
+    local rptr = tonumber(root_ptr) or 0
+    local ub = _G.gp_universal_bridge
+    local sig64 = "0"
+    if S.provider and type(S.provider.sig64) == "function" then
+        sig64 = tostring(S.provider.sig64(rptr) or "0")
+    elseif ub and type(ub.tree_signature64) == "function" then
+        sig64 = tostring(ub.tree_signature64(rptr) or "0")
+    end
+
+    local is_new_window = (rptr ~= S.active_root_ptr)
+    if not force and not is_new_window and sig64 ~= "0" and sig64 == S.last_sig64 and #S.targets > 0 then
+        return false
+    end
+
+    if is_new_window then
+        reset_state()
+        S.active_root_ptr = rptr
+    end
+    S.last_sig64 = sig64
+
+    local fp = nil
+    if S.provider and type(S.provider.fingerprint) == "function" then
+        fp = S.provider.fingerprint(rptr)
+    elseif ub and type(ub.fingerprint_window) == "function" then
+        fp = ub.fingerprint_window(rptr)
+    end
+    S.fp = fp
+    if fp and type(fp.root_rect) == "table" and #fp.root_rect >= 4 then
+        S.dlg_rect = { fp.root_rect[1], fp.root_rect[2], fp.root_rect[3], fp.root_rect[4] }
+    else
+        S.dlg_rect = { 0, 0, 1024, 768 }
+    end
+
+    local tgs = {}
+    if S.provider and type(S.provider.gather) == "function" then
+        tgs = S.provider.gather(rptr) or {}
+    elseif ub and type(ub.gather_generic_targets) == "function" then
+        tgs = ub.gather_generic_targets(rptr, 512) or {}
+    end
+    S.targets = tgs
+
+    local regs, ring = GEO.decompose_layout(tgs, S.dlg_rect)
+    S.regions = regs
+    S.panel_ring = ring
+    S.region_by_id = {}
+    for _, R in ipairs(regs) do S.region_by_id[R.id] = R end
+    S.roles = SEM.classify_actions(regs, tgs, S.dlg_rect)
+
+    NAV.restore_focus(S, is_new_window and nil or S.focus_identity)
+
+    -- Tier 3a <-> Tier 3b observability check on window open / rebuild
+    if fp then
+        local obs, _ = OBS.compute_observability(fp)
+        S.obs_index = obs
+        if is_new_window and not S.manual_cursor_user and OBS.should_auto_cursor(obs, regs) then
+            S.auto_cursor_enabled = true
+            if S.provider and type(S.provider.set_cursor) == "function" then
+                S.provider.set_cursor(true, "auto_low_observability")
+            elseif _G.gp_cursor and type(_G.gp_cursor.set_mouse_mode) == "function" then
+                pcall(_G.gp_cursor.set_mouse_mode, true, "auto_low_observability")
+            end
+        end
+    end
+
+    S.pill_state = OVL.solve_auto_docking_pill(S.dlg_rect, tgs, 380.0, 28.0, false)
+    return true
+end
+
+function step_direction(dir)
+    if #S.targets == 0 then return false, "empty" end
+    if S.focus_idx < 1 or S.focus_idx > #S.targets then
+        NAV.restore_focus(S, nil)
+    end
+    local next_idx, _, is_vert = NAV.pick_step(S.focus_idx, dir, S)
+    if not next_idx then
+        if S.provider and type(S.provider.deny) == "function" then
+            S.provider.deny()
+        end
+        return false, "edge_deny"
+    end
+
+    local v = S.targets[next_idx]
+    local revealed = false
+    if (tonumber(v.sv_ptr) or 0) ~= 0 and not H.has_flag(v, CFG.GF_VIS_IN_CLIP) then
+        local wr = { H.world_rect(v) }
+        if S.provider and type(S.provider.reveal) == "function" then
+            revealed = S.provider.reveal(v.sv_ptr, wr) == true
+        elseif _G.gp_universal_bridge and type(_G.gp_universal_bridge.sv_reveal_rect) == "function" then
+            revealed = _G.gp_universal_bridge.sv_reveal_rect(v.sv_ptr, wr[2], wr[4], 16.0) == true
+        end
+    end
+
+    NAV.commit_focus(S, next_idx, is_vert and "x" or "y")
+    return true, next_idx, revealed
+end
+
+function step_panel(delta)
+    return NAV.step_panel_ring(S, delta)
+end
+
+function step_radial_stick(ls_x, ls_y)
+    return NAV.step_radial(S, ls_x, ls_y)
+end
+
+function step_tabs(delta)
+    local rid = S.roles and S.roles.tabs_region_id
+    local R = rid and S.region_by_id[rid]
+    if not R or #R.items == 0 then return false end
+    local cur_pos = 1
+    for i, idx in ipairs(R.items) do
+        local t = S.targets[idx]
+        if t and (H.has_flag(t, CFG.GF_CHECKED) or idx == S.focus_idx) then
+            cur_pos = i
+            break
+        end
+    end
+    local d = (tonumber(delta) or 1) >= 0 and 1 or -1
+    local next_pos = ((cur_pos - 1 + d) % #R.items) + 1
+    local idx = R.items[next_pos]
+    local t = S.targets[idx]
+    if not t then return false end
+    if S.provider and type(S.provider.click) == "function" then
+        S.provider.click(t)
+    end
+    NAV.commit_focus(S, idx, nil)
+    return true, idx
+end
+
+function on_manual_scroll(sv_ptr, delta_dir)
+    local target_sv = (tonumber(sv_ptr) or 0) ~= 0 and tonumber(sv_ptr) or (S.roles and S.roles.scroll_sv_ptr or 0)
+    return NAV.sync_focus_after_manual_scroll(S, target_sv, delta_dir)
+end
+
+function get_focused_target()
+    return S.targets[S.focus_idx]
+end
+
+function H.tr(key, fallback, alt_key)
+    local gt = _G.game and _G.game.translate_string
+    if type(gt) == "function" then
+        local ok, s = pcall(gt, key)
+        if ok and type(s) == "string" and s ~= "" and s ~= key then
+            return s
+        end
+        if alt_key then
+            local ok2, s2 = pcall(gt, alt_key)
+            if ok2 and type(s2) == "string" and s2 ~= "" and s2 ~= alt_key then
+                return s2
+            end
+        end
+    end
+    return fallback
+end
+
+function build_pill_hints()
+    local items = {}
+    local cur = S.targets[S.focus_idx]
+    if cur then
+        local is_hold = cur.requires_hold_ms and cur.requires_hold_ms > 0
+        local a_btn = is_hold and "hold:A" or "A"
+        local a_lbl = is_hold and H.tr("st_gp_hint_hold_confirm", "Hold: Confirm", "ui_gp_oth_mode_hold") or H.tr("st_gp_hint_select", "Select")
+        items[#items + 1] = { btn = a_btn, label = a_lbl }
+        if H.has_flag(cur, CFG.GF_HAS_RCLICK) then
+            items[#items + 1] = { btn = "Y", label = H.tr("st_gp_hint_menu", "Menu", "ui_gp_inv_hint_menu") }
+        end
+    end
+    if S.roles and S.roles.secondary_x_idx then
+        items[#items + 1] = { btn = "X", label = H.tr("st_gp_hint_action", "Action", "ui_gp_inv_act_action") }
+    end
+    if S.roles and S.roles.tabs_region_id then
+        items[#items + 1] = { btn = "LB", label = H.tr("st_gp_hint_tabs", "Tabs", "ui_gp_pda_lbl_tabs") }
+    end
+    if #S.panel_ring >= 2 then
+        items[#items + 1] = { btn = "View", label = H.tr("st_gp_hint_panel", "Panel") }
+    end
+    items[#items + 1] = { btn = "B", label = H.tr("st_gp_hint_back", "Back") }
+    return items
+end
+
+function handle_button(btn, is_down, now_ms)
+    local t_ms = tonumber(now_ms) or 0
+    local cur = S.targets[S.focus_idx]
+
+    -- Danger-hold release / cancel tracking
+    if not is_down then
+        if S.hold_btn == btn then
+            S.hold_btn = nil
+            S.hold_target_idx = 0
+            S.hold_start_ms = 0
+            S.hold_fired = false
+        end
+        return false, "release"
+    end
+
+    if btn == "View" then
+        local ok, idx = NAV.step_panel_ring(S, 1)
+        return ok, ok and ("panel:" .. tostring(idx)) or "panel:0"
+    elseif btn == "LB" or btn == "RB" then
+        local ok, idx = step_tabs(btn == "RB" and 1 or -1)
+        return ok, ok and ("tab:" .. tostring(idx)) or "tab:0"
+    elseif btn == "A" and cur then
+        local kid = H.kind_id(cur)
+        if kid == CFG.GK_SPIN then
+            local ok_sp = false
+            if S.provider and type(S.provider.spin) == "function" then
+                ok_sp = S.provider.spin(cur.wnd_ptr, 1) == true
+            elseif _G.gp_universal_bridge and type(_G.gp_universal_bridge.spin_step) == "function" then
+                ok_sp = _G.gp_universal_bridge.spin_step(cur.wnd_ptr, 1) == true
+            end
+            return ok_sp, "spin:+1"
+        end
+        if cur.requires_hold_ms and cur.requires_hold_ms > 0 then
+            S.hold_btn = "A"
+            S.hold_target_idx = S.focus_idx
+            S.hold_start_ms = t_ms
+            S.hold_fired = false
+            return true, "danger_hold_armed"
+        end
+        if S.provider and type(S.provider.click) == "function" then
+            S.provider.click(cur)
+        end
+        return true, "click"
+    elseif btn == "Y" and cur and H.has_flag(cur, CFG.GF_HAS_RCLICK) then
+        if S.provider and type(S.provider.rclick) == "function" then
+            S.provider.rclick(cur)
+        end
+        return true, "rclick"
+    elseif btn == "X" and S.roles and S.roles.secondary_x_idx then
+        local xt = S.targets[S.roles.secondary_x_idx]
+        if xt then
+            if S.provider and type(S.provider.click) == "function" then
+                S.provider.click(xt)
+            end
+            return true, "secondary_x"
+        end
+    elseif btn == "B" then
+        -- 3-stage universal escape cascade (I3 <= 4 B-presses guaranteed!)
+        if S.propbox_open then
+            S.propbox_open = false
+            if S.provider and type(S.provider.close_propbox) == "function" then
+                S.provider.close_propbox()
+            end
+            return true, "escape_propbox"
+        end
+        if S.combo_open_ptr ~= 0 then
+            local cptr = S.combo_open_ptr
+            S.combo_open_ptr = 0
+            if S.provider and type(S.provider.close_combo) == "function" then
+                S.provider.close_combo(cptr)
+            end
+            return true, "escape_combo"
+        end
+        if S.roles and S.roles.cancel_idx and S.targets[S.roles.cancel_idx] then
+            local ct = S.targets[S.roles.cancel_idx]
+            S.roles.cancel_idx = nil -- prevent infinite loop if cancel button fails to close; next B flushes DIK_ESCAPE
+            if S.provider and type(S.provider.click) == "function" then
+                S.provider.click(ct)
+            end
+            return true, "escape_cancel_btn"
+        end
+        if S.provider and type(S.provider.flush) == "function" then
+            S.provider.flush()
+        elseif _G.gp_universal_bridge and type(_G.gp_universal_bridge.request_deferred_flush) == "function" then
+            pcall(_G.gp_universal_bridge.request_deferred_flush)
+        end
+        return true, "escape_dik_flush"
+    end
+    return false, "unhandled"
+end
+
+function tick_hold(now_ms)
+    if not S.hold_btn or S.hold_fired then return false, 0.0 end
+    local el = (tonumber(now_ms) or 0) - (S.hold_start_ms or 0)
+    if el < CFG.DANGER_PAUSE_MS then
+        return false, 0.0
+    end
+    local prog = math.min(1.0, (el - CFG.DANGER_PAUSE_MS) / CFG.DANGER_FILL_MS)
+    if prog >= 1.0 then
+        S.hold_fired = true
+        local t = S.targets[S.hold_target_idx]
+        if t and S.provider and type(S.provider.click) == "function" then
+            S.provider.click(t)
+        end
+        return true, 1.0
+    end
+    return false, prog
+end
+
+function build_overlay_payload(stick_active)
+    local cur = S.targets[S.focus_idx]
+    local pill = OVL.solve_auto_docking_pill(S.dlg_rect, S.targets, 380.0, 28.0, stick_active == true)
+    S.pill_state = pill
+    local hints = build_pill_hints()
+    local clip_valid = false
+    local clip_rect = { 0, 0, 1024, 768 }
+    local focus_rect = nil
+    if cur then
+        local x1, y1, x2, y2 = H.world_rect(cur)
+        focus_rect = { x1, y1, x2, y2 }
+        if (tonumber(cur.sv_ptr) or 0) ~= 0 then
+            clip_valid = true
+            clip_rect = { H.clip_rect(cur) }
+        end
+    end
+    return {
+        active      = (#S.targets > 0) and 1 or 0,
+        dual_stroke = 1,
+        focus_rect  = focus_rect,
+        clip_valid  = clip_valid and 1 or 0,
+        clip_rect   = clip_rect,
+        pill_vis    = (#hints > 0) and 1 or 0,
+        pill_rect   = pill.rect,
+        pill_alpha  = pill.alpha,
+        pill_hints  = hints,
+        focus_kind  = cur and cur.kind or 0,
+        focus_ptr   = cur and (tonumber(cur.wnd_ptr) or 0) or 0,
+        obs_index   = S.obs_index,
+        scroll_sv   = S.roles and S.roles.scroll_sv_ptr or 0,
+    }
+end

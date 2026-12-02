@@ -17,4 +17,5 @@
 <texture id="ui_gp_native_pad_A" x="1536" y="768" width="512" height="384"/>
 <texture id="ui_gp_native_pad_RS" x="2048" y="768" width="512" height="384"/>
 <texture id="ui_gp_native_pad_R3" x="2560" y="768" width="512" height="384"/>
-</file></w>
+</file><file name="ui\ui_gp_native_pad_neutral"><texture id="ui_gp_native_pad_neutral" x="0" y="0" width="512" height="384" /></file>
+</w>

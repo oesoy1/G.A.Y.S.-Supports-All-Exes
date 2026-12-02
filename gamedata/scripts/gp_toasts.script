@@ -21,6 +21,19 @@ local TOAST_TTL_MS = 3000
 local MAX_VISIBLE_TOASTS = 3
 local DEFAULT_FONT_SCALE_PCT = 100
 local TV_PRESET_FONT_SCALE_PCT = 125
+local P16_SAVE_TTL_MS = 2600
+local P16_SAVE_FADE_IN_MS = 200
+local P16_SAVE_FADE_OUT_MS = 400
+local P16_SAVE_POS = { x = 352, y = 46, w = 320, h = 26 }
+-- Round 9 #7: match original v0.2.2 ui_gp_toasts.xml white text (240,240,240)
+local P16_SAVE_GREEN = { r = 240, g = 240, b = 240 }
+
+local function safe_vec2(x, y)
+    if not vector2 then return nil end
+    if type(x) ~= "number" or x ~= x or x == math.huge or x == -math.huge then return nil end
+    if type(y) ~= "number" or y ~= y or y == math.huge or y == -math.huge then return nil end
+    return vector2():set(x, y)
+end
 
 -- Valid font scales per D53: 100%..140% step 10% + 125% quick TV preset
 local VALID_FONT_SCALES = {
@@ -63,6 +76,14 @@ local RU = {
     MOVE_BLOCKED       = "\207\229\240\229\236\229\249\229\237\232\229 \231\224\225\235\238\234\232\240\238\226\224\237\238",
     -- "Нельзя использовать этот предмет"
     USE_BLOCKED        = "\205\229\235\252\231\255 \232\241\239\238\235\252\231\238\226\224\242\252 \253\242\238\242 \239\240\229\228\236\229\242",
+    -- "Игра сохранена"
+    GAME_SAVED         = "\200\227\240\224 \241\238\245\240\224\237\229\237\224",
+    -- "Автосохранение"
+    AUTOSAVE           = "\192\226\242\238\241\238\245\240\224\237\229\237\232\229",
+    -- "Папочка сейв"
+    DADDY_SAVE         = "\207\224\239\238\247\234\224 \241\229\233\226",
+    -- "Мамочка сейв"
+    MOMMY_SAVE         = "\204\224\236\238\247\234\224 \241\229\233\226",
 }
 
 local state = {
@@ -91,15 +112,41 @@ local state = {
     overlay_wnd = nil,
     overlay_rows = {},
     overlay_parent = nil,
+    overlay_by_parent = setmetatable({}, { __mode = "k" }),
+    main_menu_hooked = false,
+    orig_main_menu_update = nil,
+    active_main_menu = nil,
+    callbacks_registered = false,
+    p16_save = nil,
+    p16_wnd = nil,
+    p16_parent = nil,
+    p16_parent_is_main_menu = false,
+    p16_by_parent = setmetatable({}, { __mode = "k" }),
+    p16_hud_host = nil,
+    p16_hud_st = nil,
+    p16_hud_registered = false,
+    p16_st_attached_to_host = false,
+    p16_toasts_count = 0,
+    last_save_kind = "",
     layout_checks = {},
 }
 
 local function mod(name)
-    local ok, m = pcall(function() return _G[name] end)
+    local ok, m = pcall(rawget, _G, name)
     if ok and type(m) == "table" then
         return m
     end
     return nil
+end
+
+local function tr_toast_key(key, fallback)
+    if key and key ~= "" and game and type(game.translate_string) == "function" then
+        local ok, s = pcall(game.translate_string, key)
+        if ok and type(s) == "string" and s ~= "" and s ~= key then
+            return s
+        end
+    end
+    return fallback
 end
 
 function get_state()
@@ -524,6 +571,9 @@ end
 
 function push_toast(msg, ttl_ms_opt, category_opt, now_ms_opt)
     local raw_text = tostring(msg or "")
+    raw_text = string.gsub(raw_text, "%%c%[[^%]]*%]", "")
+    raw_text = string.gsub(raw_text, "\\n", " ")
+    raw_text = string.gsub(raw_text, "[\r\n]+", " ")
     raw_text = string.gsub(raw_text, "^%s+", "")
     raw_text = string.gsub(raw_text, "%s+$", "")
     if raw_text == "" then
@@ -596,25 +646,103 @@ end
 
 -- Finds the topmost open modal dialog (e.g. UIInventory, UISaveDialog, UIWorkshop, CUIPdaWnd)
 -- so attaching our overlay to it guarantees rendering during DoRenderDialogs() ABOVE its background (D50).
-function find_active_modal_dialog()
+local function is_wnd_shown(wnd)
+    if not wnd then return false end
+    if type(wnd.IsShown) ~= "function" then
+        return type(wnd) == "table"
+    end
+    local ok_s, shown = pcall(wnd.IsShown, wnd)
+    return ok_s and shown == true
+end
+
+local UNSAFE_TRANSIENT_DIALOGS = {
+    UISaveDialog = true,
+    UILoadDialog = true,
+    ui_save_dialog = true,
+    ui_load_dialog = true,
+    CUIMessageBoxEx = true,
+    UIMessageBox = true,
+    UIGpOskWnd = true,
+}
+
+local function safe_read_field(obj, key)
+    if obj == nil then return nil end
+    local ok, val = pcall(function(t, k) return t[k] end, obj, key)
+    return ok and val or nil
+end
+
+local function is_unsafe_transient_parent(name, wnd)
+    if name ~= nil and UNSAFE_TRANSIENT_DIALOGS[tostring(name)] then
+        return true
+    end
+    if wnd == nil then
+        return false
+    end
+    local osk = mod("gp_osk")
+    if osk and type(osk.get_gui) == "function" then
+        local ok_o, og = pcall(osk.get_gui)
+        if ok_o and og ~= nil and rawequal(wnd, og) then
+            return true
+        end
+    end
+    local mm = nil
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.get_active_main_menu) == "function" then
+        local ok_m, m = pcall(ub.get_active_main_menu)
+        if ok_m and m ~= nil then mm = m end
+    end
+    if not mm then
+        mm = state.active_main_menu
+    end
+    if mm ~= nil then
+        local sd = safe_read_field(mm, "save_dlg")
+        if sd ~= nil and rawequal(wnd, sd) then return true end
+        local ld = safe_read_field(mm, "load_dlg")
+        if ld ~= nil and rawequal(wnd, ld) then return true end
+        local mb = safe_read_field(mm, "message_box")
+        if mb ~= nil and rawequal(wnd, mb) then return true end
+    end
+    return false
+end
+
+local function is_modal_still_registered(wnd)
+    if wnd == nil or is_unsafe_transient_parent(nil, wnd) then
+        return false
+    end
     if type(_G._UI_stack) == "table" and type(_G._GUIs) == "table" then
         for i = #_G._UI_stack, 1, -1 do
             local name = _G._UI_stack[i]
-            local wnd = name and _G._GUIs[name]
-            if wnd and type(wnd.AttachChild) == "function" then
-                local ok_s, shown = pcall(function() return wnd:IsShown() end)
-                if not ok_s or shown ~= false then
-                    return wnd, tostring(name)
+            if name and not UNSAFE_TRANSIENT_DIALOGS[tostring(name)] then
+                local entry = _G._GUIs[name]
+                local inst = (type(entry) == "table" and entry.instance ~= nil) and entry.instance or entry
+                if inst ~= nil and rawequal(inst, wnd) then
+                    return true
                 end
             end
         end
     end
     local inv = mod("ui_inventory")
-    if inv and inv.GUI and type(inv.GUI.AttachChild) == "function" then
-        local ok_s, shown = pcall(function() return inv.GUI:IsShown() end)
-        if ok_s and shown == true then
-            return inv.GUI, "UIInventory"
+    if inv and inv.GUI ~= nil and rawequal(inv.GUI, wnd) then
+        return true
+    end
+    return false
+end
+
+function find_active_modal_dialog()
+    if type(_G._UI_stack) == "table" and type(_G._GUIs) == "table" then
+        for i = #_G._UI_stack, 1, -1 do
+            local name = _G._UI_stack[i]
+            local entry = name and _G._GUIs[name]
+            local wnd = (type(entry) == "table" and entry.instance ~= nil) and entry.instance or entry
+            if wnd and (not is_unsafe_transient_parent(name, wnd))
+                and type(wnd.AttachChild) == "function" and is_wnd_shown(wnd) then
+                return wnd, tostring(name)
+            end
         end
+    end
+    local inv = mod("ui_inventory")
+    if inv and inv.GUI and type(inv.GUI.AttachChild) == "function" and is_wnd_shown(inv.GUI) then
+        return inv.GUI, "UIInventory"
     end
     return nil, nil
 end
@@ -623,46 +751,76 @@ function ensure_overlay_widgets(target_parent)
     if not CUITextWnd or not CUIWindow or not vector2 then
         return nil
     end
-    local parent = target_parent or find_active_modal_dialog()
-    if state.overlay_wnd and state.overlay_parent == parent then
+    local parent = target_parent
+    if parent ~= nil and is_unsafe_transient_parent(nil, parent) then
+        parent = nil
+    end
+    if parent == nil then
+        parent = find_active_modal_dialog()
+    end
+    if parent == nil then
+        if state.overlay_wnd and state.overlay_parent and is_modal_still_registered(state.overlay_parent)
+            and is_wnd_shown(state.overlay_parent)
+            and type(state.overlay_wnd.Show) == "function" then
+            pcall(state.overlay_wnd.Show, state.overlay_wnd, false)
+        end
+        state.overlay_wnd = nil
+        state.overlay_rows = {}
+        state.overlay_parent = nil
+        return nil
+    end
+    if state.overlay_wnd and rawequal(state.overlay_parent, parent) then
         return state.overlay_wnd
     end
 
+    if state.overlay_wnd and state.overlay_parent and is_modal_still_registered(state.overlay_parent)
+        and is_wnd_shown(state.overlay_parent)
+        and type(state.overlay_wnd.Show) == "function" then
+        pcall(state.overlay_wnd.Show, state.overlay_wnd, false)
+    end
+
     local ok, container = pcall(function()
-        if state.overlay_wnd and state.overlay_parent and type(state.overlay_parent.DetachChild) == "function" then
-            pcall(function() state.overlay_parent:DetachChild(state.overlay_wnd) end)
-        end
-        local wnd = CUIWindow()
-        wnd:SetAutoDelete(true)
         local layout = compute_layout()
         local u = layout.ui_1024_toast
-        wnd:SetWndPos(vector2():set(u.x, u.y))
-        wnd:SetWndSize(vector2():set(u.w, u.h))
-
-        local rows = {}
-        local font = select_font_for_scale(state.font_scale_pct)
-        for i = 1, MAX_VISIBLE_TOASTS do
-            local r = CUITextWnd()
-            r:SetAutoDelete(true)
-            r:SetWndPos(vector2():set(0, (i - 1) * u.row_h))
-            r:SetWndSize(vector2():set(u.w, u.row_h))
-            if font and type(r.SetFont) == "function" then
-                r:SetFont(font)
+        local entry = state.overlay_by_parent[parent]
+        local wnd = entry and entry.wnd or nil
+        local rows = entry and entry.rows or nil
+        if not wnd or type(rows) ~= "table" then
+            wnd = CUIWindow()
+            wnd:SetAutoDelete(true)
+            rows = {}
+            local font = select_font_for_scale(state.font_scale_pct)
+            for i = 1, MAX_VISIBLE_TOASTS do
+                local r = CUITextWnd()
+                r:SetAutoDelete(true)
+                local ry = (type(u.row_h) == "number") and ((i - 1) * u.row_h) or nil
+                local rpos = safe_vec2(0, ry)
+                if rpos then r:SetWndPos(rpos) end
+                local rsz = safe_vec2(u.w, u.row_h)
+                if rsz then r:SetWndSize(rsz) end
+                if font and type(r.SetFont) == "function" then
+                    r:SetFont(font)
+                end
+                if GetARGB and type(r.SetTextColor) == "function" then
+                    r:SetTextColor(GetARGB(255, 240, 225, 170))
+                end
+                if type(r.SetTextAlignment) == "function" then
+                    r:SetTextAlignment(2)
+                end
+                r:Show(false)
+                wnd:AttachChild(r)
+                rows[i] = r
             end
-            if GetARGB and type(r.SetTextColor) == "function" then
-                r:SetTextColor(GetARGB(255, 240, 225, 170))
+            if type(parent.AttachChild) == "function" then
+                parent:AttachChild(wnd)
             end
-            if type(r.SetTextAlignment) == "function" then
-                r:SetTextAlignment(2)
-            end
-            r:Show(false)
-            wnd:AttachChild(r)
-            rows[i] = r
+            state.overlay_by_parent[parent] = { wnd = wnd, rows = rows }
         end
+        local wpos = safe_vec2(u.x, u.y)
+        if wpos then wnd:SetWndPos(wpos) end
+        local wsz = safe_vec2(u.w, u.h)
+        if wsz then wnd:SetWndSize(wsz) end
 
-        if parent and type(parent.AttachChild) == "function" then
-            parent:AttachChild(wnd)
-        end
         state.overlay_wnd = wnd
         state.overlay_rows = rows
         state.overlay_parent = parent
@@ -696,6 +854,17 @@ function sync_overlay_widgets(now_ms_opt)
     local visible = get_visible_toasts(now_ms_opt)
     local parent, parent_name = find_active_modal_dialog()
     visible = filter_for_parent(visible, parent, parent_name)
+    if #visible == 0 and (parent == nil or state.overlay_by_parent[parent] == nil) then
+        if state.overlay_wnd and state.overlay_parent and is_modal_still_registered(state.overlay_parent)
+            and is_wnd_shown(state.overlay_parent)
+            and type(state.overlay_wnd.Show) == "function" then
+            pcall(state.overlay_wnd.Show, state.overlay_wnd, false)
+        end
+        state.overlay_wnd = nil
+        state.overlay_rows = {}
+        state.overlay_parent = nil
+        return 0
+    end
     local wnd = ensure_overlay_widgets(parent)
     if not wnd then
         return #visible
@@ -704,8 +873,10 @@ function sync_overlay_widgets(now_ms_opt)
     local layout = compute_layout()
     local u = layout.ui_1024_toast
     pcall(function()
-        wnd:SetWndPos(vector2():set(u.x, u.y))
-        wnd:SetWndSize(vector2():set(u.w, u.h))
+        local wpos = safe_vec2(u.x, u.y)
+        if wpos then wnd:SetWndPos(wpos) end
+        local wsz = safe_vec2(u.w, u.h)
+        if wsz then wnd:SetWndSize(wsz) end
         wnd:Show(#visible > 0)
     end)
 
@@ -716,8 +887,11 @@ function sync_overlay_widgets(now_ms_opt)
         if row then
             if entry then
                 pcall(function()
-                    row:SetWndPos(vector2():set(0, (i - 1) * u.row_h))
-                    row:SetWndSize(vector2():set(u.w, u.row_h))
+                    local ry = (type(u.row_h) == "number") and ((i - 1) * u.row_h) or nil
+                    local rpos = safe_vec2(0, ry)
+                    if rpos then row:SetWndPos(rpos) end
+                    local rsz = safe_vec2(u.w, u.row_h)
+                    if rsz then row:SetWndSize(rsz) end
                     if font and type(row.SetFont) == "function" then
                         row:SetFont(font)
                     end
@@ -733,6 +907,607 @@ function sync_overlay_widgets(now_ms_opt)
         end
     end
     return #visible
+end
+
+--===========================================================================
+-- 5b. MENU-FOCUS P16: Green Save Toast Above Gameplay, Pause & Main Menu (02 sec 3.3)
+--===========================================================================
+
+local function cp1251_lower(s)
+    local str = tostring(s or "")
+    return (string.gsub(str, ".", function(ch)
+        local b = string.byte(ch, 1)
+        if b >= 65 and b <= 90 then
+            return string.char(b + 32)
+        elseif b >= 192 and b <= 223 then
+            return string.char(b + 32)
+        elseif b == 168 then
+            return "\184"
+        elseif b == 170 then
+            return "\186"
+        elseif b == 175 then
+            return "\191"
+        elseif b == 178 then
+            return "\179"
+        elseif b == 165 then
+            return "\180"
+        end
+        return ch
+    end))
+end
+
+local DADDY_SAVE_SUFFIXES = {
+    "daddysave",
+    "\239\224\239\238\247\234\224save", -- "папочкаsave"
+    "\242\224\242\238\247\234\238save", -- "таточкоsave"
+    "mommy_falsesave",
+}
+
+local MOMMY_SAVE_SUFFIXES = {
+    "mommysave",
+    "\236\224\236\238\247\234\224save", -- "мамочкаsave"
+    "mommy_truesave",
+}
+
+local function has_save_suffix(low, suffix)
+    if type(suffix) ~= "string" or suffix == "" then
+        return false
+    end
+    local n = #low
+    local m = #suffix
+    if n < m then
+        return false
+    end
+    if string.sub(low, n - m + 1) ~= suffix then
+        return false
+    end
+    if n == m then
+        return true
+    end
+    local prev = string.sub(low, n - m, n - m)
+    return prev == " " or prev == "\t" or prev == "-" or prev == "_" or prev == ":" or prev == '"'
+end
+
+local function is_save_kind_tag(tag)
+    return tag == "save" or tag == "game_saved" or tag == "autosave" or tag == "daddy_save" or tag == "mommy_save"
+end
+
+function is_autosave_text(txt)
+    local low = cp1251_lower(txt)
+    if string.find(low, "autosave", 1, true) ~= nil or string.find(low, "autosaving", 1, true) ~= nil then
+        return true
+    end
+    if string.find(low, cp1251_lower(RU.AUTOSAVE), 1, true) ~= nil then
+        return true
+    end
+    return false
+end
+
+function detect_save_kind(txt)
+    if is_autosave_text(txt) then
+        return "autosave"
+    end
+    local cleaned = tostring(txt or ""):gsub("%%c%[[^%]]*%]", ""):gsub('[%s"]+$', "")
+    if cleaned == "" then
+        return "game_saved"
+    end
+    local low = cp1251_lower(cleaned)
+    local dyn_daddy = tr_toast_key("mommy_false", nil)
+    if dyn_daddy and dyn_daddy:match("%S") and has_save_suffix(low, cp1251_lower(dyn_daddy) .. "save") then
+        return "daddy_save"
+    end
+    local dyn_mommy = tr_toast_key("mommy_true", nil)
+    if dyn_mommy and dyn_mommy:match("%S") and has_save_suffix(low, cp1251_lower(dyn_mommy) .. "save") then
+        return "mommy_save"
+    end
+    for i = 1, #DADDY_SAVE_SUFFIXES do
+        if has_save_suffix(low, DADDY_SAVE_SUFFIXES[i]) then
+            return "daddy_save"
+        end
+    end
+    for i = 1, #MOMMY_SAVE_SUFFIXES do
+        if has_save_suffix(low, MOMMY_SAVE_SUFFIXES[i]) then
+            return "mommy_save"
+        end
+    end
+    return "game_saved"
+end
+
+function resolve_save_toast_text(kind, custom_text)
+    if type(custom_text) == "string" and custom_text ~= "" then
+        -- Round 9 #7: strip embedded X-Ray %c[...] color tags so save toast stays clean white
+        local cleaned = custom_text:gsub("%%c%[[^%]]*%]", "")
+        cleaned = cleaned:gsub("^%s+", ""):gsub("%s+$", "")
+        if cleaned ~= "" then
+            return cleaned
+        end
+    end
+    if kind == "autosave" then
+        local s = tr_toast_key("st_gp_autosave", nil)
+        if not s then
+            s = tr_toast_key("ui_gp_eng_toast_autosave", RU.AUTOSAVE)
+        end
+        return s
+    elseif kind == "daddy_save" then
+        local s = tr_toast_key("st_gp_daddy_save", nil)
+        if not s then
+            s = tr_toast_key("ui_gp_eng_toast_daddy_save", RU.DADDY_SAVE)
+        end
+        return s
+    elseif kind == "mommy_save" then
+        local s = tr_toast_key("st_gp_mommy_save", nil)
+        if not s then
+            s = tr_toast_key("ui_gp_eng_toast_mommy_save", RU.MOMMY_SAVE)
+        end
+        return s
+    end
+    local s = tr_toast_key("st_gp_game_saved", nil)
+    if not s then
+        s = tr_toast_key("ui_gp_eng_toast_game_saved", RU.GAME_SAVED)
+    end
+    return s
+end
+
+function compute_p16_alpha(elapsed_ms, ttl_ms_opt, fade_in_opt, fade_out_opt)
+    local elapsed = tonumber(elapsed_ms) or 0
+    local ttl = math.max(1, tonumber(ttl_ms_opt) or P16_SAVE_TTL_MS)
+    if elapsed < 0 or elapsed >= ttl then
+        return 0.0
+    end
+    local fade_in = math.max(0, tonumber(fade_in_opt) or P16_SAVE_FADE_IN_MS)
+    local fade_out = math.max(0, tonumber(fade_out_opt) or P16_SAVE_FADE_OUT_MS)
+    local k = 1.0
+    if fade_in > 0 and elapsed < fade_in then
+        k = math.min(k, elapsed / fade_in)
+    end
+    local rem = ttl - elapsed
+    if fade_out > 0 and rem < fade_out then
+        k = math.min(k, rem / fade_out)
+    end
+    if k < 0.0 then k = 0.0 end
+    if k > 1.0 then k = 1.0 end
+    return k
+end
+
+local function is_main_menu_engine_active()
+    if type(_G.MainMenu) == "function" then
+        local ok, mm = pcall(_G.MainMenu)
+        if ok and mm and type(mm.IsActive) == "function" then
+            local ok_a, act = pcall(mm.IsActive, mm)
+            if ok_a then return act == true end
+        end
+    end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.is_native_main_menu_active) == "function" then
+        local ok_n, act = pcall(ub.is_native_main_menu_active)
+        if ok_n and type(act) == "boolean" then
+            return act
+        end
+    end
+    return nil
+end
+
+function on_main_menu_closed()
+    local old_mm = state.active_main_menu
+    local old_p16 = state.p16_parent
+    if old_mm ~= nil then
+        state.p16_by_parent[old_mm] = nil
+        state.overlay_by_parent[old_mm] = nil
+    end
+    if state.p16_parent_is_main_menu or (old_mm ~= nil and old_p16 ~= nil and rawequal(old_p16, old_mm)) then
+        if old_p16 ~= nil then
+            state.p16_by_parent[old_p16] = nil
+        end
+        state.p16_parent = nil
+        state.p16_parent_is_main_menu = false
+        state.p16_wnd = nil
+    end
+    if old_mm ~= nil and state.overlay_parent ~= nil and rawequal(state.overlay_parent, old_mm) then
+        state.overlay_parent = nil
+        state.overlay_wnd = nil
+        state.overlay_rows = {}
+    end
+    state.active_main_menu = nil
+end
+
+function find_active_main_menu()
+    if is_main_menu_engine_active() == false then
+        on_main_menu_closed()
+        return nil, nil
+    end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" then
+        if type(ub.is_universal_active) == "function" and select(2, pcall(ub.is_universal_active)) == true
+            and type(ub.get_top_dialog_info) == "function" then
+            local ok_ti, ti = pcall(ub.get_top_dialog_info)
+            if ok_ti and type(ti) == "table" and ti.holder == "mm" and ti.mm and not ti.shniaga then
+                -- A child dialog (e.g. UISaveDialog/UILoadDialog/UIOptions) is on top of hidden MainMenu.
+                return nil, nil
+            end
+        end
+        if type(ub.get_active_main_menu) == "function" then
+            local ok_am, live_mm = pcall(ub.get_active_main_menu)
+            if ok_am and live_mm ~= nil then
+                if state.active_main_menu ~= nil and not rawequal(state.active_main_menu, live_mm) then
+                    on_main_menu_closed()
+                end
+                state.active_main_menu = live_mm
+            end
+        end
+    end
+    local cand = state.active_main_menu
+    if not cand and type(_G.main_menu) == "table" and type(_G.main_menu.get_main_menu) == "function" then
+        local ok_m, m = pcall(_G.main_menu.get_main_menu)
+        if ok_m and m then cand = m end
+    end
+    if not cand then
+        local mm = mod("ui_main_menu")
+        if mm then
+            if type(mm.get_main_menu) == "function" then
+                local ok_m, m = pcall(mm.get_main_menu)
+                if ok_m and m then cand = m end
+            elseif mm.main_menu ~= nil and type(mm.main_menu.IsShown) == "function" then
+                cand = mm.main_menu
+            end
+        end
+    end
+    if not cand and type(_G.ui_main_menu) == "table" and type(_G.ui_main_menu.AttachChild) == "function" then
+        cand = _G.ui_main_menu
+    end
+    if cand and type(cand.AttachChild) == "function" then
+        if type(cand.IsShown) == "function" then
+            local ok_s, shown = pcall(cand.IsShown, cand)
+            if ok_s and shown == true then
+                return cand, "MainMenu"
+            end
+        else
+            return cand, "MainMenu"
+        end
+    end
+    return nil, nil
+end
+
+function find_p16_overlay_parent()
+    local dlg, dlg_name = find_active_modal_dialog()
+    if dlg then
+        return dlg, dlg_name
+    end
+    local mm, mm_name = find_active_main_menu()
+    if mm then
+        return mm, mm_name
+    end
+    -- Never attach p16_save to transient C++ level.main_input_receiver() (e.g. CUISequencer/closing dialogs):
+    -- C++ can destroy that receiver without Lua callbacks, causing pure virtual call on SetTextureColor.
+    return nil, nil
+end
+
+function extract_custom_static_text(cs)
+    if not cs then return "" end
+    local ok_t, res = pcall(function()
+        local w = (type(cs.wnd) == "function") and cs:wnd() or cs
+        if not w then return "" end
+        if type(w.TextControl) == "function" then
+            local tc = w:TextControl()
+            if tc and type(tc.GetText) == "function" then
+                return tostring(tc:GetText() or "")
+            end
+        end
+        if type(w.GetText) == "function" then
+            return tostring(w:GetText() or "")
+        end
+        return ""
+    end)
+    return ok_t and res or ""
+end
+
+local function create_p16_static(auto_delete)
+    local st = nil
+    -- Round 9 #7: prefer CScriptXmlInit("ui_gp_toasts.xml") -> "game_saved" so X-Ray
+    -- initializes CUILines text box width/height and horizontal/vertical centering
+    -- identically to v0.2.2; fall back to CUIStatic() in headless tests.
+    if _G.CScriptXmlInit ~= nil then
+        local ok_x, xml = pcall(_G.CScriptXmlInit)
+        if ok_x and xml and type(xml.ParseFile) == "function" and type(xml.InitStatic) == "function" then
+            local ok_p = pcall(xml.ParseFile, xml, "ui_gp_toasts.xml")
+            if ok_p then
+                local ok_s, xst = pcall(xml.InitStatic, xml, "game_saved", nil)
+                if ok_s and xst then st = xst end
+            end
+        end
+    end
+    if not st then
+        st = CUIStatic()
+    end
+    st:SetAutoDelete(auto_delete ~= false)
+    st:SetWndPos(vector2():set(P16_SAVE_POS.x, P16_SAVE_POS.y))
+    st:SetWndSize(vector2():set(P16_SAVE_POS.w, P16_SAVE_POS.h))
+    if type(st.InitTexture) == "function" then
+        pcall(st.InitTexture, st, "ui\\ui_gp_p16_toast")
+    end
+    if type(st.SetStretchTexture) == "function" then
+        pcall(st.SetStretchTexture, st, true)
+    end
+    if type(st.TextControl) == "function" then
+        local tc = st:TextControl()
+        if tc then
+            if type(tc.SetWndPos) == "function" then
+                pcall(tc.SetWndPos, tc, vector2():set(0, 0))
+            end
+            if type(tc.SetWndSize) == "function" then
+                pcall(tc.SetWndSize, tc, vector2():set(P16_SAVE_POS.w, P16_SAVE_POS.h))
+            end
+            if type(GetFontLetterica18Russian) == "function" and type(tc.SetFont) == "function" then
+                pcall(tc.SetFont, tc, GetFontLetterica18Russian())
+            end
+            if type(tc.SetTextAlignment) == "function" then
+                pcall(tc.SetTextAlignment, tc, 2)
+            end
+            if type(tc.SetVTextAlignment) == "function" then
+                pcall(tc.SetVTextAlignment, tc, 1)
+            end
+        end
+    end
+    return st
+end
+
+function detach_p16_save_widgets()
+    local old_p = state.p16_parent
+    local mm_eng = is_main_menu_engine_active()
+    local mm_dead = state.p16_parent_is_main_menu and (mm_eng == false or state.active_main_menu == nil or (old_p ~= nil and not rawequal(old_p, state.active_main_menu)))
+    local modal_dead = (not state.p16_parent_is_main_menu) and (old_p ~= nil) and (not is_modal_still_registered(old_p))
+    if mm_dead then
+        -- CMainMenu::DestroyInternal() deletes m_startDialog without main_menu_on_quit;
+        -- never call IsShown/Show/DetachChild on a freed/dying main_menu or its auto-deleted child.
+        if old_p ~= nil then
+            state.p16_by_parent[old_p] = nil
+        end
+        if mm_eng == false then
+            state.active_main_menu = nil
+        end
+    elseif not modal_dead and state.p16_wnd and old_p and is_wnd_shown(old_p)
+        and type(state.p16_wnd.Show) == "function" then
+        pcall(state.p16_wnd.Show, state.p16_wnd, false)
+    end
+    if state.p16_hud_st and type(state.p16_hud_st.Show) == "function" then
+        pcall(state.p16_hud_st.Show, state.p16_hud_st, false)
+    end
+    if state.p16_hud_registered and state.p16_hud_host and type(_G.get_hud) == "function" then
+        local ok_h, hud = pcall(_G.get_hud)
+        if ok_h and hud and type(hud.RemoveDialogToRender) == "function" then
+            pcall(hud.RemoveDialogToRender, hud, state.p16_hud_host)
+        end
+    end
+    state.p16_parent = nil
+    state.p16_parent_is_main_menu = false
+    state.p16_hud_registered = false
+    state.p16_wnd = nil
+end
+
+function ensure_p16_save_widgets(target_parent, target_parent_name)
+    if not CUIStatic or not vector2 then
+        return nil
+    end
+    local parent = target_parent
+    if parent ~= nil and is_unsafe_transient_parent(target_parent_name, parent) then
+        parent = nil
+    end
+    local use_hud_host = (parent == nil)
+    local is_mm_parent = (parent ~= nil) and (target_parent_name == "MainMenu" or (state.active_main_menu ~= nil and rawequal(parent, state.active_main_menu)))
+    if state.p16_wnd and ((not use_hud_host and rawequal(state.p16_parent, parent)) or (use_hud_host and state.p16_hud_registered)) then
+        return state.p16_wnd
+    end
+
+    detach_p16_save_widgets()
+
+    local ok, st_wnd = pcall(function()
+        if parent and type(parent.AttachChild) == "function" then
+            local st = state.p16_by_parent[parent]
+            if not st then
+                st = create_p16_static()
+                pcall(parent.AttachChild, parent, st)
+                state.p16_by_parent[parent] = st
+            end
+            state.p16_wnd = st
+            state.p16_parent = parent
+            state.p16_parent_is_main_menu = is_mm_parent
+            return st
+        elseif use_hud_host and type(_G.get_hud) == "function" then
+            local ok_h, hud = pcall(_G.get_hud)
+            if ok_h and hud and type(hud.AddDialogToRender) == "function" then
+                local host = state.p16_hud_host
+                local in_co = coroutine and type(coroutine.running) == "function" and coroutine.running() ~= nil
+                if not host and _G.CUIScriptWnd and not in_co then
+                    local ok_sw, sw = pcall(_G.CUIScriptWnd)
+                    if ok_sw and sw then host = sw end
+                end
+                if not host and _G.CUIWindow then
+                    local ok_cw, cw = pcall(_G.CUIWindow)
+                    if ok_cw and cw then host = cw end
+                end
+                if host then
+                    if type(host.SetWndPos) == "function" then pcall(host.SetWndPos, host, vector2():set(0, 0)) end
+                    if type(host.SetWndSize) == "function" then pcall(host.SetWndSize, host, vector2():set(1024, 768)) end
+                    if type(host.SetAutoDelete) == "function" then pcall(host.SetAutoDelete, host, false) end
+                    if type(host.AllowWorkInPause) == "function" then pcall(host.AllowWorkInPause, host, true) end
+                    local st = state.p16_hud_st
+                    if not st then
+                        st = create_p16_static(false)
+                        if type(host.AttachChild) == "function" then
+                            pcall(host.AttachChild, host, st)
+                            state.p16_st_attached_to_host = true
+                        end
+                        state.p16_hud_st = st
+                    end
+                    state.p16_hud_host = host
+                    state.p16_wnd = st
+                    pcall(hud.AddDialogToRender, hud, host)
+                    state.p16_hud_registered = true
+                    return st
+                end
+            elseif ok_h and hud and type(hud.AttachChild) == "function" then
+                local st = state.p16_by_parent[hud]
+                if not st then
+                    st = create_p16_static()
+                    pcall(hud.AttachChild, hud, st)
+                    state.p16_by_parent[hud] = st
+                end
+                state.p16_wnd = st
+                state.p16_parent = hud
+                return st
+            end
+        end
+        return nil
+    end)
+    return ok and st_wnd or nil
+end
+
+function sync_p16_save_toast(now_ms_opt)
+    local ps = state.p16_save
+    if not ps then
+        if state.p16_wnd or state.p16_hud_registered then
+            detach_p16_save_widgets()
+        end
+        return false
+    end
+
+    local now = tonumber(now_ms_opt) or now_continual_ms()
+    local elapsed = now - (tonumber(ps.created_ms) or now)
+    local alpha = compute_p16_alpha(elapsed, ps.ttl_ms, ps.fade_in_ms, ps.fade_out_ms)
+    if elapsed >= (ps.ttl_ms or P16_SAVE_TTL_MS) then
+        state.p16_save = nil
+        detach_p16_save_widgets()
+        return false
+    end
+
+    ps.alpha = alpha
+    if (state.p16_parent_is_main_menu or state.active_main_menu ~= nil) and is_main_menu_engine_active() == false then
+        on_main_menu_closed()
+    end
+    local parent, parent_name = find_p16_overlay_parent()
+    local st_wnd = ensure_p16_save_widgets(parent, parent_name)
+    if st_wnd then
+        local a_byte = math.max(0, math.min(255, math.floor(alpha * 255 + 0.5)))
+        pcall(function()
+            st_wnd:SetWndPos(vector2():set(P16_SAVE_POS.x, P16_SAVE_POS.y))
+            st_wnd:SetWndSize(vector2():set(P16_SAVE_POS.w, P16_SAVE_POS.h))
+            if type(st_wnd.SetTextureColor) == "function" and GetARGB then
+                st_wnd:SetTextureColor(GetARGB(a_byte, 255, 255, 255))
+            end
+            if type(st_wnd.TextControl) == "function" then
+                local tc = st_wnd:TextControl()
+                if tc then
+                    if type(tc.SetWndSize) == "function" then
+                        pcall(tc.SetWndSize, tc, vector2():set(P16_SAVE_POS.w, P16_SAVE_POS.h))
+                    end
+                    if type(tc.SetTextAlignment) == "function" then pcall(tc.SetTextAlignment, tc, 2) end
+                    if type(tc.SetVTextAlignment) == "function" then pcall(tc.SetVTextAlignment, tc, 1) end
+                    if type(tc.SetText) == "function" then tc:SetText(ps.text) end
+                    if type(tc.SetTextColor) == "function" and GetARGB then
+                        tc:SetTextColor(GetARGB(a_byte, P16_SAVE_GREEN.r, P16_SAVE_GREEN.g, P16_SAVE_GREEN.b))
+                    end
+                end
+            elseif type(st_wnd.SetText) == "function" then
+                st_wnd:SetText(ps.text)
+                if type(st_wnd.SetTextColor) == "function" and GetARGB then
+                    st_wnd:SetTextColor(GetARGB(a_byte, P16_SAVE_GREEN.r, P16_SAVE_GREEN.g, P16_SAVE_GREEN.b))
+                end
+            end
+            st_wnd:Show(a_byte > 0)
+        end)
+    end
+    return true
+end
+
+function show_p16_save_toast(kind_or_text, ttl_ms_opt, now_ms_opt, custom_text_opt)
+    local raw = tostring(kind_or_text or "")
+    local kind
+    if raw == "autosave" or raw == "daddy_save" or raw == "mommy_save" then
+        kind = raw
+    else
+        kind = detect_save_kind(custom_text_opt or raw)
+    end
+    local custom = custom_text_opt
+    if type(custom) == "string" and custom == raw and is_save_kind_tag(raw) then
+        custom = nil
+    end
+    if (custom == nil or custom == "") and raw ~= "" and not is_save_kind_tag(raw) then
+        custom = raw
+    end
+    local now = tonumber(now_ms_opt) or now_continual_ms()
+    local ttl = tonumber(ttl_ms_opt) or P16_SAVE_TTL_MS
+    if ttl <= 0 then ttl = P16_SAVE_TTL_MS end
+    state.p16_save = {
+        kind = kind,
+        text = resolve_save_toast_text(kind, custom),
+        created_ms = now,
+        ttl_ms = ttl,
+        fade_in_ms = P16_SAVE_FADE_IN_MS,
+        fade_out_ms = P16_SAVE_FADE_OUT_MS,
+        alpha = 0.0,
+    }
+    state.p16_toasts_count = state.p16_toasts_count + 1
+    state.last_save_kind = kind
+    sync_p16_save_toast(now)
+    return state.p16_save
+end
+
+function poll_engine_save_static(now_ms_opt, save_cmd_opt)
+    if type(_G.get_hud) ~= "function" then
+        return false
+    end
+    local ok_h, hud = pcall(_G.get_hud)
+    if not (ok_h and hud and type(hud.GetCustomStatic) == "function") then
+        return false
+    end
+    for _, tag in ipairs({ "autosave", "game_saved" }) do
+        local ok_cs, cs = pcall(hud.GetCustomStatic, hud, tag)
+        if ok_cs and cs ~= nil then
+            local raw_txt = extract_custom_static_text(cs)
+            if type(hud.RemoveCustomStatic) == "function" then
+                pcall(hud.RemoveCustomStatic, hud, tag)
+            end
+            local kind
+            if tag == "autosave" then
+                kind = "autosave"
+            else
+                kind = detect_save_kind(raw_txt)
+                if kind == "game_saved" and type(save_cmd_opt) == "string" and save_cmd_opt ~= "" then
+                    kind = detect_save_kind(save_cmd_opt)
+                end
+            end
+            show_p16_save_toast(kind, P16_SAVE_TTL_MS, now_ms_opt)
+            return true
+        end
+    end
+    return false
+end
+
+function tick(now_ms_opt)
+    if (state.active_main_menu ~= nil or state.p16_parent_is_main_menu) and is_main_menu_engine_active() == false then
+        on_main_menu_closed()
+    end
+    if not state.native_save_suppressed and type(_G.gp_universal_bridge) == "table" and type(_G.gp_universal_bridge.set_suppress_native_save_static) == "function" then
+        if select(2, pcall(_G.gp_universal_bridge.set_suppress_native_save_static, 1)) == true then state.native_save_suppressed = true end
+    end
+    poll_engine_save_static(now_ms_opt)
+    sync_p16_save_toast(now_ms_opt)
+    sync_overlay_widgets(now_ms_opt)
+    return state.p16_save ~= nil or #state.toasts > 0
+end
+
+function show(text, kind_or_tag, duration_ms, now_ms_opt)
+    local tag = tostring(kind_or_tag or "")
+    if is_save_kind_tag(tag) then
+        show_p16_save_toast(tag, duration_ms, now_ms_opt, text)
+        return true
+    end
+    local e = push_toast(text, duration_ms, (tag ~= "" and tag or "bridge"), now_ms_opt)
+    sync_overlay_widgets(now_ms_opt)
+    return e ~= nil
+end
+
+function push(text, kind_or_tag, duration_ms, now_ms_opt)
+    return show(text, kind_or_tag, duration_ms, now_ms_opt)
 end
 
 --===========================================================================
@@ -783,10 +1558,27 @@ function install_toast_interceptors()
         state.news_manager_hooked = true
     end
 
-    return state.actor_menu_hooked or state.news_manager_hooked
+    local mm = mod("ui_main_menu")
+    if mm and mm.main_menu ~= nil and type(mm.main_menu.Update) == "function" and not state.main_menu_hooked then
+        local orig_mm_upd = mm.main_menu.Update
+        state.orig_main_menu_update = orig_mm_upd
+        mm.main_menu.Update = function(self_menu, ...)
+            local r1, r2, r3 = orig_mm_upd(self_menu, ...)
+            state.active_main_menu = (is_main_menu_engine_active() ~= false) and self_menu or nil
+            pcall(tick)
+            return r1, r2, r3
+        end
+        state.main_menu_hooked = true
+    end
+
+    return state.actor_menu_hooked or state.news_manager_hooked or state.main_menu_hooked
 end
 
 function uninstall_toast_interceptors()
+    if state.native_save_suppressed and type(_G.gp_universal_bridge) == "table" and type(_G.gp_universal_bridge.set_suppress_native_save_static) == "function" then
+        pcall(_G.gp_universal_bridge.set_suppress_native_save_static, 0)
+    end
+    state.native_save_suppressed = false
     local am = mod("actor_menu")
     if state.actor_menu_hooked and am and state.orig_set_msg then
         am.set_msg = state.orig_set_msg
@@ -795,10 +1587,17 @@ function uninstall_toast_interceptors()
     if state.news_manager_hooked and nm and state.orig_send_tip then
         nm.send_tip = state.orig_send_tip
     end
+    local mm = mod("ui_main_menu")
+    if state.main_menu_hooked and mm and mm.main_menu ~= nil and state.orig_main_menu_update then
+        mm.main_menu.Update = state.orig_main_menu_update
+    end
     state.actor_menu_hooked = false
     state.news_manager_hooked = false
+    state.main_menu_hooked = false
     state.orig_set_msg = nil
     state.orig_send_tip = nil
+    state.orig_main_menu_update = nil
+    state.active_main_menu = nil
     return true
 end
 
@@ -842,7 +1641,7 @@ function diagnose_equip_rejection(gui, obj, bag)
         return nil, nil
     end
     if bag and bag ~= "actor_bag" then
-        return RU.EQUIP_NOT_IN_BAG, "equip_not_in_actor_bag"
+        return tr_toast_key("ui_gp_eng_toast_equip_not_in_bag", RU.EQUIP_NOT_IN_BAG), "equip_not_in_actor_bag"
     end
 
     local sec = item:section()
@@ -853,7 +1652,7 @@ function diagnose_equip_rejection(gui, obj, bag)
         local outfit = db and db.actor and type(db.actor.item_in_slot) == "function" and db.actor:item_in_slot(7) or nil
         if not outfit then
             if arty then
-                return RU.ARTY_NO_OUTFIT, "arty_no_outfit"
+                return tr_toast_key("ui_gp_eng_toast_arty_no_outfit", RU.ARTY_NO_OUTFIT), "arty_no_outfit"
             end
         else
             local c_outfit = type(outfit.cast_CustomOutfit) == "function" and outfit:cast_CustomOutfit() or nil
@@ -863,9 +1662,9 @@ function diagnose_equip_rejection(gui, obj, bag)
                     or 0
                 local belt_cnt = (db and db.actor and type(db.actor.belt_count) == "function" and db.actor:belt_count()) or 0
                 if rooms <= 0 then
-                    return RU.ARTY_NO_SLOTS, "arty_zero_belt_slots"
+                    return tr_toast_key("ui_gp_eng_toast_arty_no_slots", RU.ARTY_NO_SLOTS), "arty_zero_belt_slots"
                 elseif belt_cnt >= rooms then
-                    return string.format(RU.ARTY_BELT_FULL_FMT, belt_cnt, rooms), "arty_belt_full"
+                    return string.format(tr_toast_key("ui_gp_eng_toast_arty_belt_full_fmt", RU.ARTY_BELT_FULL_FMT), belt_cnt, rooms), "arty_belt_full"
                 end
             elseif slot == 12 then
                 local helm_ok = true
@@ -875,7 +1674,7 @@ function diagnose_equip_rejection(gui, obj, bag)
                     helm_ok = (SYS_GetParam(1, outfit:section(), "helmet_avaliable", true) ~= false)
                 end
                 if not helm_ok then
-                    return RU.HELMET_BLOCKED, "helmet_blocked_by_outfit"
+                    return tr_toast_key("ui_gp_eng_toast_helmet_blocked", RU.HELMET_BLOCKED), "helmet_blocked_by_outfit"
                 end
             elseif slot == 13 then
                 local bp_ok = true
@@ -885,13 +1684,13 @@ function diagnose_equip_rejection(gui, obj, bag)
                     bp_ok = (SYS_GetParam(1, outfit:section(), "backpack_avaliable", true) ~= false)
                 end
                 if not bp_ok then
-                    return RU.BACKPACK_BLOCKED, "backpack_blocked_by_outfit"
+                    return tr_toast_key("ui_gp_eng_toast_backpack_blocked", RU.BACKPACK_BLOCKED), "backpack_blocked_by_outfit"
                 end
             end
         end
     end
 
-    return RU.NOT_EQUIPPABLE, "not_equippable_slot"
+    return tr_toast_key("ui_gp_eng_toast_not_equippable", RU.NOT_EQUIPPABLE), "not_equippable_slot"
 end
 
 -- Checks stash_capacities.script:89-111 weight limit on moving an item into a stash
@@ -949,7 +1748,7 @@ function check_stash_capacity_rejection(gui, item, bag_from)
 
     local itm_w = (type(item.weight) == "function" and tonumber(item:weight())) or 0
     if cur_weight + itm_w > capacity then
-        return string.format(RU.STASH_FULL_FMT, cur_weight, itm_w, capacity), "stash_capacity_exceeded"
+        return string.format(tr_toast_key("ui_gp_eng_toast_stash_full_fmt", RU.STASH_FULL_FMT), cur_weight, itm_w, capacity), "stash_capacity_exceeded"
     end
     return nil, nil
 end
@@ -977,7 +1776,7 @@ function diagnose_move_rejection(gui, obj, bag, bag_to)
         is_quest = (SYS_GetParam(1, sec, "quest_item", false) == true)
     end
     if (bag == "actor_bag" or bag == nil) and is_quest then
-        return RU.QUEST_ITEM_LOCKED, "quest_item_locked"
+        return tr_toast_key("ui_gp_eng_toast_quest_item_locked", RU.QUEST_ITEM_LOCKED), "quest_item_locked"
     end
 
     -- 3. Check trade mode tradability (ui_inventory.script:1037-1044)
@@ -986,17 +1785,17 @@ function diagnose_move_rejection(gui, obj, bag, bag_to)
         if cc and type(cc.IsTradable) == "function" then
             local ok_t, tradable = pcall(cc.IsTradable, cc, item)
             if ok_t and not tradable then
-                return RU.NOT_TRADABLE, "item_not_tradable"
+                return tr_toast_key("ui_gp_eng_toast_not_tradable", RU.NOT_TRADABLE), "item_not_tradable"
             end
         end
     end
 
     -- 4. Check ActorMenu_on_item_before_move callback rejection (flags.ret_value == false)
     if gui and type(gui.flags) == "table" and gui.flags.ret_value == false then
-        return RU.MOVE_BLOCKED, "before_move_callback_blocked"
+        return tr_toast_key("ui_gp_eng_toast_move_blocked", RU.MOVE_BLOCKED), "before_move_callback_blocked"
     end
 
-    return RU.MOVE_BLOCKED, "move_precondition_false"
+    return tr_toast_key("ui_gp_eng_toast_move_blocked", RU.MOVE_BLOCKED), "move_precondition_false"
 end
 
 function emit_rejection_toast(reason_text, reason_code)
@@ -1021,7 +1820,8 @@ end
 function install_inventory_rejection_hooks()
     local inv = mod("ui_inventory")
     local cls = inv and inv.UIInventory
-    if type(cls) ~= "table" or state.ui_inventory_hooked then
+    local ct = type(cls)
+    if (ct ~= "table" and ct ~= "userdata") or state.ui_inventory_hooked then
         return false
     end
 
@@ -1101,7 +1901,8 @@ end
 function uninstall_inventory_rejection_hooks()
     local inv = mod("ui_inventory")
     local cls = inv and inv.UIInventory
-    if state.ui_inventory_hooked and type(cls) == "table" then
+    local ct = type(cls)
+    if state.ui_inventory_hooked and (ct == "table" or ct == "userdata") then
         if state.orig_cond_equip then cls.Cond_Equip = state.orig_cond_equip end
         if state.orig_cond_move  then cls.Cond_Move  = state.orig_cond_move end
         if state.orig_mouse1_db  then cls.On_CC_Mouse1_DB = state.orig_mouse1_db end
@@ -1368,16 +2169,66 @@ end
 -- 10. Lifecycle Registration
 --===========================================================================
 
+function on_actor_update()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.is_universal_active) == "function" and ub.is_universal_active()
+        and type(ub.is_tick_registered) == "function" and ub.is_tick_registered() then
+        return
+    end
+    tick()
+end
+
+function on_main_menu_init(menu)
+    state.active_main_menu = menu
+    install_toast_interceptors()
+    tick()
+end
+
 function on_gui_show(_)
     install_toast_interceptors()
     install_inventory_rejection_hooks()
-    sync_overlay_widgets()
+    tick()
     return true
 end
 
 function on_gui_hide(_)
-    sync_overlay_widgets()
+    if not find_active_modal_dialog() then
+        state.overlay_wnd = nil
+        state.overlay_rows = {}
+        state.overlay_parent = nil
+    end
+    tick()
     return true
+end
+
+function on_console_execute(cmd, arg1)
+    local c = string.lower(tostring(cmd or ""))
+    if c == "main_menu" then
+        local a = string.lower(tostring(arg1 or ""))
+        if a == "off" or a == "0" or a == "false" then
+            on_main_menu_closed()
+        end
+    elseif c == "load" or c == "load_last_save" or c == "disconnect" then
+        on_main_menu_closed()
+    end
+end
+
+function on_session_teardown()
+    detach_p16_save_widgets()
+    if state.p16_st_attached_to_host and state.p16_hud_host and state.p16_hud_st
+        and type(state.p16_hud_host.DetachChild) == "function" then
+        pcall(state.p16_hud_host.DetachChild, state.p16_hud_host, state.p16_hud_st)
+    end
+    state.p16_wnd = nil
+    state.p16_hud_st = nil
+    state.p16_hud_host = nil
+    state.p16_st_attached_to_host = false
+    state.p16_by_parent = setmetatable({}, { __mode = "k" })
+    state.overlay_by_parent = setmetatable({}, { __mode = "k" })
+    state.overlay_wnd = nil
+    state.overlay_rows = {}
+    state.overlay_parent = nil
+    state.active_main_menu = nil
 end
 
 _GP_FILE_MARKER = "GAYS_REL1_20261114"
@@ -1387,9 +2238,16 @@ function on_game_start()
     install_toast_interceptors()
     install_inventory_rejection_hooks()
     _G.gp_ui_layout_dump = gp_ui_layout_dump
-    if RegisterScriptCallback then
+    if RegisterScriptCallback and not state.callbacks_registered then
         RegisterScriptCallback("GUI_on_show", on_gui_show)
         RegisterScriptCallback("GUI_on_hide", on_gui_hide)
+        RegisterScriptCallback("actor_on_update", on_actor_update)
+        RegisterScriptCallback("on_console_execute", on_console_execute)
+        RegisterScriptCallback("on_before_level_changing", on_session_teardown)
+        RegisterScriptCallback("actor_on_net_destroy", on_session_teardown)
+        RegisterScriptCallback("main_menu_on_init", on_main_menu_init)
+        RegisterScriptCallback("main_menu_on_quit", on_session_teardown)
+        state.callbacks_registered = true
     end
 end
 

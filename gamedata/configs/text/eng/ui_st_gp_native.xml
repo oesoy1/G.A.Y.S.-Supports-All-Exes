@@ -12,6 +12,18 @@
 	<string id="ui_gp_n_tab_other">
 		<text>Other Settings</text>
 	</string>
+	<string id="ui_gp_n_subtab_world">
+		<text>World</text>
+	</string>
+	<string id="ui_gp_n_subtab_menu">
+		<text>Menus</text>
+	</string>
+	<string id="ui_gp_n_subtab_aim">
+		<text>Aiming</text>
+	</string>
+	<string id="ui_gp_n_subtab_other">
+		<text>Other</text>
+	</string>
 	<string id="ui_gp_n_cap">
 		<text>Gamepad Settings</text>
 	</string>
@@ -84,6 +96,9 @@
 	<string id="ui_gp_n_locked_why">
 		<text>This stick controls movement and look directly, so it cannot be rebound.</text>
 	</string>
+	<string id="ui_gp_n_help_lt">
+		<text>Optics: LT + D-Pad (zoom, reticle/NV, fire mode).</text>
+	</string>
 	<string id="ui_gp_n_help_slot">
 		<text>A - assign another button. Left and right or X - choose tap or hold. Press two buttons together for a chord. View - restore the default layout for this tab.</text>
 	</string>
@@ -141,6 +156,15 @@
 	<string id="ui_gp_n_aim_scope">
 		<text>Disable in scopes</text>
 	</string>
+	<string id="ui_gp_n_aim_cover_peek">
+		<text>Auto-peek from cover</text>
+	</string>
+	<string id="ui_gp_n_aim_dark_filter">
+		<text>No aim assist in dark</text>
+	</string>
+	<string id="ui_gp_n_aim_micro_tracking">
+		<text>Micro-tracking</text>
+	</string>
 	<string id="ui_gp_n_graph_title">
 		<text>Right stick response</text>
 	</string>
@@ -185,4 +209,287 @@
 		<text>Custom (Controls)</text>
 	</string>
 	<!-- CURSOR1_END -->
+
+	<string id="ui_gp_n_tab_buttons">
+		<text>Buttons</text>
+	</string>
+	<string id="ui_gp_n_tab_camera">
+		<text>Camera &amp; Aim</text>
+	</string>
+	<string id="ui_gp_n_tab_gameplay">
+		<text>Controls</text>
+	</string>
+	<string id="ui_gp_n_tab_debug">
+		<text>Debug</text>
+	</string>
+	<string id="ui_gp_n_hdr_buttons">
+		<text>Button Layout</text>
+	</string>
+	<string id="ui_gp_n_hdr_camera">
+		<text>Camera &amp; Aim</text>
+	</string>
+	<string id="ui_gp_n_hdr_gameplay">
+		<text>Controls</text>
+	</string>
+	<string id="ui_gp_n_hdr_debug">
+		<text>Debug</text>
+	</string>
+	<string id="ui_gp_n_scheme">
+		<text>Layout:</text>
+	</string>
+	<string id="ui_gp_n_preset_gamma">
+		<text>G.A.M.M.A. Default</text>
+	</string>
+	<string id="ui_gp_n_preset_shooter">
+		<text>Shooter</text>
+	</string>
+	<string id="ui_gp_n_preset_custom">
+		<text>Custom</text>
+	</string>
+	<string id="ui_gp_n_ctx_world">
+		<text>In World</text>
+	</string>
+	<string id="ui_gp_n_ctx_menu">
+		<text>In Menu</text>
+	</string>
+	<string id="ui_gp_n_col_action">
+		<text>Action</text>
+	</string>
+	<string id="ui_gp_n_col_bind">
+		<text>Button</text>
+	</string>
+	<string id="ui_gp_n_col_tool">
+		<text>Mode</text>
+	</string>
+	<string id="ui_gp_n_col_state">
+		<text>State</text>
+	</string>
+	<string id="ui_gp_n_on_this_btn">
+		<text>On this button</text>
+	</string>
+	<string id="ui_gp_n_tag_hold">
+		<text>Hold</text>
+	</string>
+	<string id="ui_gp_n_tag_locked">
+		<text>Locked</text>
+	</string>
+	<string id="ui_gp_n_tag_ls_lock">
+		<text>Left stick is locked to movement</text>
+	</string>
+	<string id="ui_gp_n_tag_rs_lock">
+		<text>Right stick is locked to camera</text>
+	</string>
+	<string id="ui_gp_n_tag_dpad_lock">
+		<text>D-Pad: quick slots</text>
+	</string>
+	<string id="ui_gp_n_grp_gear_pda">
+		<text>Gear &amp; PDA</text>
+	</string>
+	<string id="ui_gp_n_grp_combat_assist">
+		<text>Combat Assist</text>
+	</string>
+	<string id="ui_gp_n_grp_btn_behavior">
+		<text>Button Behavior</text>
+	</string>
+	<string id="ui_gp_n_grp_wheel">
+		<text>Quick Access Wheel</text>
+	</string>
+	<string id="ui_gp_n_grp_device">
+		<text>Device</text>
+	</string>
+	<string id="ui_gp_n_grp_calib_check">
+		<text>Calibration &amp; Check</text>
+	</string>
+	<string id="ui_gp_n_grp_report">
+		<text>Report</text>
+	</string>
+	<string id="ui_gp_n_wheel_sectors">
+		<text>Wheel Sectors Setup</text>
+	</string>
+	<string id="ui_gp_n_wheel_slowmo">
+		<text>Slow Motion</text>
+	</string>
+	<string id="ui_gp_n_wheel_slowmo_power">
+		<text>Slow Motion Strength</text>
+	</string>
+	<string id="ui_gp_n_wheel_open_mode">
+		<text>Wheel Open Mode</text>
+	</string>
+	<string id="ui_gp_n_open_hold">
+		<text>Hold</text>
+	</string>
+	<string id="ui_gp_n_open_toggle">
+		<text>Toggle</text>
+	</string>
+	<string id="ui_gp_n_rumble_power">
+		<text>Vibration Strength</text>
+	</string>
+	<string id="ui_gp_n_rumble_off">
+		<text>Off</text>
+	</string>
+	<string id="ui_gp_n_rumble_low">
+		<text>Low</text>
+	</string>
+	<string id="ui_gp_n_rumble_mid">
+		<text>Medium</text>
+	</string>
+	<string id="ui_gp_n_rumble_high">
+		<text>High</text>
+	</string>
+	<string id="ui_gp_n_rumble_shoot_jam">
+		<text>Shooting, Recoil &amp; Jam</text>
+	</string>
+	<string id="ui_gp_n_test_rumble">
+		<text>Test Vibration</text>
+	</string>
+	<string id="ui_gp_n_dbg_device_power">
+		<text>Gamepad &amp; Battery</text>
+	</string>
+	<string id="ui_gp_n_dbg_start_calib">
+		<text>Run Startup Calibration Again</text>
+	</string>
+	<string id="ui_gp_n_dbg_wizard">
+		<text>Unknown Gamepad Wizard</text>
+	</string>
+	<string id="ui_gp_n_btn_open">
+		<text>Open...</text>
+	</string>
+	<string id="ui_gp_n_btn_launch">
+		<text>Launch...</text>
+	</string>
+	<string id="ui_gp_n_btn_collect">
+		<text>Collect...</text>
+	</string>
+	<string id="ui_gp_n_connected_short">
+		<text>Connected</text>
+	</string>
+	<string id="ui_gp_n_disconnected_short">
+		<text>Disconnected</text>
+	</string>
+	<string id="ui_gp_n_desc_sx">
+		<text>How fast the camera turns left and right.</text>
+	</string>
+	<string id="ui_gp_n_desc_sy">
+		<text>How fast you look up and down.</text>
+	</string>
+	<string id="ui_gp_n_desc_ads">
+		<text>Camera speed while aiming down sights or scopes, as a percentage of normal speed.</text>
+	</string>
+	<string id="ui_gp_n_desc_inv">
+		<text>Pushing the stick up looks down, pulling down looks up.</text>
+	</string>
+	<string id="ui_gp_n_desc_acc">
+		<text>Extra turn speed boost when the right stick is pushed all the way to the edge.</text>
+	</string>
+	<string id="ui_gp_n_desc_dzi">
+		<text>Ignores slight stick drift near the center. Raise it if the camera moves on its own.</text>
+	</string>
+	<string id="ui_gp_n_desc_dzo">
+		<text>Outer edge threshold where turning reaches full speed.</text>
+	</string>
+	<string id="ui_gp_n_desc_curve">
+		<text>Linear turns evenly. Smooth gives finer aim near the center; S-curve starts gentle and ramps up near the edge.</text>
+	</string>
+	<string id="ui_gp_n_desc_easy_aim">
+		<text>Reduces recoil by 15% while aiming and firing with a gamepad.</text>
+	</string>
+	<string id="ui_gp_n_desc_assist">
+		<text>Slows aim over enemies and nudges the barrel slightly when snapping to sights.</text>
+	</string>
+	<string id="ui_gp_n_desc_crouch">
+		<text>Hold the button to crouch or toggle with a single press. Holding enters low crouch.</text>
+	</string>
+	<string id="ui_gp_n_desc_sprint">
+		<text>Toggle lets you click the stick once to sprint; Hold requires keeping it pressed while running.</text>
+	</string>
+	<string id="ui_gp_n_desc_smart_lb">
+		<text>Smart mode picks a bandage, medkit, or antirad on LB as needed. Manual uses your chosen slot.</text>
+	</string>
+	<string id="ui_gp_n_desc_smart_x">
+		<text>X reloads on a jam or empty mag, and interacts near items or doors. Force reload anytime with LT + X.</text>
+	</string>
+	<string id="ui_gp_n_desc_wheel_sectors">
+		<text>Assign items, medicine, and devices to the eight wheel sectors.</text>
+	</string>
+	<string id="ui_gp_n_desc_wheel_slowmo">
+		<text>Slows down the game while the quick access wheel is open.</text>
+	</string>
+	<string id="ui_gp_n_desc_wheel_slowmo_power">
+		<text>How much time slows down while the wheel is open.</text>
+	</string>
+	<string id="ui_gp_n_desc_wheel_open_mode">
+		<text>In Hold mode the wheel closes when you release LB. In Toggle mode, press again to close.</text>
+	</string>
+	<string id="ui_gp_n_desc_pad_family">
+		<text>Button icon style for hints and menus. Auto matches your connected gamepad.</text>
+	</string>
+	<string id="ui_gp_n_desc_glyph_style">
+		<text>Light, dark, or colored button icons across the interface.</text>
+	</string>
+	<string id="ui_gp_n_desc_hud_hints">
+		<text>When to show the bottom button bar: always, only in menus, or never.</text>
+	</string>
+	<string id="ui_gp_n_desc_rumble_power">
+		<text>Overall motor vibration strength. Off disables all vibration.</text>
+	</string>
+	<string id="ui_gp_n_desc_rumble_shoot">
+		<text>Recoil kick when firing and a sharp jolt on misfire or weapon jam.</text>
+	</string>
+	<string id="ui_gp_n_desc_rumble_hit">
+		<text>Vibration on bullet hits, mutant strikes, and falls, scaled to damage.</text>
+	</string>
+	<string id="ui_gp_n_desc_rumble_anomaly">
+		<text>Light rumble near anomalies that grows stronger as you get closer.</text>
+	</string>
+	<string id="ui_gp_n_desc_rumble_explosion">
+		<text>Rumble from grenades, exploding barrels, and emissions.</text>
+	</string>
+	<string id="ui_gp_n_desc_dbg_device">
+		<text>Currently connected gamepad and remaining battery level.</text>
+	</string>
+	<string id="ui_gp_n_desc_dbg_calib">
+		<text>Runs the startup stick and trigger calibration again.</text>
+	</string>
+	<string id="ui_gp_n_desc_dbg_tester">
+		<text>Shows which buttons and axes the game reads as you press them.</text>
+	</string>
+	<string id="ui_gp_n_desc_dbg_wizard">
+		<text>Maps buttons for an unrecognized or non-standard gamepad.</text>
+	</string>
+	<string id="ui_gp_n_desc_dbg_report">
+		<text>Packages gamepad state, settings, and logs into one file and copies its path.</text>
+	</string>
+	<string id="ui_gp_sc_title">
+		<text>Gamepad Setup — Calibration</text>
+	</string>
+	<string id="ui_gp_sc_detected">
+		<text>Detected:</text>
+	</string>
+	<string id="ui_gp_sc_ls">
+		<text>Left Stick</text>
+	</string>
+	<string id="ui_gp_sc_rs">
+		<text>Right Stick</text>
+	</string>
+	<string id="ui_gp_sc_lt">
+		<text>LT</text>
+	</string>
+	<string id="ui_gp_sc_rt">
+		<text>RT</text>
+	</string>
+	<string id="ui_gp_sc_trig_hint">
+		<text>Pull LT / RT to 100%</text>
+	</string>
+	<string id="ui_gp_sc_hint">
+		<text>Rotate both sticks in full circles and pull both triggers all the way.</text>
+	</string>
+	<string id="ui_gp_sc_done">
+		<text>Done</text>
+	</string>
+	<string id="ui_gp_sc_skip">
+		<text>Skip</text>
+	</string>
+	<string id="ui_gp_sc_no_device">
+		<text>No gamepad detected</text>
+	</string>
 </string_table>

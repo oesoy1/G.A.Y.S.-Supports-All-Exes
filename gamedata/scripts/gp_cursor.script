@@ -59,6 +59,7 @@ local SUPPORTED_GUI_KEYS = {
     UIGpOtherWnd           = true,
     UIGpButtonTest         = true,
     UIGpQawSettings        = true,
+    UIGpClassCWizardWnd    = true,
     UIGpTestQuestionWnd    = true,
     UICtrlLighting         = true,
     ui_ctrl_lighting       = true,
@@ -68,6 +69,7 @@ local SUPPORTED_GUI_KEYS = {
     UITradingComputer      = true,
     UIMapKit               = true,
     UILaserSettings        = true,
+    LaserSettingsDialog    = true,
     UIAdvancedControls     = true,
     UISleep                = true,
     UIWorkshop             = true,
@@ -84,10 +86,17 @@ local SUPPORTED_GUI_KEYS = {
     ui_mm_faction_select   = true,
     UIBhs                  = true,
     UICompanionInv         = true,
-    UICompanionWheel       = true,
+    UIWheelCompanion       = true,
     UICompanionQuickMenu   = true,
     UIHarukaSkills         = true,
     UIExperienceMenu       = true,
+    UIHaruQAW              = true,
+    UIWheelAmmo            = true,
+    UIWheelAmmoWuut        = true,
+    UIGpWeaponSelectRoomy  = true,
+    UIGpQawPicker          = true,
+    UIRadialMenu           = true,
+    UI3DSSCamoWheel        = true,
 }
 
 local SLOT_TO_GLYPH = {
@@ -147,6 +156,7 @@ local function trim_str(s)
 end
 
 local function clamp_num(v, lo, hi)
+    if type(v) ~= "number" or v ~= v or math.abs(v) >= math.huge then return lo end
     if v < lo then return lo end
     if v > hi then return hi end
     return v
@@ -253,7 +263,7 @@ end
 local function trigger_haptic(channel, strength)
     local str_val = tonumber(strength) or 0.20
     if _G.game and type(_G.game.trigger_gamepad_haptics) == "function" then
-        local ok = pcall(_G.game.trigger_gamepad_haptics, tostring(channel or "ui_tick"), str_val)
+        local ok = pcall(_G.game.trigger_gamepad_haptics, tostring(channel or "edge"), str_val)
         if ok then
             return true
         end
@@ -388,7 +398,24 @@ function is_supported_screen_open()
     if type(br) == "table" and type(br.sample_modal_tag) == "function" then
         local ok_bt, mtag = pcall(br.sample_modal_tag)
         if ok_bt and type(mtag) == "string" and mtag ~= "" and mtag ~= "none" then
-            return true
+            if SUPPORTED_GUI_KEYS[mtag]
+                or mtag:sub(1, 12) == "UIInventory:"
+                or mtag:sub(1, 6) == "UIPda:"
+                or mtag == "UIPda"
+                or mtag == "UINumpad"
+                or mtag == "UICreateStash"
+                or mtag == "UIRecipe"
+                or mtag == "UISleep"
+                or mtag == "UIMutantLoot"
+                or mtag == "UICook"
+                or mtag == "UICookStove"
+                or mtag == "UIRepair"
+                or mtag == "UIWorkshop"
+                or mtag == "UIFurnitureWorkshop"
+                or mtag == "UIItemSheet"
+            then
+                return true
+            end
         end
     end
 
@@ -445,10 +472,17 @@ function is_supported_screen_open()
     end
     local guis = rawget(_G, "_GUIs")
     if type(guis) == "table" then
-        if is_gui_entry_open(guis["UICtrlLighting"]) or is_gui_entry_open(guis["ui_ctrl_lighting"]) then
-            return true
-        end
-        if is_gui_entry_open(guis["UIAdvancedControls"]) then
+        if is_gui_entry_open(guis["UICtrlLighting"]) or is_gui_entry_open(guis["ui_ctrl_lighting"])
+            or is_gui_entry_open(guis["UIAdvancedControls"])
+            or is_gui_entry_open(guis["UIHaruQAW"])
+            or is_gui_entry_open(guis["UIWheelAmmo"])
+            or is_gui_entry_open(guis["UIWheelAmmoWuut"])
+            or is_gui_entry_open(guis["UIGpWeaponSelectRoomy"])
+            or is_gui_entry_open(guis["UIGpQawPicker"])
+            or is_gui_entry_open(guis["UIWheelCompanion"])
+            or is_gui_entry_open(guis["UIRadialMenu"])
+            or is_gui_entry_open(guis["UI3DSSCamoWheel"])
+        then
             return true
         end
     end
@@ -458,7 +492,10 @@ function is_supported_screen_open()
     local actor_menu_wnd = nil
     local talk_wnd = nil
     local pda_wnd = nil
-    if type(am_tbl) == "table" then
+    local lvl_tbl = rawget(_G, "level")
+    local db_tbl = rawget(_G, "db")
+    local level_ready = (type(lvl_tbl) == "table" and type(lvl_tbl.present) == "function" and lvl_tbl.present() == true and type(db_tbl) == "table" and db_tbl.actor ~= nil)
+    if level_ready and type(am_tbl) == "table" then
         if type(am_tbl.get_actor_menu) == "function" then
             local ok_am, w = pcall(am_tbl.get_actor_menu)
             if ok_am and is_wnd_shown(w) then
@@ -538,7 +575,25 @@ local function has_open_foreign_window()
 end
 
 function get_window_gate_state()
+    local ub = rawget(_G, "gp_universal_bridge")
+    local context
+    if type(ub) == "table" and type(ub.detect_active_ui_context) == "function" then
+        local ok, current = pcall(ub.detect_active_ui_context)
+        if ok then context = current end
+    end
+    if context == "generic_modal" then
+        return "foreign"
+    end
+
     if is_supported_screen_open() then
+        local fp = rawget(_G, "gp_ui_fingerprint")
+        if type(fp) == "table" and type(fp.get_last_screen_tier) == "function"
+            and type(context) == "string" and context ~= "" then
+            local tier = tonumber(fp.get_last_screen_tier(context)) or 1
+            if tier >= 2 then
+                return "tier2_fallback"
+            end
+        end
         return "supported"
     end
     if has_open_foreign_window() then
@@ -548,7 +603,8 @@ function get_window_gate_state()
 end
 
 function is_unsupported_window_open()
-    return get_window_gate_state() == "foreign"
+    local g = get_window_gate_state()
+    return g == "foreign" or g == "tier2_fallback"
 end
 
 function can_toggle_mouse_mode()
@@ -582,16 +638,21 @@ end
 function on_denied_toggle()
     state.denied_count = (state.denied_count or 0) + 1
     state.last_reason = "denied_supported_or_unavailable"
+    local bridge_pulsed = false
     if _G.gp_inv_rework and type(_G.gp_inv_rework.deny) == "function" then
         pcall(_G.gp_inv_rework.deny)
+        bridge_pulsed = (_G.gp_universal_bridge and type(_G.gp_universal_bridge.is_universal_active) == "function" and _G.gp_universal_bridge.is_universal_active() == true)
     elseif _G.game and type(_G.game.gamepad_inv_focus_deny) == "function" then
         pcall(_G.game.gamepad_inv_focus_deny)
+        bridge_pulsed = (_G.gp_universal_bridge and type(_G.gp_universal_bridge.is_universal_active) == "function" and _G.gp_universal_bridge.is_universal_active() == true)
     end
-    trigger_haptic("deny", 0.35)
+    if not bridge_pulsed then
+        trigger_haptic("deny", 0.35)
+    end
     return false
 end
 
-function set_mouse_mode(enable, reason)
+function set_mouse_mode(enable, reason, silent)
     local want = (enable == true)
     if want and not can_toggle_mouse_mode() then
         return on_denied_toggle()
@@ -601,7 +662,9 @@ function set_mouse_mode(enable, reason)
     end
     state.active = want
     state.last_reason = tostring(reason or (want and "manual_on" or "manual_off"))
-    trigger_haptic("ui_tick", 0.15)
+    if not silent then
+        trigger_haptic("edge", 0.15)
+    end
     return true
 end
 
@@ -643,7 +706,7 @@ end
 
 function snap_pct(val, def_val)
     local n = tonumber(val)
-    if not n then
+    if not n or n ~= n or math.abs(n) >= math.huge then
         return def_val or 100
     end
     local snapped = math.floor((n / 10) + 0.5) * 10
@@ -713,8 +776,15 @@ function normalize_toggle_spec(spec_str)
     return DEFAULT_TOGGLE_SPEC
 end
 
+function invalidate_cache()
+    state.toggle_spec_loaded = false
+    state.cached_hint_bar = {}
+    return true
+end
+
 function set_profile_path_for_test(path)
     custom_profile_path = path
+    invalidate_cache()
     return custom_profile_path
 end
 
@@ -757,9 +827,6 @@ function is_path_forbidden_for_write(path)
         end
     end
     local norm = string.lower(raw):gsub("/", "\\")
-    if norm:find("d:\\" .. "stalker", 1, true) then
-        return true, "forbidden_stalker_root"
-    end
     local base = norm:match("([^\\]+)$") or norm
     if base == "user.ltx" or base == "axr_options.ltx" or base == "gamecontrollerdb.txt" then
         return true, "forbidden_config_file"
@@ -893,6 +960,34 @@ function upsert_ltx_section_keys(ltx_text, section_name, ordered_keys, key_value
     return table.concat(out_lines, "\n")
 end
 
+local function ensure_parent_dir(path)
+    local dir = tostring(path or ""):match("^(.+)[/\\][^/\\]+$")
+    if not dir or dir == "" then return end
+    local norm = dir:gsub("/", "\\")
+    local parts = {}
+    for seg in norm:gmatch("[^\\]+") do
+        parts[#parts + 1] = seg
+    end
+    if #parts == 0 then return end
+    local lfs_mod = rawget(_G, "lfs")
+    local ffi_ok, ffi_mod = pcall(require, "ffi")
+    if ffi_ok and type(ffi_mod) == "table" and type(ffi_mod.cdef) == "function" then
+        pcall(ffi_mod.cdef, "int __stdcall CreateDirectoryA(const char* lpPathName, void* lpSecurityAttributes);")
+    end
+    local acc = ""
+    for i = 1, #parts do
+        acc = (i == 1) and parts[i] or (acc .. "\\" .. parts[i])
+        if not acc:match("^[A-Za-z]:$") then
+            if type(lfs_mod) == "table" and type(lfs_mod.mkdir) == "function" then
+                pcall(lfs_mod.mkdir, acc)
+            end
+            if ffi_ok and type(ffi_mod) == "table" and ffi_mod.C and ffi_mod.C.CreateDirectoryA then
+                pcall(ffi_mod.C.CreateDirectoryA, acc, nil)
+            end
+        end
+    end
+end
+
 function write_profile_raw(new_text, explicit_path)
     local path = explicit_path or resolve_profile_path()
     local forbidden, reason = is_path_forbidden_for_write(path)
@@ -902,12 +997,14 @@ function write_profile_raw(new_text, explicit_path)
     if type(io) ~= "table" or type(io.open) ~= "function" then
         return false, "io_unavailable", path
     end
+    ensure_parent_dir(path)
     local f = io.open(path, "wb")
     if not f then
         return false, "open_failed", path
     end
     f:write(tostring(new_text or ""))
     f:close()
+    invalidate_cache()
     return true, "ok", path
 end
 
@@ -941,6 +1038,7 @@ local function notify_bindings_reloaded()
 end
 
 function load_settings(explicit_path)
+    invalidate_cache()
     local raw_txt = read_profile_raw(explicit_path)
     local parsed = parse_cursor_from_ltx(raw_txt)
     if parsed.size_pct then
@@ -953,6 +1051,9 @@ function load_settings(explicit_path)
         state.toggle_spec = parsed.menu_mouse_cursor_spec
     elseif parsed.cursor_toggle_spec then
         state.toggle_spec = parsed.cursor_toggle_spec
+    end
+    if explicit_path == nil then
+        state.toggle_spec_loaded = true
     end
     return state.size_pct, state.speed_pct, state.toggle_spec
 end
@@ -978,7 +1079,28 @@ function save_settings(sync_menu_binding, explicit_path)
             toggle_spec = state.toggle_spec,
         }
     )
+    invalidate_cache()
     local ok, reason, out_path = write_profile_raw(final_txt, path)
+    if explicit_path == nil and ok then
+        state.toggle_spec_loaded = true
+    end
+    if ok then
+        local ub = rawget(_G, "gp_universal_bridge")
+        if type(ub) == "table" then
+            if type(ub.profile_set_value) == "function" then
+                pcall(ub.profile_set_value, "cursor", "size_pct", tostring(state.size_pct))
+                pcall(ub.profile_set_value, "cursor", "speed_pct", tostring(state.speed_pct))
+                pcall(ub.profile_set_value, "cursor", "toggle_spec", tostring(state.toggle_spec))
+            end
+            if sync_menu_binding then
+                if type(ub.profile_reload_bindings_only) == "function" then
+                    pcall(ub.profile_reload_bindings_only)
+                elseif type(ub.reload_bindings_only) == "function" then
+                    pcall(ub.reload_bindings_only)
+                end
+            end
+        end
+    end
     if sync_menu_binding and ok then
         notify_bindings_reloaded()
     end
@@ -1012,20 +1134,25 @@ function set_speed_pct(pct, save_now)
 end
 
 function get_toggle_spec()
-    local raw_txt = read_profile_raw()
-    if type(raw_txt) == "string" and raw_txt ~= "" then
-        local parsed = parse_cursor_from_ltx(raw_txt)
-        if parsed.menu_mouse_cursor_spec then
-            state.toggle_spec = parsed.menu_mouse_cursor_spec
-        elseif parsed.cursor_toggle_spec then
-            state.toggle_spec = parsed.cursor_toggle_spec
+    if not state.toggle_spec_loaded then
+        local raw_txt = read_profile_raw()
+        if type(raw_txt) == "string" and raw_txt ~= "" then
+            local parsed = parse_cursor_from_ltx(raw_txt)
+            if parsed.menu_mouse_cursor_spec then
+                state.toggle_spec = parsed.menu_mouse_cursor_spec
+            elseif parsed.cursor_toggle_spec then
+                state.toggle_spec = parsed.cursor_toggle_spec
+            end
         end
+        state.toggle_spec_loaded = true
     end
     return state.toggle_spec
 end
 
 function set_toggle_spec(spec, save_now)
+    invalidate_cache()
     state.toggle_spec = normalize_toggle_spec(spec)
+    state.toggle_spec_loaded = true
     if save_now ~= false then
         save_settings(true)
     end
@@ -1033,6 +1160,7 @@ function set_toggle_spec(spec, save_now)
 end
 
 function apply_settings(size_pct, speed_pct, toggle_spec, explicit_path)
+    invalidate_cache()
     local raw_txt = read_profile_raw(explicit_path)
     local parsed = parse_cursor_from_ltx(raw_txt)
     state.size_pct = snap_pct(size_pct, state.size_pct)
@@ -1094,7 +1222,7 @@ end
 local function format_toggle_trigger_short(spec_str, fam)
     local norm = normalize_toggle_spec(spec_str)
     if norm == "unbound" then
-        return nil, nil
+        return nil, nil, false
     end
     local ctrl = rawget(_G, "ui_gp_controls")
     local trig = nil
@@ -1118,27 +1246,27 @@ local function format_toggle_trigger_short(spec_str, fam)
         end
     end
     if not trig or trig.kind == "unbound" then
-        return nil, nil
+        return nil, nil, false
     end
     if trig.kind == "button" then
-        return short_slot_label(trig.button, fam), SLOT_TO_GLYPH[trig.button]
+        return short_slot_label(trig.button, fam), SLOT_TO_GLYPH[trig.button], false
     elseif trig.kind == "hold" then
         local hold_lbl = tr("ui_gp_cursor_hold_short", "Удерж.")
-        return hold_lbl .. " " .. short_slot_label(trig.button, fam), SLOT_TO_GLYPH[trig.button]
+        return hold_lbl .. " " .. short_slot_label(trig.button, fam), SLOT_TO_GLYPH[trig.button], true
     elseif trig.kind == "chord" then
-        return short_slot_label(trig.modifier, fam) .. "+" .. short_slot_label(trig.button, fam), SLOT_TO_GLYPH[trig.button]
+        return short_slot_label(trig.modifier, fam) .. "+" .. short_slot_label(trig.button, fam), SLOT_TO_GLYPH[trig.button], false
     end
-    return nil, nil
+    return nil, nil, false
 end
 
-local function resolve_icon_info(glyph, fam)
+local function resolve_icon_info(glyph, fam, is_hold)
     local ic = _G.gp_icons
     local set_code = (fam == "playstation" and "ps") or fam
     local tex = "ui_gp_white_" .. set_code .. "_" .. tostring(glyph)
     local w, h = 28, 28
     if type(ic) == "table" then
         if type(ic.tex) == "function" then
-            local ok_t, t = pcall(ic.tex, glyph, "round", fam)
+            local ok_t, t = pcall(ic.tex, glyph, "round", is_hold == true, fam)
             if ok_t and type(t) == "string" and t ~= "" then
                 tex = t
             end
@@ -1157,18 +1285,18 @@ function get_hint_items(pad_family)
     local fam = resolve_family(pad_family)
     local cur_spec = get_toggle_spec()
     local b_lbl = short_slot_label("B", fam)
-    local tog_lbl, tog_glyph = format_toggle_trigger_short(cur_spec, fam)
+    local tog_lbl, tog_glyph, tog_is_hold = format_toggle_trigger_short(cur_spec, fam)
     local exit_btn_lbl = b_lbl
     if tog_lbl and tog_lbl ~= "" and tog_lbl ~= b_lbl then
         exit_btn_lbl = b_lbl .. " / " .. tog_lbl
     end
 
-    local ls_tex, ls_w, ls_h = resolve_icon_info("ls", fam)
-    local a_tex, a_w, a_h    = resolve_icon_info("south", fam)
-    local x_tex, x_w, x_h    = resolve_icon_info("west", fam)
-    local rs_tex, rs_w, rs_h = resolve_icon_info("rs", fam)
-    local b_tex, b_w, b_h    = resolve_icon_info("east", fam)
-    local tog_tex = tog_glyph and select(1, resolve_icon_info(tog_glyph, fam)) or nil
+    local ls_tex, ls_w, ls_h = resolve_icon_info("ls", fam, false)
+    local a_tex, a_w, a_h    = resolve_icon_info("south", fam, false)
+    local x_tex, x_w, x_h    = resolve_icon_info("west", fam, false)
+    local rs_tex, rs_w, rs_h = resolve_icon_info("rs", fam, false)
+    local b_tex, b_w, b_h    = resolve_icon_info("east", fam, false)
+    local tog_tex = tog_glyph and select(1, resolve_icon_info(tog_glyph, fam, tog_is_hold == true)) or nil
 
     return {
         {
@@ -1233,13 +1361,29 @@ function get_hint_items(pad_family)
 end
 
 function get_hint_bar_text(pad_family)
-    local items = get_hint_items(pad_family)
+    local fam = resolve_family(pad_family)
+    local cur_spec = get_toggle_spec()
+    local ic = _G.gp_icons
+    local rev = (type(ic) == "table" and type(ic.revision) == "function" and ic.revision()) or 0
+    local has_ctrl = (type(rawget(_G, "ui_gp_controls")) == "table") and "1" or "0"
+    local loc_probe = tr("ui_gp_cursor_hint_move", "Курсор") .. "|" .. short_slot_label("B", fam)
+    local cache_key = fam .. "|" .. tostring(cur_spec) .. "|" .. tostring(rev) .. "|" .. has_ctrl .. "|" .. loc_probe
+    if type(state.cached_hint_bar) ~= "table" then
+        state.cached_hint_bar = {}
+    end
+    local hit = state.cached_hint_bar[cache_key]
+    if type(hit) == "string" then
+        return hit
+    end
+    local items = get_hint_items(fam)
     local parts = {}
     for i = 1, #items do
         local it = items[i]
         parts[i] = "[" .. tostring(it.button_text) .. "] " .. tostring(it.label)
     end
-    return table.concat(parts, "   ")
+    local bar = table.concat(parts, "   ")
+    state.cached_hint_bar[cache_key] = bar
+    return bar
 end
 
 -- -----------------------------------------------------------------------------
@@ -1270,6 +1414,7 @@ function reset_for_test()
     state.speed_pct         = SPEED_DEF_PCT
     state.toggle_spec       = DEFAULT_TOGGLE_SPEC
     state.mock_foreign_open = nil
+    invalidate_cache()
     return true
 end
 
@@ -1291,6 +1436,7 @@ end
 function on_game_start()
     if gp_compat and gp_compat.is_engine_compatible and not gp_compat.is_engine_compatible() then return end
     pcall(load_settings)
+    pcall(sync_engine_cursor_cvars)
     if type(_G.RegisterScriptCallback) == "function" then
         _G.RegisterScriptCallback("actor_on_first_update", on_actor_first_update)
         _G.RegisterScriptCallback("GUI_on_show", on_gui_show)

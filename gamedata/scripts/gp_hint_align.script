@@ -108,7 +108,7 @@ function icon_scale(tex)
     local t = tostring(tex or "")
     local s = t:match("_(%a+)$")
     if not s then return 1 end
-    if t:find("^ui_gp_white_") or t:find("^ui_gp_dark_") or t:find("^ui_gp_color_") then
+    if t:find("^ui_gp_white_") or t:find("^ui_gp_dark_") or t:find("^ui_gp_color_") or t:find("^ui_gp_hold_") then
         if t:find("_key_", 1, true) then return 1 end
         if t:find("_nintendo_", 1, true) and (s == "lshoulder" or s == "rshoulder") then return 1 end
         return ICON_SCALE[s] or 1

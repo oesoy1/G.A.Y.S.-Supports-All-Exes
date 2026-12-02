@@ -1,0 +1,38 @@
+; GAYS Universal - Tier 1 Crafted Profile: EFT / Modern Tactical Raid UI (U7-UI.11)
+
+[profile_meta]
+id              = eft_raid_ui
+priority        = 160
+title           = EFT / Raid Tactical UI Redesign
+
+[screen_inventory]
+match_class            = UIInventory
+veto_cc_required       = rig
+veto_required_node     = equipment:cont_pockets
+feature_nodes          = equipment:cont_pockets,equipment:cont_rig
+slot_rect_mode         = live_cell_bounds
+equ_bg_override        = none
+merge_small_containers = true
+dual_stroke_focus      = true
+allow_wide_rail        = false
+footer_layout          = adaptive
+
+[screen_inventory@4x3]
+slot_rect_mode         = live_cell_bounds
+equ_bg_override        = none
+merge_small_containers = true
+dual_stroke_focus      = true
+allow_wide_rail        = false
+footer_layout          = compact_3col
+
+[screen_inventory@21x9]
+slot_rect_mode         = live_cell_bounds
+equ_bg_override        = none
+merge_small_containers = true
+dual_stroke_focus      = true
+
+[screen_inventory@32x9]
+slot_rect_mode         = live_cell_bounds
+equ_bg_override        = none
+merge_small_containers = true
+dual_stroke_focus      = true

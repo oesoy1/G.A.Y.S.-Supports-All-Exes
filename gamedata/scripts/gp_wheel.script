@@ -1,16 +1,96 @@
 _GP_FILE_MARKER = "GAYS_REL1_20261114"
 -- Stable entry points used by the gamepad dispatcher and other gamepad scripts.
-local modes = {realtime = "slowmo", slowmo = "pause", pause = "realtime"}
+local modes = {realtime = "slowmo", slowmo = "realtime"}
 local time_mode = "realtime"
+local slowmo_power = 20
+local open_mode = "hold"
 
-function get_time_mode() return time_mode end
-function get_effective_time_factor() return (game and game.get_effective_time_factor and game.get_effective_time_factor()) or (level and level.get_time_factor and level.get_time_factor()) or 1 end
-function set_time_mode(mode)
-    time_mode = modes[mode] and mode or "realtime"
-    if game.set_wheel_time_mode then game.set_wheel_time_mode(time_mode) end
+local function clamp_slowmo_power(pct)
+    local n = math.floor((tonumber(pct) or 20) + 0.5)
+    if n < 10 then n = 10 elseif n > 80 then n = 80 end
+    return n
+end
+
+function get_time_mode()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.profile_get_value) == "function" then
+        local ok, v = pcall(ub.profile_get_value, "other", "wheel_time_mode")
+        if ok and (v == "slowmo" or v == "realtime" or v == "pause") then
+            time_mode = (v == "pause") and "slowmo" or v
+            return time_mode
+        end
+    end
+    if time_mode == "pause" then time_mode = "slowmo" end
     return time_mode
 end
-function cycle_time_mode() return set_time_mode(modes[time_mode]) end
+function get_effective_time_factor() return (game and game.get_effective_time_factor and game.get_effective_time_factor()) or (get_console_cmd and tonumber(get_console_cmd(0, "time_factor"))) or 1 end
+function set_time_mode(mode, no_save)
+    if mode == "pause" then mode = "slowmo" end
+    time_mode = modes[mode] and mode or "realtime"
+    if game and game.set_wheel_time_mode then game.set_wheel_time_mode(time_mode, not no_save) end
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" then
+        if type(ub.profile_set_value) == "function" then
+            pcall(ub.profile_set_value, "other", "wheel_time_mode", time_mode)
+        end
+        if not no_save and type(ub.profile_save) == "function" then
+            pcall(ub.profile_save)
+        end
+    end
+    return time_mode
+end
+function cycle_time_mode() return set_time_mode(modes[get_time_mode()] or "realtime") end
+function get_slowmo_power()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.profile_get_value) == "function" then
+        local ok, v = pcall(ub.profile_get_value, "other", "wheel_slowmo_power")
+        if ok and v ~= nil and tostring(v) ~= "" then
+            local n = tonumber(v)
+            if n then
+                slowmo_power = clamp_slowmo_power(n)
+                return slowmo_power
+            end
+        end
+    end
+    return slowmo_power
+end
+function set_slowmo_power(pct)
+    slowmo_power = clamp_slowmo_power(pct)
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" then
+        if type(ub.profile_set_value) == "function" then
+            pcall(ub.profile_set_value, "other", "wheel_slowmo_power", tostring(slowmo_power))
+        end
+        if type(ub.profile_save) == "function" then
+            pcall(ub.profile_save)
+        end
+    end
+    return slowmo_power
+end
+function get_open_mode()
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.profile_get_value) == "function" then
+        local ok, v = pcall(ub.profile_get_value, "other", "wheel_open_mode")
+        if ok and (v == "hold" or v == "toggle") then
+            open_mode = v
+            return open_mode
+        end
+    end
+    return open_mode
+end
+function set_open_mode(mode)
+    open_mode = (mode == "toggle") and "toggle" or "hold"
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" then
+        if type(ub.profile_set_value) == "function" then
+            pcall(ub.profile_set_value, "other", "wheel_open_mode", open_mode)
+        end
+        if type(ub.profile_save) == "function" then
+            pcall(ub.profile_save)
+        end
+    end
+    return open_mode
+end
 function reset_time_factors()
     if game.release_time_factor then game.release_time_factor("gp_qaw") end
 end
@@ -21,42 +101,37 @@ end
 function open_radial_menu(button) return gp_qaw_patch.open(button) end
 function open_from_wheel_hold(button) return open_radial_menu(button) end
 function open_from_lb_hold(button) return open_radial_menu(button) end
-function open_ammo_wheel() return gp_qaw_patch.open_ammo() end
+function open_ammo_wheel(button) return gp_qaw_patch.open_ammo(button) end
 function on_gamepad_confirm() return gp_qaw_patch.confirm() end
 function on_gamepad_cancel() return gp_qaw_patch.cancel() end
+function force_close_all()
+    if gp_qaw_patch and gp_qaw_patch.force_close_all then return gp_qaw_patch.force_close_all() end
+    return "wheel_unavailable"
+end
 function on_gamepad_tab_prev() return gp_qaw_patch.tab_step(-1) end
 function on_gamepad_tab_next() return gp_qaw_patch.tab_step(1) end
+function on_gamepad_view() return gp_qaw_patch.on_view() end
+function on_gamepad_r3() return gp_qaw_patch.on_r3() end
 function on_gamepad_wheel_hold_released(button) return gp_qaw_patch.release(button) end
 function on_gamepad_lb_released() return gp_qaw_patch.release() end
 function on_ammo_wheel_hold_released(button) return gp_qaw_patch.release(button) end
 function get_opened_wheel_hold_button() return gp_qaw_patch.get_hold_button() end
 function on_quick_consumable() return gp_qaw_patch.quick_use() end
--- FIX-LIVE2 p.15: LB + R3 / LB + D-pad right (C++ WheelMaskClean / WheelLaser), wheel open or not
 function on_shortcut_mask() return gp_qaw_patch.shortcut("mask") end
 function on_shortcut_laser() return gp_qaw_patch.shortcut("laser") end
--- FIX-LIVE3 p.18: D-pad pins. C++ calls on_pin_wheel_<dir> (D-pad inside the open wheel) and on_pin_use_<dir>.
--- FIX-LIVE5: inside the wheel RS on a sector = pin it, RS centred = use the pin (gp_qaw_patch.wheel_dpad).
--- and on_pin_use_<dir> (LB + D-pad in the world = use the pinned item/action).
-function on_pin_wheel_up() return gp_qaw_patch.wheel_dpad("up") end
-function on_pin_wheel_down() return gp_qaw_patch.wheel_dpad("down") end
-function on_pin_wheel_left() return gp_qaw_patch.wheel_dpad("left") end
-function on_pin_wheel_right() return gp_qaw_patch.wheel_dpad("right") end
-function on_pin_use_up() return gp_qaw_patch.use_pin("up") end
-function on_pin_use_down() return gp_qaw_patch.use_pin("down") end
-function on_pin_use_left() return gp_qaw_patch.use_pin("left") end
-function on_pin_use_right() return gp_qaw_patch.use_pin("right") end
+function on_pin_wheel_press(dir) return gp_qaw_patch.wheel_dpad_press(dir) end
+function on_pin_wheel_release(dir) return gp_qaw_patch.wheel_dpad_release(dir) end
+
+function on_pin_use_up() return gp_qaw_patch.use_quick_slot(1) end
+function on_pin_use_right() return gp_qaw_patch.use_quick_slot(2) end
+function on_pin_use_down() return gp_qaw_patch.use_quick_slot(3) end
+function on_pin_use_left() return gp_qaw_patch.use_quick_slot(4) end
 function on_edit_remove_press() return gp_qaw_patch.press_edit("X") end
-function on_edit_remove_release() return gp_qaw_patch.release_edit("X") end
-function on_edit_move_press() return gp_qaw_patch.press_edit("Y") end
-function on_edit_move_release() return gp_qaw_patch.release_edit("Y") end
-function on_gamepad_secondary() return on_edit_remove_press() end
-function on_actor_damage_interrupt() return on_gamepad_cancel() end
--- FIX-LIVE2 p.25 (Misha 2026-11-16, 25a): in a radiation (or psy / burn / chemical) field the actor is hit every
--- tick, and actor_on_hit_callback closed the wheel at once. Only real blows (bullet, strike, explosion, bite) close it.
--- FIX-LIVE6 (2026-11-16): in the game `hit` is a luabind class (userdata, not a table), so the old
--- `type(H) ~= "table"` check treated every geiger/radiation tick (~5 per second, type 3) as a real blow and
--- closed the wheel and the ammo wheel at once. Read the constants via pcall; fall back to engine ALife::EHitType ids.
-INTERRUPT_HIT_IDS = { [5] = true, [6] = true, [7] = true, [8] = true, [9] = true } -- wound, fire_wound, strike, explosion, wound_2
+
+function on_actor_damage_interrupt() return force_close_all() end
+function is_picker_open() return gp_qaw_patch.is_picker_open and gp_qaw_patch.is_picker_open() or false end
+
+INTERRUPT_HIT_IDS = { [5] = true, [6] = true, [7] = true, [8] = true, [9] = true }
 function is_interrupting_hit(shit)
     if shit == nil then return true end
     local ok, t = pcall(function() return shit.type end)
@@ -78,9 +153,9 @@ end
 function on_actor_before_hit(shit, bone_id, flags)
     if flags and flags.ret_value == false then return "cancelled" end
     if not is_interrupting_hit(shit) then return "ignored" end
-    return on_gamepad_cancel()
+    return force_close_all()
 end
-function close() return on_gamepad_cancel() end
+function close() return force_close_all() end
 function is_open() return gp_qaw_patch.is_open() end
 function make_qaw_action(spec) return gp_qaw_tabs.make(spec) end
 function get_state_summary() return gp_qaw_patch.is_open() and "qaw:shown" or "qaw:hidden" end
@@ -93,25 +168,23 @@ function on_wheel_action(action, phase, button)
     local released = phase == "release" or phase == "released"
     if action == "WeaponWheel" or action == "WheelHoldOpen" then
         if released then return on_gamepad_wheel_hold_released(button) end
-        return open_radial_menu()
+        return open_radial_menu(button)
     elseif action == "AmmoWheel" or action == "AmmoTypeNext" or action == "AmmoType" then
-        if released then return on_ammo_wheel_hold_released() end
-        return open_ammo_wheel()
+        if released then return on_ammo_wheel_hold_released(button) end
+        return open_ammo_wheel(button)
     elseif action == "WheelConfirm" then return on_gamepad_confirm()
     elseif action == "WheelCancel" then return on_gamepad_cancel()
     elseif action == "WheelTabPrev" then return on_gamepad_tab_prev()
     elseif action == "WheelTabNext" then return on_gamepad_tab_next()
-    elseif action == "WheelSubMode" then
-        if released then return on_edit_remove_release() end
+    elseif action == "WheelSubMode" and not released then
         return on_edit_remove_press()
     end
 end
 function on_option_change() return gp_qaw_patch.on_option_change() end
-_GP_FILE_MARKER = "GAYS_REL1_20261114"
 
 function on_game_start()
     if gp_compat and gp_compat.is_engine_compatible and not gp_compat.is_engine_compatible() then return end
-    set_time_mode(time_mode)
+    set_time_mode(get_time_mode(), true)
     RegisterScriptCallback("actor_on_before_hit", on_actor_before_hit)
     RegisterScriptCallback("actor_on_before_death", on_actor_damage_interrupt)
     RegisterScriptCallback("actor_on_net_destroy", on_actor_damage_interrupt)

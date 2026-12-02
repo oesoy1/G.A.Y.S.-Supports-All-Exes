@@ -1,30 +1,61 @@
 _GP_FILE_MARKER = "GAYS_REL1_20261114"
+-- Gamepad settings screen for the 3-tab Quick Action Wheel (order, visibility, Tab 2 field actions, quick slot, time mode).
 local gui
+GUI = nil
 local function tr(key) return game.translate_string(key) end
-class "UIGpQawSettings" (CUIScriptWnd)
+local function get_kx()
+    local d = device and device() or nil
+    local w = d and tonumber(d.width) or 0
+    local h = d and tonumber(d.height) or 0
+    if w > 0 and h > 0 then
+        return (h / w) * (1024 / 768)
+    end
+    return 1
+end
 
+class "UIGpQawSettings" (CUIScriptWnd)
 function UIGpQawSettings:__init() super()
     self:SetWndRect(Frect():set(0, 0, 1024, 768))
     self:AllowMovement(true)
     self:SetAutoDelete(true)
     local xml = CScriptXmlInit()
     xml:ParseFile("ui_gp_qaw.xml")
+    local kx = get_kx()
+    local scale_w = math.max(0.68, math.min(1.0, kx / 0.75))
+    local panel_w = math.floor(460 * scale_w + 0.5)
+    local panel_x = math.floor((1024 - panel_w) / 2 + 0.5)
+    local inner_x = panel_x + 26
+    local inner_w = panel_w - 40
+    self.row_max_w = inner_w
     self.bg = xml:InitStatic("settings_bg", self)
+    self.bg:SetWndPos(vector2():set(panel_x, 145))
+    self.bg:SetWndSize(vector2():set(panel_w, 470))
     self.title = xml:InitTextWnd("settings_title", self)
+    self.title:SetWndPos(vector2():set(inner_x, 170))
+    self.title:SetWndSize(vector2():set(inner_w, 24))
     self.title:SetText(tr("st_gp_qaw_settings"))
     self.hint = xml:InitTextWnd("settings_hint", self)
-    self.hint:SetText(tr("st_gp_qaw_settings_keys"))
+    self.hint:SetWndPos(vector2():set(inner_x, 582))
+    self.hint:SetWndSize(vector2():set(inner_w, 19))
+    self.measure = xml:InitTextWnd("settings_row", self)
+    self.measure:Show(false)
+    local hint_txt = tr("st_gp_qaw_settings_keys")
+    if gp_qaw_picker and gp_qaw_picker.fit_text then
+        hint_txt = gp_qaw_picker.fit_text(self.measure, hint_txt, inner_w)
+    end
+    self.hint:SetText(hint_txt)
     self.rows = {}
     for i = 1, 17 do
         local row = xml:InitTextWnd("settings_row", self)
-        row:SetWndPos(vector2():set(308, 202 + (i - 1) * 21))
+        row:SetWndPos(vector2():set(inner_x, 202 + (i - 1) * 21))
+        row:SetWndSize(vector2():set(inner_w, 19))
         self.rows[i] = row
     end
     self.index = 1
 end
 
 function UIGpQawSettings:Refresh()
-    local order, enabled, actions, defaults, quick, labels, devices = gp_qaw_patch.get_settings()
+    local order, enabled, actions, allowed, quick, labels, occupied = gp_qaw_patch.get_settings()
     local entries = {}
     for position, tab in ipairs(order) do
         entries[#entries + 1] = {
@@ -33,43 +64,71 @@ function UIGpQawSettings:Refresh()
             move = function(step) gp_qaw_patch.swap_tab(position, step) end
         }
     end
-    for group = 1, 2 do
-        for _, spec in ipairs(defaults[group]) do
-            local slots = actions[group]
-            local position, empty
-            for slot = 1, 8 do
-                if slots[slot] == spec then position = slot end
-                if not slots[slot] and not empty and not (group == 1 and devices[slot]) then empty = slot end
+    -- Tab 2 hybrid field actions (Tab 3 Companions is a fixed 8-sector rose)
+    local group_list = (type(allowed[1]) == "table") and allowed[1] or allowed
+    local slots = (type(actions[1]) == "table") and actions[1] or actions
+    local occ = occupied or {}
+    local dev_label = tr(labels[2] or "st_gp_qaw_devices_grenades")
+    for _, spec in ipairs(group_list or {}) do
+        if not gp_qaw_patch.is_action_installed or gp_qaw_patch.is_action_installed(spec) then
+        local position, empty
+        for slot = 1, 8 do
+            if slots[slot] == spec then position = slot end
+            if not slots[slot] and not empty and not occ[slot] then empty = slot end
+        end
+        local action = gp_qaw_tabs.make(spec)
+        local txt = action and action.get_text and action:get_text() or spec
+        entries[#entries + 1] = {
+            name = dev_label .. " / " .. txt .. "  " ..
+                (position and ("[" .. position .. "]") or tr("st_gp_qaw_off")),
+            toggle = function()
+                if position then gp_qaw_patch.set_action(1, position, nil)
+                elseif empty then gp_qaw_patch.set_action(1, empty, spec) end
+            end,
+            move = function(step)
+                if position then gp_qaw_patch.move_action(1, position, step) end
             end
-            local action = gp_qaw_tabs.make(spec)
-            entries[#entries + 1] = {
-                name = tr(labels[group + 2]) .. " / " .. action:get_text() .. "  " ..
-                    (position and ("[" .. position .. "]") or tr("st_gp_qaw_off")),
-                toggle = function()
-                    if position then gp_qaw_patch.set_action(group, position, nil)
-                    elseif empty then gp_qaw_patch.set_action(group, empty, spec) end
-                end,
-                move = function(step)
-                    if position then gp_qaw_patch.move_action(group, position, step) end
-                end
-            }
+        }
         end
     end
-    entries[#entries + 1] = {name = tr("st_gp_qaw_quick") .. "  /  " ..
-        (quick and ui_item.get_sec_name(quick.section) or tr("st_gp_qaw_empty")), toggle = gp_qaw_patch.reset_quick}
-    entries[#entries + 1] = {name = tr("st_gp_qaw_time") .. "  /  " ..
-        tr("ui_gp_wheel_mode_" .. gp_wheel.get_time_mode()), toggle = function()
+    entries[#entries + 1] = {
+        name = tr("st_gp_qaw_quick") .. "  /  " ..
+            (quick and ui_item.get_sec_name(quick.section) or tr("st_gp_qaw_empty")),
+        toggle = gp_qaw_patch.reset_quick
+    }
+    entries[#entries + 1] = {
+        name = tr("st_gp_qaw_time") .. "  /  " .. tr("ui_gp_wheel_mode_" .. gp_wheel.get_time_mode()),
+        toggle = function()
             gp_wheel.cycle_time_mode()
             gp_qaw_patch.save_profile()
-        end}
+        end
+    }
     self.entries = entries
+    if self.index > #entries then self.index = math.max(1, #entries) end
     local first = math.max(1, math.min(self.index - 8, #entries - #self.rows + 1))
     for i, row in ipairs(self.rows) do
         local index = first + i - 1
         local entry = entries[index]
-        row:SetText(entry and ((index == self.index and ">  " or "    ") .. entry.name) or "")
+        local text = ""
+        if entry then
+            local prefix = (index == self.index) and ">  " or "    "
+            text = prefix .. entry.name
+            if gp_qaw_picker and gp_qaw_picker.fit_text then
+                text = gp_qaw_picker.fit_text(self.measure, text, self.row_max_w or 420)
+            end
+        end
+        row:SetText(text)
         local color = index == self.index and 255 or 183
         row:SetTextColor(GetARGB(255, color, color, color))
+    end
+end
+
+function UIGpQawSettings:Close()
+    if type(self.HideDialog) == "function" then
+        pcall(self.HideDialog, self)
+    end
+    if type(Unregister_UI) == "function" then
+        pcall(Unregister_UI, "UIGpQawSettings")
     end
 end
 
@@ -86,15 +145,14 @@ end
 function on_button(button)
     if not is_open() then return false end
     if button == "B" then
-        gui:HideDialog()
-        Unregister_UI("UIGpQawSettings")
+        gui:Close()
         return true
     end
     local entry = gui.entries[gui.index]
     if button == "UP" or button == "DOWN" then
         gui.index = (gui.index - 1 + (button == "UP" and -1 or 1)) % #gui.entries + 1
-    elseif button == "A" then entry.toggle()
-    elseif (button == "LB" or button == "RB") and entry.move then entry.move(button == "LB" and -1 or 1)
+    elseif button == "A" and entry and entry.toggle then entry.toggle()
+    elseif (button == "LB" or button == "RB") and entry and entry.move then entry.move(button == "LB" and -1 or 1)
     else return false end
     gui:Refresh()
     return true
@@ -105,7 +163,20 @@ function get_gui() return gui end
 function open()
     if is_open() then return end
     if not gui then gui = UIGpQawSettings() end
+    GUI = gui
     gui:Refresh()
     gui:ShowDialog(true)
-    Register_UI("UIGpQawSettings", "ui_gp_qaw_settings")
+    Register_UI("UIGpQawSettings", "ui_gp_qaw_settings", gui)
+end
+
+function on_net_destroy()
+    if gui and Unregister_UI then pcall(Unregister_UI, "UIGpQawSettings") end
+    gui = nil
+    GUI = nil
+end
+
+function on_game_start()
+    if type(RegisterScriptCallback) == "function" then
+        RegisterScriptCallback("actor_on_net_destroy", on_net_destroy)
+    end
 end

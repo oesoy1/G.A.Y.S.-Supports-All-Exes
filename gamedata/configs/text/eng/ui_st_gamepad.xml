@@ -79,7 +79,7 @@
 		<text>NVG Brightness</text>
 	</string>
 	<string id="ui_gp_wheel_act_mask">
-		<text>Wipe Mask</text>
+		<text>Wipe mask</text>
 	</string>
 	<string id="ui_gp_wheel_act_pda">
 		<text>3D PDA</text>
@@ -117,14 +117,17 @@
 	<string id="ui_mm_control_gamepad_x_target_angle_desc">
 		<text>How close to a use hint (stash, body, NPC, door) the crosshair must be for a short X to skip reloading. 0 = only exactly on the hint. Gamepad only: within this radius the use hint and Dot Marks already show the object and X/F use it, without exact aiming. Mouse and keyboard work as in the original game.</text>
 	</string>
-	<string id="ui_mm_control_gamepad_ammo_wheel_max_types">
-		<text>Ammo wheel: max ammo types shown</text>
-	</string>
-	<string id="ui_mm_control_gamepad_ammo_wheel_max_types_desc">
-		<text>How many compatible ammo types the Ammo Wheel shows for the current weapon (1 to 6, default 3). The Ammo Wheel is on by default. If there are more compatible types, the currently loaded type comes first, then ammo from the backpack and loaded magazines, sorted by quantity.</text>
-	</string>
 	<string id="ui_mm_desc_gamepad_qaw_warn">
 		<text>Installation note: This radial wheel replaces Quick Action Wheel by HarukaSai and G.A.M.M.A. Quick Action Wheel Balance. Disable both external wheel mods in Mod Organizer 2.</text>
+	</string>
+	<string id="ui_mm_desc_gamepad_unavailable_b2">
+		<text>Gamepad controls are currently disabled: this game build is not yet recognized by the mod, so safe mode is active without modifying the game. Keyboard and mouse work normally. A diagnostic report has been saved to appdata\gp_universal_diag.log.</text>
+	</string>
+	<string id="ui_mm_desc_gamepad_unavailable_dll">
+		<text>Gamepad controls are currently unavailable: the gamepad module (gamedata\plugins\win64\gp_universal.dll) could not be loaded. Check the mod installation in Mod Organizer 2 and see appdata\gp_universal_diag.log for details. Keyboard and mouse work normally.</text>
+	</string>
+	<string id="ui_mm_desc_gamepad_unavailable_engine">
+		<text>Gamepad controls are currently unavailable: this game version is incompatible or the gamepad support module is missing. Gamepad settings are hidden; keyboard and mouse work normally. See appdata\gp_universal_diag.log for details.</text>
 	</string>
 	<string id="ui_mm_desc_gamepad_mod_status_header">
 		<text>Mod compatibility (feature -&gt; mod -&gt; status):</text>
@@ -434,7 +437,7 @@
 		<text>Run</text>
 	</string>
 	<string id="ui_gp_act_MeleeQuick">
-		<text>Knife strike</text>
+		<text>Quick melee</text>
 	</string>
 	<string id="ui_gp_act_Freelook">
 		<text>Look around</text>
@@ -449,16 +452,16 @@
 		<text>Reload / Interact</text>
 	</string>
 	<string id="ui_gp_act_AmmoCheck">
-		<text>Ammo check</text>
+		<text>Smart action / Ammo</text>
 	</string>
 	<string id="ui_gp_act_FastReload">
 		<text>Fast reload</text>
 	</string>
 	<string id="ui_gp_act_NextWeapon">
-		<text>Next weapon</text>
+		<text>Next firearm</text>
 	</string>
 	<string id="ui_gp_act_WeaponWheel">
-		<text>Weapon wheel</text>
+		<text>Quick wheel</text>
 	</string>
 	<string id="ui_gp_act_GrenadeQuick">
 		<text>Quick grenade</text>
@@ -532,9 +535,6 @@
 	<string id="ui_gp_act_PanelSwitch">
 		<text>Backpack / Equipment</text>
 	</string>
-	<string id="ui_gp_act_CancelQueue">
-		<text>Remove last queued</text>
-	</string>
 	<string id="ui_gp_act_CursorStick">
 		<text>Cursor</text>
 	</string>
@@ -556,6 +556,12 @@
 	<string id="ui_gp_act_QuickSlotAssign">
 		<text>Bind to F1-F4</text>
 	</string>
+	<string id="ui_gp_act_QuickSlotUse">
+		<text>Quick slots F1-F4</text>
+	</string>
+	<string id="ui_gp_qaw_hold_dpad_assign">
+		<text>Hold D-Pad — assign F1-F4</text>
+	</string>
 	<string id="ui_gp_chord_lb_dpad">
 		<text>LB + D-Pad</text>
 	</string>
@@ -569,7 +575,7 @@
 		<text>Press a button...</text>
 	</string>
 	<string id="ui_gp_ctrl_reset_confirm">
-		<text>Reset this tab to default bindings?  [A] Yes   [B] Cancel</text>
+		<text>Reset this tab to default bindings?  [X] Yes   [B] Cancel</text>
 	</string>
 	<string id="ui_gp_ctrl_reset_done">
 		<text>Default bindings for this tab restored</text>
@@ -584,7 +590,7 @@
 		<text>Cannot leave menus without a Back button</text>
 	</string>
 	<string id="ui_gp_act_QuickBoltOrSlot">
-		<text>Quick consumables</text>
+		<text>Smart quick slot</text>
 	</string>
 	<string id="ui_gp_act_SwitchPanel">
 		<text>Backpack / Equipment</text>
@@ -690,6 +696,24 @@
 	</string>
 	<string id="ui_gp_aim_scope">
 		<text>Disable in Scopes &amp; 3D Scopes</text>
+	</string>
+	<string id="ui_gp_aim_cover_peek">
+		<text>Auto-peek from cover</text>
+	</string>
+	<string id="ui_gp_aim_dark_filter">
+		<text>Disable aim assist in darkness</text>
+	</string>
+	<string id="ui_gp_aim_easy_aim_recoil">
+		<text>Easy shooting (-15%)</text>
+	</string>
+	<string id="ui_gp_n_aim_easy_aim_recoil">
+		<text>Easy shooting</text>
+	</string>
+	<string id="ui_gp_aim_easy_aim_recoil_desc">
+		<text>Reduces recoil by 15% when aiming with a gamepad. Mouse and keyboard keep normal recoil.</text>
+	</string>
+	<string id="ui_gp_aim_micro_tracking">
+		<text>Micro-tracking</text>
 	</string>
 	<string id="ui_gp_aim_curve_lin">
 		<text>Linear</text>
@@ -808,12 +832,6 @@
 	<string id="ui_mm_control_gamepad_inv_hl_deep_desc">
 		<text>Off: light teal selection highlight on all slots (backpack and equipment). On: deeper, high-contrast blue highlight on all slots. Gamepad only.</text>
 	</string>
-	<string id="ui_mm_control_gamepad_ui_editor">
-		<text>UI editor</text>
-	</string>
-	<string id="ui_mm_control_gamepad_ui_editor_desc">
-		<text>Hidden feature: opens the UI editor in the overlay (F10, Debug menu). Move, resize and recolor screen elements. Edits are stored in appdata\gamepad\ui-layout\user.ltx.</text>
-	</string>
 	<string id="ui_mm_control_gamepad_reset_ui_layout">
 		<text>Reset interface</text>
 	</string>
@@ -833,7 +851,7 @@
 		<text>Bolt</text>
 	</string>
 	<string id="ui_gp_act_WeaponSelect">
-		<text>Weapon select</text>
+		<text>Holster weapon</text>
 	</string>
 	<string id="ui_gp_act_ForceReload">
 		<text>Reload (forced)</text>
@@ -978,25 +996,13 @@
 		<text>Button Test</text>
 	</string>
 	<string id="ui_gp_oth_btn_test_desc">
-		<text>Opens a live controller diagram highlighting pressed buttons, triggers, D-pad, and sticks in white. Hold B for 1 second to exit.</text>
-	</string>
-	<string id="ui_gp_oth_dbg_calib_open">
-		<text>Calibrate Sticks and Triggers</text>
-	</string>
-	<string id="ui_gp_oth_dbg_calib_open_desc">
-		<text>Step-by-step center, deadzone, and trigger range calibration for controllers with stick drift.</text>
+		<text>Opens a live controller diagram highlighting pressed buttons, triggers, D-pad, and sticks in white. Hold B to exit.</text>
 	</string>
 	<string id="ui_gp_oth_dbg_calib_reset">
 		<text>Reset Calibration</text>
 	</string>
 	<string id="ui_gp_oth_dbg_calib_reset_desc">
 		<text>Restores default stick and trigger calibration thresholds and saves them to the profile.</text>
-	</string>
-	<string id="ui_gp_oth_dbg_remap_open">
-		<text>Debug Remap Utility</text>
-	</string>
-	<string id="ui_gp_oth_dbg_remap_open_desc">
-		<text>Opens the low-level engine input remapping utility for troubleshooting non-standard controllers.</text>
 	</string>
 	<string id="ui_gp_oth_dbg_wizard_c">
 		<text>Custom Controller Wizard</text>
@@ -1052,23 +1058,11 @@
 	<string id="ui_gp_oth_inv_hl_blue">
 		<text>Deep Blue</text>
 	</string>
-	<string id="ui_gp_oth_ui_editor">
-		<text>UI Layout Editor</text>
-	</string>
-	<string id="ui_gp_oth_ui_editor_desc">
-		<text>Enables the debug UI element positioning panel inside the F10 overlay.</text>
-	</string>
 	<string id="ui_gp_oth_dbg_ui_reset">
 		<text>Reset UI Layout</text>
 	</string>
 	<string id="ui_gp_oth_dbg_ui_reset_desc">
 		<text>Backs up custom UI layout offsets and restores all interface elements to their default positions.</text>
-	</string>
-	<string id="ui_gp_oth_dbg_compat">
-		<text>Mod Compatibility Report</text>
-	</string>
-	<string id="ui_gp_oth_dbg_compat_desc">
-		<text>Displays detected G.A.M.M.A. weapon and UI mod integrations. Press A or Y to view the full status report.</text>
 	</string>
 	<string id="ui_gp_oth_reload_guard">
 		<text>Accidental reload protection</text>
@@ -1109,15 +1103,6 @@
 	<string id="ui_gp_oth_press_a_run">
 		<text>A - Run action</text>
 	</string>
-	<string id="ui_gp_oth_hint_short">
-		<text>Y - Detailed help. Changes take effect when you press Apply.</text>
-	</string>
-	<string id="ui_gp_oth_hint_short_rumble">
-		<text>X - Test vibration on this channel. Y - Detailed help.</text>
-	</string>
-	<string id="ui_gp_oth_f_test">
-		<text>Test</text>
-	</string>
 	<string id="ui_gp_oth_status_rumble_test">
 		<text>Vibration test started</text>
 	</string>
@@ -1140,7 +1125,7 @@
 		<text>A short tap on B tests the B button itself without closing the window</text>
 	</string>
 	<string id="ui_gp_btntest_exit_hold">
-		<text>Hold B (1 sec) to close</text>
+		<text>Hold B to close</text>
 	</string>
 	<string id="ui_gp_btntest_guide">
 		<text>Guide Button</text>
@@ -1169,12 +1154,6 @@
 		<text>Hold</text>
 	</string>
 	<!-- CURSOR1_END -->
-	<string id="ui_gp_act_WheelMaskClean">
-		<text>Wipe Mask (wheel shortcut)</text>
-	</string>
-	<string id="ui_gp_act_WheelLaser">
-		<text>Laser (wheel shortcut)</text>
-	</string>
 	<string id="ui_gp_oth_pda_reticle">
 		<text>PDA map marker</text>
 	</string>
@@ -1195,5 +1174,101 @@
 	</string>
 	<string id="ui_gp_oth_pda_reticle_size_desc">
 		<text>Size of the reticle in the centre of the PDA map. A bigger reticle notices and sticks to markers from further away.</text>
+	</string>
+	<string id="ui_gp_act_ExoPower">
+		<text>Exo ability</text>
+	</string>
+	<string id="ui_gp_act_DragObject">
+		<text>Drag body/box</text>
+	</string>
+	<string id="ui_gp_act_SwitchSight">
+		<text>Switch sight</text>
+	</string>
+	<string id="ui_gp_act_ScopeZoom">
+		<text>Scope zoom</text>
+	</string>
+	<string id="ui_gp_act_ScopeReticleNV">
+		<text>Reticle / Scope NV</text>
+	</string>
+	<string id="ui_gp_oth_smart_quick">
+		<text>Smart quick slot</text>
+	</string>
+	<string id="ui_gp_oth_smart_quick_desc">
+		<text>In Smart mode, tapping LB automatically picks a bandage for bleeding, a medkit for low health, or antirad for radiation, and falls back to your pinned consumable when healthy. In Manual mode, LB always uses your pinned consumable.</text>
+	</string>
+	<string id="ui_gp_oth_smart_quick_smart">
+		<text>Smart</text>
+	</string>
+	<string id="ui_gp_oth_smart_quick_manual">
+		<text>Manual</text>
+	</string>
+	<string id="ui_gp_oth_grp_context">
+		<text>Contextual Actions</text>
+	</string>
+	<string id="ui_gp_oth_ctx_smart_x">
+		<text>Smart X button</text>
+	</string>
+	<string id="ui_gp_oth_ctx_smart_x_desc">
+		<text>On: X highlights or picks up loot when nothing needs reloading, or when looking down at a nearby item out of combat. In combat, X prioritizes reloading an empty weapon or clearing a jam. Off: classic X behavior.</text>
+	</string>
+	<string id="ui_gp_oth_ctx_partial_reload">
+		<text>Partial magazine reload on X</text>
+	</string>
+	<string id="ui_gp_oth_ctx_partial_reload_desc">
+		<text>On: tapping X tops up a partial magazine when there is no interaction. Off: X only reloads an empty weapon or clears a jam. LT + X always reloads on demand.</text>
+	</string>
+	<string id="ui_gp_oth_ctx_auto_reload">
+		<text>Auto-reload on empty magazine</text>
+	</string>
+	<string id="ui_gp_oth_ctx_auto_reload_desc">
+		<text>On: an empty weapon reloads automatically as soon as it is ready and has spare ammo. Clear jams with X. Off: manual reload only.</text>
+	</string>
+	<string id="ui_gp_oth_ctx_action_queue">
+		<text>Action queue</text>
+	</string>
+	<string id="ui_gp_oth_ctx_action_queue_desc">
+		<text>On: remembers weapon switch taps, Y-menu picks, ammo checks, and fast reloads pressed during animations and runs them as soon as your hands are free. Off: actions pressed while hands are busy are not queued.</text>
+	</string>
+	<string id="ui_gp_compat_b2_toast">
+		<text>This game version is not recognized yet. Basic compatibility mode enabled — keyboard and mouse work normally.</text>
+	</string>
+	<string id="ui_gp_compat_partial_toast">
+		<text>Some gamepad features were simplified for this game version (%s). Other controls work normally.</text>
+	</string>
+	<string id="ui_gp_health_status_label">
+		<text>System health</text>
+	</string>
+	<string id="ui_gp_health_status_ok">
+		<text>All gamepad systems are running in full mode</text>
+	</string>
+	<string id="ui_gp_health_status_degraded">
+		<text>Compatibility mode (simplified: %s)</text>
+	</string>
+	<string id="ui_gp_health_status_b2">
+		<text>Basic compatibility mode (unrecognized game version)</text>
+	</string>
+	<string id="ui_gp_btn_collect_report">
+		<text>Collect error report</text>
+	</string>
+	<string id="ui_gp_btn_collect_report_help">
+		<text>Saves a detailed file with gamepad status and recent events so you can attach it to a bug report.</text>
+	</string>
+	<string id="ui_gp_oth_dbg_diag_trace">
+		<text>Detailed trace</text>
+	</string>
+	<string id="ui_gp_oth_dbg_diag_trace_desc">
+		<text>Records extended step-by-step history of controls, sticks, and neighboring mods to catch rare intermittent bugs. Stays enabled across game restarts until turned off and may use ~3-5% FPS.</text>
+	</string>
+	<string id="ui_gp_report_copied_msg">
+		<text>Report saved! Path copied to clipboard (Ctrl+V)</text>
+	</string>
+	<string id="ui_gp_report_saved_fallback_msg">
+		<text>Report saved to appdata\logs\gamepad_report_latest.txt</text>
+	</string>
+	<string id="ui_gp_report_help_copied">
+		<text>File path is already in your clipboard — press Ctrl+V in Discord or the file dialog:</text>
+	</string>
+	<string id="ui_gp_report_help_saved">
+		<text>Report saved (could not copy to clipboard):</text>
 	</string>
 </string_table>

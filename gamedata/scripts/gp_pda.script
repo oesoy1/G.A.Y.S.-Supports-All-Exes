@@ -20,7 +20,7 @@ _GP_FILE_MARKER = "GAYS_REL1_20261114"
 
 ENABLED = true
 HOLD_PAUSE = 300
-HOLD_FILL = 700
+HOLD_FILL = 400
 ARGB_FINE_STEP = 5
 ARGB_COARSE_STEP = 25
 IND_RS_STEP_MS = 120
@@ -30,15 +30,25 @@ DESC_TOP_PAUSE_MS = 2500 -- FIX-LIVE2 10a: wait 2.5 s before scrolling
 DESC_BOT_PAUSE_MS = 2000
 SCROLL_MARGIN = 2
 
-STRIP_CX = 520
+STRIP_CX = 512
 STRIP_Y1 = 728
 STRIP_Y2 = 756
 STRIP_ICON_H = 18
 STRIP_GAP_H = 5
 STRIP_SPACE_H = 2
-STRIP_STEP_PX = 41
+STRIP_STEP_PX = 36
 STRIP_PAD_X_H = 14
+STRIP_MAX_SLOTS = 8
 SHOULDER_K = 1.22
+
+MAP_FILTER_PRESETS = {
+    { mask = 0x1, key = "flt_stashes" },
+    { mask = 0x2, key = "flt_areas" },
+    { mask = 0x4, key = "flt_tasks" },
+    { mask = 0x8, key = "flt_places" },
+    { mask = 0x0, key = "flt_none" },
+    { mask = 0xF, key = "flt_all" },
+}
 
 TAB_ORDER = {
     "eptTasks",
@@ -51,12 +61,38 @@ TAB_ORDER = {
     "eptLogs",
 }
 
-local MAP_EYE_X = 510
-local MAP_EYE_Y = 385
+local CFG = {
+    UI_W = 1024,
+    UI_H = 768,
+    HOLD_PAUSE = HOLD_PAUSE,
+    HOLD_FILL = HOLD_FILL,
+    ARGB_FINE_STEP = ARGB_FINE_STEP,
+    ARGB_COARSE_STEP = ARGB_COARSE_STEP,
+    IND_RS_STEP_MS = IND_RS_STEP_MS,
+    LIST_SCROLL_SPEED = LIST_SCROLL_SPEED,
+    DESC_AUTO_SPEED = DESC_AUTO_SPEED,
+    DESC_TOP_PAUSE_MS = DESC_TOP_PAUSE_MS,
+    DESC_BOT_PAUSE_MS = DESC_BOT_PAUSE_MS,
+    SCROLL_MARGIN = SCROLL_MARGIN,
+    STRIP_CX = STRIP_CX,
+    STRIP_Y1 = STRIP_Y1,
+    STRIP_Y2 = STRIP_Y2,
+    STRIP_ICON_H = STRIP_ICON_H,
+    STRIP_GAP_H = STRIP_GAP_H,
+    STRIP_SPACE_H = STRIP_SPACE_H,
+    STRIP_STEP_PX = STRIP_STEP_PX,
+    STRIP_PAD_X_H = STRIP_PAD_X_H,
+    STRIP_MAX_SLOTS = STRIP_MAX_SLOTS,
+    SHOULDER_K = SHOULDER_K,
+    MAP_EYE_X = 510,
+    MAP_EYE_Y = 385,
+    MAP_DBL_A_MS = 350,
+    ARGB_ORDER = { "a", "r", "g", "b" },
+}
 
-local RADIO_BUTTONS = {
-    { key = "ch1",     btn = "btn_radio_ch", idx = 1, cb = "On_Radio_Channel" },
-    { key = "ch2",     btn = "btn_radio_ch", idx = 2, cb = "On_Radio_Channel" },
+CFG.RADIO_BUTTONS = {
+    { key = "ch1",     btn = "btn_radio_ch", idx = 1, cb = "On_Radio_Channel_1" },
+    { key = "ch2",     btn = "btn_radio_ch", idx = 2, cb = "On_Radio_Channel_2" },
     { key = "rvdn",    btn = "btn_radio_v_down",      cb = "On_Radio_Volume_Down" },
     { key = "rvup",    btn = "btn_radio_v_up",        cb = "On_Radio_Volume_Up" },
     { key = "rstop",   btn = "btn_radio_stop",        cb = "On_Radio_Stop" },
@@ -64,15 +100,15 @@ local RADIO_BUTTONS = {
     { key = "pplist",  btn = "btn_plyr_playlist",     cb = "On_Player_Playlist" },
     { key = "ploop",   btn = "btn_plyr_loop",         cb = "On_Player_Loop" },
     { key = "pshuf",   btn = "btn_plyr_shuffle",      cb = "On_Player_Shuffle" },
-    { key = "pvdn",    btn = "btn_plyr_v_down",       cb = "On_Player_Volume_Down" },
-    { key = "pvup",    btn = "btn_plyr_v_up",         cb = "On_Player_Volume_Up" },
-    { key = "pprev",   btn = "btn_plyr_prev",         cb = "On_Player_Previous" },
+    { key = "pvdn",    btn = "btn_plyr_v_down",       cb = "On_Player_Vol_Down" },
+    { key = "pvup",    btn = "btn_plyr_v_up",         cb = "On_Player_Vol_Up" },
+    { key = "pprev",   btn = "btn_plyr_prev",         cb = "On_Player_Prev" },
     { key = "pstop",   btn = "btn_plyr_stop",         cb = "On_Player_Stop" },
     { key = "pstart",  btn = "btn_plyr_start",        cb = "On_Player_Start" },
     { key = "pnext",   btn = "btn_plyr_next",         cb = "On_Player_Next" },
 }
 
-local FALLBACK_TEX = {
+CFG.FALLBACK_TEX = {
     A = "ui_gp_xbox_south",
     B = "ui_gp_xbox_east",
     X = "ui_gp_xbox_west",
@@ -81,14 +117,41 @@ local FALLBACK_TEX = {
     RT = "ui_gp_xbox_rtrigger",
     LB = "ui_gp_xbox_lshoulder",
     RB = "ui_gp_xbox_rshoulder",
+    L3 = "ui_gp_xbox_lstick",
+    LS = "ui_gp_xbox_ls",
     View = "ui_gp_xbox_view_round",
 }
 
-local SHOULDER = { LB = true, RB = true, LT = true, RT = true }
+CFG.SHOULDER = { LB = true, RB = true, LT = true, RT = true, L3 = true }
 
-local LABELS_RU = {
+CFG.LABELS_RU = {
     tabs = "Вкладки",
-    tasks_legend = "Задания / Легенда",
+    tasks = "Задания",
+    tasks_legend = "Задания",
+    center = "На себя",
+    menu = "Меню",
+    menu_route = "Меню / (удерж.) Маршрут",
+    filters = "Фильтры",
+    hide_desc = "Скрыть описание",
+    show_desc = "Показать описание",
+    flt_all = "Всё включено",
+    flt_tasks = "Только задания",
+    flt_stashes = "Только тайники",
+    flt_areas = "Локации",
+    flt_places = "Важные места и NPC",
+    flt_none = "Пустая карта",
+    logs_view_filters = "Новости / (удерж.) Диалоги",
+    logs_date = "Дата",
+    flt_short_tasks = "Задания",
+    flt_short_stashes = "Тайники",
+    flt_short_places = "Важные",
+    flt_short_none = "Пусто",
+    paw_missing = "Мод меток PAW не установлен",
+    wp_set = "Маршрут установлен",
+    wp_moved = "Маршрут перенесён",
+    wp_removed = "Маршрут снят",
+    skills = "Навыки",
+    warfare_map = "Карта",
     select = "Выбрать",
     toggle = "Переключить",
     open = "Открыть",
@@ -99,11 +162,42 @@ local LABELS_RU = {
     known_refresh = "Известные / Обновл.",
     img_msg = "Картинки / Сообщ.",
     press = "Нажать",
+    radio_play_stop = "Старт / Стоп",
+    radio_ch_playlist = "Канал / Плейлист",
+    task_pick_mark = "Выбрать / Метка",
+    task_show_desc = "Показать описание",
+    task_hide_desc = "Скрыть описание",
+    close = "Закрыть",
 }
 
-local LABELS_EN = {
+CFG.LABELS_EN = {
     tabs = "Tabs",
-    tasks_legend = "Tasks / Legend",
+    tasks = "Tasks",
+    tasks_legend = "Tasks",
+    center = "Center",
+    menu = "Menu",
+    menu_route = "Menu / (hold) Route",
+    filters = "Filters",
+    hide_desc = "Hide info",
+    show_desc = "Show info",
+    flt_all = "All shown",
+    flt_tasks = "Tasks only",
+    flt_stashes = "Stashes only",
+    flt_areas = "Areas",
+    flt_places = "Key places & NPCs",
+    flt_none = "Empty map",
+    logs_view_filters = "News / (hold) Dialogs",
+    logs_date = "Date",
+    flt_short_tasks = "Tasks",
+    flt_short_stashes = "Stashes",
+    flt_short_places = "Key",
+    flt_short_none = "Empty",
+    paw_missing = "PAW waypoints mod not installed",
+    wp_set = "Route set",
+    wp_moved = "Route moved",
+    wp_removed = "Route removed",
+    skills = "Skills",
+    warfare_map = "Map",
     select = "Select",
     toggle = "Toggle",
     open = "Open",
@@ -114,12 +208,28 @@ local LABELS_EN = {
     known_refresh = "Known / Refresh",
     img_msg = "Images / Msg",
     press = "Press",
+    radio_play_stop = "Play / Stop",
+    radio_ch_playlist = "Channel / Playlist",
+    task_pick_mark = "Select / Marker",
+    task_show_desc = "Show info",
+    task_hide_desc = "Hide info",
+    close = "Close",
 }
 
-local XML_INIT = nil
-local hud_wnd = nil
-local last_action = "none"
-local last_paw_action = "none"
+local RT = {
+    XML_INIT = nil,
+    hud_wnd = nil,
+    last_action = "none",
+    last_paw_action = "none",
+    paw_badge_holders = setmetatable({}, { __mode = "k" }),
+    static_tex_cache = setmetatable({}, { __mode = "k" }),
+    strip_by_hud = setmetatable({}, { __mode = "k" }),
+    paw_upval_idx = setmetatable({}, { __mode = "k" }),
+    pda_2d_strip_data = nil,
+    pda_2d_strip_host = nil,
+    pda_2d_strip_parent = nil,
+}
+local HLP = {}
 
 state = {
     tab = nil,
@@ -131,8 +241,11 @@ state = {
     tb_cat_name = nil,
     contact_key = nil,
     map_filters_mode = false,
-    saved_eye_x = MAP_EYE_X,
-    saved_eye_y = MAP_EYE_Y,
+    map_hint_hidden = false,
+    map_filter_preset = 6,
+    map_filter_mask = 0xF,
+    saved_eye_x = CFG.MAP_EYE_X,
+    saved_eye_y = CFG.MAP_EYE_Y,
     filter_idx = 1,
     paw_kind = nil,
     paw_focus = {},
@@ -141,6 +254,7 @@ state = {
     radio_last_mode = "radio",
     radio_ch = 1,
     map_menu = { prop_box = nil, id = nil, level_name = nil, hover_text = "", hover_rect = nil },
+    hover_spot = nil,
     queue = {},
     sv_acc = {},
     ret = nil,
@@ -148,8 +262,11 @@ state = {
     last_tick = nil,
     last_hud_tick = -1,
     view_icon_rect = nil,
-    hints_synced = nil,
-    fallback_desc_hidden = false,
+    x_icon_rect = nil,
+
+    task_desc_hidden = false,
+    last_map_a_ms = 0,
+    last_task_pick_ms = 0,
     wrapped_set_subdialog = nil,
     wrapped_paw_menu = nil,
     callbacks_registered = false,
@@ -161,25 +278,113 @@ state = {
 -- Базовые помощники
 -- ---------------------------------------------------------------------------
 
-local function gget(name)
+function HLP.gget(name)
     return _G and rawget(_G, name) or nil
 end
 
-local function is_russian()
+function HLP.is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+function HLP.valid_obj_id(id)
+    local num_id = tonumber(id)
+    if not HLP.is_finite_num(num_id) or num_id < 0 or num_id >= 65535 or math.floor(num_id) ~= num_id then
+        return nil
+    end
+    return num_id
+end
+
+function HLP.safe_vec2(x, y)
+    if not (HLP.is_finite_num(x) and HLP.is_finite_num(y)) then return nil end
+    if vector2 == nil then return nil end
+    return vector2():set(x, y)
+end
+
+function HLP.safe_vec3(x, y, z)
+    if not (HLP.is_finite_num(x) and HLP.is_finite_num(y) and HLP.is_finite_num(z)) then return nil end
+    local vec_fn = HLP.gget("vector")
+    if vec_fn == nil then return nil end
+    return vec_fn():set(x, y, z)
+end
+
+function HLP.safe_frect(x1, y1, x2, y2)
+    if not (HLP.is_finite_num(x1) and HLP.is_finite_num(y1) and HLP.is_finite_num(x2) and HLP.is_finite_num(y2)) then return nil end
+    if Frect == nil then return nil end
+    return Frect():set(x1, y1, x2, y2)
+end
+
+function bridge_has_cap(name)
+    local ub = rawget(_G, "gp_universal_bridge") or HLP.gget("gp_universal_bridge")
+    if type(ub) == "table" and type(ub.has_cap) == "function" then
+        local ok, v = pcall(ub.has_cap, name)
+        if ok then return v == true end
+    end
+    return true
+end
+HLP.bridge_has_cap = bridge_has_cap
+
+function resolve_map_eye(w)
+    local target = w
+    if not target and type(pda_wnd) == "function" then
+        target = pda_wnd()
+    end
+    if target and type(target.GetWndPos) == "function" then
+        local ok_p, pos = pcall(target.GetWndPos, target)
+        local ww, wh
+        if type(target.GetWidth) == "function" and type(target.GetHeight) == "function" then
+            local ok_w, wv = pcall(target.GetWidth, target)
+            local ok_h, hv = pcall(target.GetHeight, target)
+            if ok_w and ok_h then ww, wh = tonumber(wv), tonumber(hv) end
+        elseif type(target.GetWndSize) == "function" then
+            local ok_s, sz = pcall(target.GetWndSize, target)
+            if ok_s and sz then ww, wh = tonumber(sz.x), tonumber(sz.y) end
+        end
+        if ok_p and pos and ww and wh and ww > 100 and wh > 100 then
+            local px = tonumber(pos.x) or 0
+            local py = tonumber(pos.y) or 0
+            return math.floor(px + ww * 0.5 + 0.5), math.floor(py + wh * 0.5 + 0.5)
+        end
+    end
+    return CFG.MAP_EYE_X, CFG.MAP_EYE_Y
+end
+HLP.resolve_map_eye = resolve_map_eye
+function is_russian() return HLP.is_russian() end
+
+function HLP.is_russian()
+    if ui_options then
+        local loc
+        if type(ui_options.curr_localization) == "function" then
+            local ok, v = pcall(ui_options.curr_localization)
+            if ok then loc = v end
+        elseif type(ui_options.curr_localization) == "string" then
+            loc = ui_options.curr_localization
+        end
+        if type(loc) == "string" and loc ~= "" then
+            loc = loc:lower()
+            return loc == "rus" or loc == "ukr"
+        end
+    end
     local s = game and game.translate_string and game.translate_string("ui_total_weight") or ""
     return type(s) == "string" and s:find("[\192-\255]") ~= nil
 end
 
-local function L(key)
+local function L(key, st_id)
+    if type(st_id) == "string" and st_id ~= "" and game and game.translate_string then
+        local ok, s = pcall(game.translate_string, st_id)
+        local w_ok, w_s = pcall(game.translate_string, "ui_total_weight")
+        if ok and type(s) == "string" and s ~= "" and s ~= st_id and (not w_ok or s ~= w_s) then
+            return s
+        end
+    end
     local id = "ui_gp_pda_lbl_" .. tostring(key or "")
-    if LABELS_EN[key] and game and game.translate_string then
+    if CFG.LABELS_EN[key] and game and game.translate_string then
         local ok, s = pcall(game.translate_string, id)
         local w_ok, w_s = pcall(game.translate_string, "ui_total_weight")
         if ok and type(s) == "string" and s ~= "" and s ~= id and (not w_ok or s ~= w_s) then
             return s
         end
     end
-    local t = is_russian() and LABELS_RU or LABELS_EN
+    local t = HLP.is_russian() and CFG.LABELS_RU or CFG.LABELS_EN
     return t[key] or key
 end
 
@@ -198,7 +403,7 @@ local function now_ms()
     return 0
 end
 
-local function screen_wh()
+function HLP.screen_wh()
     if device then
         local ok_d, d = pcall(device)
         if ok_d and d then
@@ -209,7 +414,7 @@ local function screen_wh()
 end
 
 local function is_gamepad()
-    local b = gget("gp_bridge")
+    local b = HLP.gget("gp_bridge")
     if type(b) == "table" and type(b.is_gamepad_active) == "function" then
         local ok, res = pcall(b.is_gamepad_active)
         return ok and res == true
@@ -246,20 +451,20 @@ local function abs_rect(w)
     return nil
 end
 
-local function rect_center(r)
+function HLP.rect_center(r)
     return (r.x1 + r.x2) * 0.5, (r.y1 + r.y2) * 0.5
 end
 
-local function rect_contains(r, x, y)
+function HLP.rect_contains(r, x, y)
     return r ~= nil and x >= r.x1 and x <= r.x2 and y >= r.y1 and y <= r.y2
 end
 
-local function inside_rect(r, v)
+function HLP.inside_rect(r, v)
     if not v then return true end
     return r.y1 >= v.y1 - 1 and r.y2 <= v.y2 + 1 and r.x1 >= v.x1 - 1 and r.x2 <= v.x2 + 1
 end
 
-local function cursor_xy()
+function HLP.cursor_xy()
     if GetCursorPosition then
         local ok, p = pcall(GetCursorPosition)
         if ok and p then return tonumber(p.x) or 0, tonumber(p.y) or 0 end
@@ -267,29 +472,139 @@ local function cursor_xy()
     return 0, 0
 end
 
-local function move_cursor(x, y)
-    if SetCursorPosition and vector2 then
-        pcall(function() SetCursorPosition(vector2():set(x, y)) end)
+function HLP.move_cursor(x, y)
+    if SetCursorPosition then
+        local v = HLP.safe_vec2(x, y)
+        if v then pcall(SetCursorPosition, v) end
     end
 end
 
-local function rw_mod()
-    local m = gget("gp_inv_rework")
+function HLP.rw_mod()
+    local m = HLP.gget("gp_inv_rework")
     return type(m) == "table" and m or nil
 end
 
 local function deny()
     state.denies = state.denies + 1
-    local m = rw_mod()
+    local m = HLP.rw_mod()
     if m and type(m.deny) == "function" then pcall(m.deny) end
     return "used"
 end
 
-local function no_hit(x, y)
+local function show_pda_toast(msg, ttl_ms)
+    if type(msg) ~= "string" or msg == "" then return end
+    local ms = tonumber(ttl_ms) or 2000
+    local tm = HLP.gget("gp_toasts")
+    if type(tm) == "table" and type(tm.push_toast) == "function" then
+        pcall(tm.push_toast, msg, "pda", ms)
+        return
+    end
+    local am = HLP.gget("actor_menu")
+    if type(am) == "table" and type(am.set_msg) == "function" then
+        pcall(am.set_msg, 1, msg, math.max(1, math.floor(ms / 1000 + 0.5)))
+    end
+end
+
+local function is_mouse_mode_active()
+    if _G.game and type(_G.game.gamepad_is_mouse_mode) == "function" then
+        local ok, v = pcall(_G.game.gamepad_is_mouse_mode)
+        if ok and type(v) == "boolean" then return v end
+    end
+    local cur = HLP.gget("gp_cursor")
+    if type(cur) == "table" and type(cur.is_mouse_mode_active) == "function" then
+        local ok, v = pcall(cur.is_mouse_mode_active)
+        if ok and v == true then return true end
+    end
+    local ub = HLP.gget("gp_universal_bridge")
+    if type(ub) == "table" and type(ub.is_mouse_mode) == "function" then
+        local ok, v = pcall(ub.is_mouse_mode)
+        if ok and v == true then return true end
+    end
+    return false
+end
+
+local function is_3d_pda_enabled()
+    local gcc = HLP.gget("get_console_cmd")
+    if type(gcc) == "function" then
+        local ok, v = pcall(gcc, 1, "g_3d_pda")
+        if ok and type(v) == "boolean" then return v end
+    end
+    local db_m = HLP.gget("db")
+    local act = type(db_m) == "table" and db_m.actor or nil
+    if act and type(act.active_slot) == "function" then
+        local ok_s, sl = pcall(act.active_slot, act)
+        if ok_s and sl == 8 then return true end
+    end
+    return false
+end
+
+function HLP.split_csv(str)
+    local out = {}
+    if type(str) ~= "string" or str == "" then return out end
+    for item in str:gmatch("[^,%s]+") do
+        out[#out + 1] = item
+    end
+    return out
+end
+
+local function resolve_pda_profile(w)
+    local fp = HLP.gget("gp_ui_fingerprint")
+    if type(fp) == "table" and type(fp.resolve_screen_profile) == "function" then
+        local ok_p, prof = pcall(fp.resolve_screen_profile, "pda", w)
+        if ok_p and type(prof) == "table" and type(prof.spec) == "table" then
+            return prof.spec
+        end
+    end
+    return nil
+end
+
+local function is_paw_available()
+    local paw = HLP.gget("tasks_placeable_waypoints")
+    if type(paw) ~= "table" or type(paw.do_paw_action) ~= "function" then
+        return false
+    end
+    if paw.paw_enabled == false then
+        return false
+    end
+    return true
+end
+
+local function is_paw_allowed(w)
+    return is_paw_available()
+end
+
+local function haruka_skills_available()
+    local m = HLP.gget("ui_haru_skills")
+    return type(m) == "table" and type(m.start) == "function"
+end
+
+local function is_haruka_skills_open()
+    local m = HLP.gget("ui_haru_skills")
+    local g = type(m) == "table" and m.GUI or nil
+    if g and shown(g) then return true end
+    local st = HLP.gget("_UI_stack")
+    if type(st) == "table" and #st > 0 and st[#st] == "UIHarukaSkills" then
+        return true
+    end
+    return false
+end
+
+local function is_warfare_ui(ui)
+    if not ui then return false end
+    if type(ui.btn_map) == "function" or ui.progress_dominance ~= nil then
+        return true
+    end
+    if HLP.gget("WARFARE") == true and ui.scroll ~= nil and ui.contact_info == nil then
+        return true
+    end
+    return false
+end
+
+function HLP.no_hit(x, y)
     return string.format("hit:1;cx=%.1f;cy=%.1f;w=0;h=0;kind=none", tonumber(x) or 0, tonumber(y) or 0)
 end
 
-local function stay(x, y)
+function HLP.stay(x, y)
     return string.format("snap:1;cx=%.1f;cy=%.1f;kind=none", tonumber(x) or 0, tonumber(y) or 0)
 end
 
@@ -313,13 +628,13 @@ local function drain_queue()
     end
 end
 
-local function safe_size(list_wnd)
+function HLP.safe_size(list_wnd)
     if not list_wnd or type(list_wnd.GetSize) ~= "function" then return 0 end
     local ok, sz = pcall(list_wnd.GetSize, list_wnd)
     return ok and tonumber(sz) or 0
 end
 
-local function safe_item(list_wnd, idx)
+function HLP.safe_item(list_wnd, idx)
     if not list_wnd or type(list_wnd.GetItemByIndex) ~= "function" then return nil end
     local ok, itm = pcall(list_wnd.GetItemByIndex, list_wnd, idx)
     return ok and itm or nil
@@ -337,7 +652,7 @@ local function reset_scrollview(sv, key)
 end
 
 local function is_pda_charged_ok()
-    local idm = gget("item_device")
+    local idm = HLP.gget("item_device")
     if type(idm) == "table" and type(idm.is_pda_charged) == "function" then
         local ok, res = pcall(idm.is_pda_charged, true)
         if ok and res == false then return false end
@@ -350,6 +665,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local function pda_map(cmd)
+    if not bridge_has_cap("pda_native") then return "" end
     if type(game) == "table" and type(game.gamepad_pda_map) == "function" then
         local ok, res = pcall(game.gamepad_pda_map, tostring(cmd or ""))
         if ok and type(res) == "string" then return res end
@@ -358,6 +674,7 @@ local function pda_map(cmd)
 end
 
 local function pda_cpp_targets()
+    if not bridge_has_cap("pda_native") then return "" end
     if type(game) == "table" and type(game.gamepad_pda_targets) == "function" then
         local ok, res = pcall(game.gamepad_pda_targets)
         if ok and type(res) == "string" then return res end
@@ -365,14 +682,6 @@ local function pda_cpp_targets()
     return ""
 end
 
-local function set_cpp_hints_hidden(hidden)
-    local flag = (hidden == true)
-    if state.hints_synced == flag then return end
-    if type(game) == "table" and type(game.gamepad_set_pda_hints_hidden) == "function" then
-        pcall(game.gamepad_set_pda_hints_hidden, flag)
-    end
-    state.hints_synced = flag
-end
 
 local function map_overlay()
     return pda_map("overlay")
@@ -382,30 +691,88 @@ end
 -- PAW модальные окна создания/настройки меток и боковой панели значков (G16 + W5-PDA)
 -- ---------------------------------------------------------------------------
 
+local function find_paw_upvalue(fn, target_name)
+    if type(fn) ~= "function" then return nil end
+    local dbg = HLP.gget("debug")
+    local gu = (type(dbg) == "table") and dbg.getupvalue or nil
+    if type(gu) ~= "function" then return nil end
+    local cached = RT.paw_upval_idx[fn]
+    if cached == false then
+        return nil
+    elseif type(cached) == "number" then
+        local ok, name, val = pcall(gu, fn, cached)
+        if ok and name == target_name then
+            return val
+        end
+    end
+    for i = 1, 64 do
+        local ok, name, val = pcall(gu, fn, i)
+        if not ok or not name then break end
+        if name == target_name then
+            RT.paw_upval_idx[fn] = i
+            return val
+        end
+    end
+    RT.paw_upval_idx[fn] = false
+    return nil
+end
+
+local function read_paw_sidebar_state(paw, pin_dlg, ind)
+    if type(paw) ~= "table" then return nil end
+    if type(paw.psw_sidebar_state) == "boolean" then
+        return paw.psw_sidebar_state
+    end
+    if pin_dlg ~= nil then
+        local v = find_paw_upvalue(pin_dlg.ToggleSidebar, "psw_sidebar_state")
+        if type(v) == "boolean" then return v end
+    end
+    if ind ~= nil then
+        local v = find_paw_upvalue(ind.Update, "psw_sidebar_state")
+        if type(v) == "boolean" then return v end
+    end
+    if type(paw.widget_active) == "boolean" then
+        return paw.widget_active
+    end
+    return nil
+end
+
 function get_open_paw_sidebar()
-    local paw = gget("tasks_placeable_waypoints")
+    local paw = HLP.gget("tasks_placeable_waypoints")
     if type(paw) ~= "table" then return nil end
     local ind = paw.GUI_PinInd
     if not ind then return nil end
+    local pin_dlg = paw.GUI_PinOpts
+    local pin_open = false
+    if pin_dlg ~= nil then
+        pin_open = shown(pin_dlg)
+        if not pin_open then
+            return nil
+        end
+    end
+    local sb_state = read_paw_sidebar_state(paw, pin_dlg, ind)
+    if sb_state == false then
+        return nil
+    end
     local has_grid = (type(ind.icons) == "table" and #ind.icons > 0)
         or (type(ind.grid_cells) == "table" and #ind.grid_cells > 0)
         or (type(ind.cells) == "table" and #ind.cells > 0)
-    local is_sidebar_ctx = (paw.GUI_PinOpts and shown(paw.GUI_PinOpts))
+    local is_sidebar_ctx = pin_open
         or (ind.settings_mode == true)
         or (ind.theme == "pin_sidebar")
         or (type(ind.theme) == "table" and ind.theme.name == "pin_sidebar")
         or has_grid
     if not is_sidebar_ctx then return nil end
     if ind.dialog ~= nil then
-        if not shown(ind.dialog) then return nil end
-        return ind
+        if shown(ind.dialog) then return ind end
+        if pin_open and sb_state == true then return ind end
+        return nil
     end
     if shown(ind) then return ind end
     return nil
 end
 
 function get_open_paw_modal()
-    local paw = gget("tasks_placeable_waypoints")
+    local paw = HLP.gget("tasks_placeable_waypoints")
     if type(paw) ~= "table" then return nil, nil end
     if paw.GUI_WP and shown(paw.GUI_WP) then
         return paw.GUI_WP, "wp"
@@ -428,7 +795,7 @@ end
 function close_paw_sidebar()
     local ind = get_open_paw_sidebar()
     if not ind then return false end
-    local paw = gget("tasks_placeable_waypoints")
+    local paw = HLP.gget("tasks_placeable_waypoints")
     local pin_dlg = paw and paw.GUI_PinOpts
     if pin_dlg and shown(pin_dlg) and type(pin_dlg.ToggleSidebar) == "function" then
         pcall(pin_dlg.ToggleSidebar, pin_dlg)
@@ -441,14 +808,14 @@ function close_paw_sidebar()
     elseif type(ind.Show) == "function" and not (paw and paw.GUI_PinOpts and shown(paw.GUI_PinOpts) and ind.dialog ~= nil) then
         pcall(ind.Show, ind, false)
     end
-    last_paw_action = "close_paw_sidebar"
-    last_action = last_paw_action
+    RT.last_paw_action = "close_paw_sidebar"
+    RT.last_action = RT.last_paw_action
     return true
 end
 
 function close_paw_modal_if_open()
     if get_open_paw_sidebar() then
-        local paw = gget("tasks_placeable_waypoints")
+        local paw = HLP.gget("tasks_placeable_waypoints")
         if paw and paw.GUI_PinOpts and shown(paw.GUI_PinOpts) then
             close_paw_sidebar()
         else
@@ -467,8 +834,8 @@ function close_paw_modal_if_open()
         if ok then closed = true end
     end
     if closed then
-        last_paw_action = "close_paw_modal_" .. tostring(kind)
-        last_action = last_paw_action
+        RT.last_paw_action = "close_paw_modal_" .. tostring(kind)
+        RT.last_action = RT.last_paw_action
     end
     return closed
 end
@@ -486,7 +853,7 @@ end
 function collect_paw_ind_targets(ind)
     ind = ind or get_open_paw_sidebar()
     if not ind then return {} end
-    local paw = gget("tasks_placeable_waypoints")
+    local paw = HLP.gget("tasks_placeable_waypoints")
     local pin_base = paw and paw.GUI_PinOpts and abs_rect(paw.GUI_PinOpts.dialog) or { x1 = 392, y1 = 200, x2 = 632, y2 = 500 }
     local base = abs_rect(ind.dialog)
     if base and ind.dialog and type(ind.dialog.GetAbsoluteRect) ~= "function" then
@@ -504,7 +871,7 @@ function collect_paw_ind_targets(ind)
             local cell = grid[i]
             local r = paw_ctrl_rect(cell, base)
             if r then
-                local cx, cy = rect_center(r)
+                local cx, cy = HLP.rect_center(r)
                 out[#out + 1] = {
                     id = "paw_ind_cell_" .. i,
                     field = "ind_grid",
@@ -523,10 +890,15 @@ function collect_paw_ind_targets(ind)
         if #out > 0 then return out end
     end
 
-    local single_ctrl = ind.box_curr or ind.curr or ind.btn_apply or ind.dialog
-    local sr = paw_ctrl_rect(single_ctrl, (single_ctrl == ind.dialog) and nil or base) or base
+    local single_ctrl = ind.box_curr or ind.curr or ind.btn_apply
+    local single_base = base
+    if not single_ctrl or rawequal(single_ctrl, ind.dialog) then
+        single_ctrl = ind.dialog
+        single_base = nil
+    end
+    local sr = paw_ctrl_rect(single_ctrl, single_base) or base
     if sr then
-        local cx, cy = rect_center(sr)
+        local cx, cy = HLP.rect_center(sr)
         out[#out + 1] = {
             id = "paw_ind_curr",
             field = "ind_single",
@@ -545,19 +917,23 @@ end
 function collect_paw_modal_targets(dlg, kind)
     if not dlg then
         local ind = get_open_paw_sidebar()
-        if ind then return collect_paw_ind_targets(ind) end
+        if ind then
+            local ilist = collect_paw_ind_targets(ind)
+            return type(ilist) == "table" and ilist or {}
+        end
         dlg, kind = get_open_paw_modal()
     end
     if not dlg then return {} end
     if kind == "ind" then
-        return collect_paw_ind_targets(dlg)
+        local ilist = collect_paw_ind_targets(dlg)
+        return type(ilist) == "table" and ilist or {}
     end
     local base = abs_rect(dlg.dialog) or { x1 = 352, y1 = 229, x2 = 672, y2 = 539 }
     local out = {}
     local function push_ctrl(ctrl, tag, extra_kind, ch_key)
         local r = paw_ctrl_rect(ctrl, base)
         if not r then return end
-        local cx, cy = rect_center(r)
+        local cx, cy = HLP.rect_center(r)
         local tag_s = tostring(tag or "paw")
         out[#out + 1] = {
             id = tag_s,
@@ -580,8 +956,6 @@ function collect_paw_modal_targets(dlg, kind)
             { dlg.check_wpactive, "paw_wp_active", "check" },
             { dlg.check_wphud, "paw_wp_hud", "check" },
             { dlg.btn_wpreset, "paw_wp_reset", "button" },
-            { dlg.btn_ok, "paw_wp_ok", "button" },
-            { dlg.btn_cancel, "paw_wp_cancel", "button" },
         }
     else
         fields = {
@@ -593,8 +967,6 @@ function collect_paw_modal_targets(dlg, kind)
             { dlg.check_argb, "paw_pin_argb", "check" },
             { dlg.btn_sidebar, "paw_pin_sidebar", "button" },
             { dlg.btn_delete, "paw_pin_delete", "button" },
-            { dlg.btn_ok, "paw_pin_ok", "button" },
-            { dlg.btn_cancel, "paw_pin_cancel", "button" },
             { dlg.btn_sound, "paw_pin_sound", "button" },
         }
     end
@@ -613,7 +985,7 @@ function collect_paw_modal_targets(dlg, kind)
             local af = argb_fields[i]
             local r = paw_ctrl_rect(af[1], argb_base)
             if r then
-                local cx, cy = rect_center(r)
+                local cx, cy = HLP.rect_center(r)
                 out[#out + 1] = {
                     id = af[2],
                     field = "paw_argb",
@@ -637,9 +1009,45 @@ function on_map_menu_hover(txt, x1, y1, x2, y2)
     x1, y1, x2, y2 = tonumber(x1), tonumber(y1), tonumber(x2), tonumber(y2)
     if state.map_menu.hover_text ~= "" and x1 and y1 and x2 and y2 and (x2 - x1) > 1 and (y2 - y1) > 1 then
         state.map_menu.hover_rect = { x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+    elseif state.map_menu.hover_text ~= "" and state.map_menu.prop_box and type(state.map_menu.prop_box.GetItem) == "function" then
+        state.map_menu.hover_rect = abs_rect(state.map_menu.prop_box)
     else
         state.map_menu.hover_rect = nil
     end
+end
+
+function set_hover_spot(obj_id, x, y, z, lvid, gvid, level_name)
+    if type(obj_id) == "table" then
+        local t = obj_id
+        state.hover_spot = {
+            obj_id = tonumber(t.obj_id or t.id) or 65535,
+            x = tonumber(t.x) or (t.pos and tonumber(t.pos.x)) or 0,
+            y = tonumber(t.y) or (t.pos and tonumber(t.pos.y)) or 0,
+            z = tonumber(t.z) or (t.pos and tonumber(t.pos.z)) or 0,
+            lvid = tonumber(t.lvid or t.level_vid) or 4294967295,
+            gvid = tonumber(t.gvid or t.game_vid) or 4294967295,
+            level_name = tostring(t.level_name or t.level or ""),
+        }
+        return state.hover_spot
+    end
+    if obj_id == nil and x == nil and y == nil and z == nil and level_name == nil then
+        state.hover_spot = nil
+        return nil
+    end
+    state.hover_spot = {
+        obj_id = tonumber(obj_id) or 65535,
+        x = tonumber(x) or 0,
+        y = tonumber(y) or 0,
+        z = tonumber(z) or 0,
+        lvid = tonumber(lvid) or 4294967295,
+        gvid = tonumber(gvid) or 4294967295,
+        level_name = tostring(level_name or ""),
+    }
+    return state.hover_spot
+end
+
+function get_hover_spot()
+    return state.hover_spot
 end
 
 local function on_map_spot_menu_add_property(property_ui, id, level_name)
@@ -651,15 +1059,111 @@ local function on_map_spot_menu_add_property(property_ui, id, level_name)
 end
 
 function normalize_empty_map_right_click_table(x, y, z, lvid, gvid, level_name, cur_x, cur_y)
+    local hs = (x == nil and y == nil and z == nil) and state.hover_spot or nil
+    if hs then
+        x, y, z = hs.x, hs.y, hs.z
+        if lvid == nil then lvid = hs.lvid end
+        if gvid == nil then gvid = hs.gvid end
+        if level_name == nil or level_name == "" then level_name = hs.level_name end
+    end
+    local level_mod = HLP.gget("level")
+    local cur_lvl = ""
+    if level_mod and type(level_mod.name) == "function" then
+        local ok, lname = pcall(level_mod.name)
+        if ok and type(lname) == "string" then cur_lvl = lname end
+    end
     local lvl = tostring(level_name or "")
-    if lvl == "" then
-        local level_mod = gget("level")
-        if level_mod and type(level_mod.name) == "function" then
-            local ok, lname = pcall(level_mod.name)
-            if ok and type(lname) == "string" then lvl = lname end
+    if lvl == "" then lvl = cur_lvl end
+    local px, py, pz = tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0
+    local lv = tonumber(lvid)
+    local gv = tonumber(gvid)
+    local same_level = (lvl == "" or cur_lvl == "" or lvl == cur_lvl)
+    local dbm = HLP.gget("db")
+    local actor = (type(dbm) == "table") and dbm.actor or nil
+    local lv_missing = (not lv or lv <= 0 or lv >= 4294967295)
+    local gv_missing = (not gv or gv <= 0 or gv >= 65535)
+    local resolved_lv = nil
+    local resolved_gv = nil
+
+    if same_level and lv_missing and level_mod and type(level_mod.vertex_id) == "function" then
+        local ok_v3, v3 = pcall(HLP.safe_vec3, px, py, pz)
+        if ok_v3 and v3 ~= nil then
+            local ok_v, v = pcall(level_mod.vertex_id, v3)
+            if ok_v and tonumber(v) and tonumber(v) < 4294967295 then
+                resolved_lv = tonumber(v)
+            end
         end
     end
-    local px, py, pz = tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0
+
+    if ((not same_level) or (lv_missing and not resolved_lv)) and lvl ~= "" then
+        local gg_fn = HLP.gget("game_graph")
+        local al_fn = HLP.gget("alife")
+        if type(gg_fn) == "function" and type(al_fn) == "function" then
+            local ok_s, best_gv, best_lv, best_py = pcall(function()
+                local gg = gg_fn()
+                local sim = al_fn()
+                if not (gg and sim and type(gg.valid_vertex_id) == "function" and type(sim.level_name) == "function") then
+                    return nil, nil, nil
+                end
+                local b_gv, b_vtx, b_lp, b_d2 = nil, nil, nil, nil
+                for g = 0, 8192 do
+                    if not gg:valid_vertex_id(g) then break end
+                    local vtx = gg:vertex(g)
+                    local lid = vtx and type(vtx.level_id) == "function" and vtx:level_id() or nil
+                    if lid ~= nil and sim:level_name(lid) == lvl then
+                        local lp = (type(vtx.level_point) == "function") and vtx:level_point() or nil
+                        local d2 = nil
+                        if lp and lp.x ~= nil and lp.z ~= nil then
+                            local dx = (tonumber(lp.x) or 0) - px
+                            local dz = (tonumber(lp.z) or 0) - pz
+                            d2 = dx * dx + dz * dz
+                        end
+                        if b_gv == nil or (d2 ~= nil and (b_d2 == nil or d2 < b_d2)) then
+                            b_gv, b_vtx, b_lp, b_d2 = g, vtx, lp, d2
+                        end
+                    end
+                end
+                local out_lv = nil
+                if b_vtx and type(b_vtx.level_vertex_id) == "function" then
+                    local ok_blv, blv = pcall(b_vtx.level_vertex_id, b_vtx)
+                    if ok_blv and tonumber(blv) and tonumber(blv) < 4294967295 then
+                        out_lv = tonumber(blv)
+                    end
+                end
+                local out_py = (b_lp and tonumber(b_lp.y)) or nil
+                return b_gv, out_lv, out_py
+            end)
+            if ok_s and tonumber(best_gv) then
+                resolved_gv = tonumber(best_gv)
+                if tonumber(best_lv) then resolved_lv = tonumber(best_lv) end
+                if tonumber(best_py) then py = tonumber(best_py) end
+            end
+        end
+    end
+
+    if lv_missing then
+        if not resolved_lv and same_level and actor and type(actor.level_vertex_id) == "function" then
+            local ok_a, av = pcall(actor.level_vertex_id, actor)
+            if ok_a and tonumber(av) and tonumber(av) < 4294967295 then
+                resolved_lv = tonumber(av)
+            end
+        end
+        lv = resolved_lv or 0
+    elseif not same_level and resolved_lv then
+        lv = resolved_lv
+    end
+
+    if gv_missing then
+        if not resolved_gv and same_level and actor and type(actor.game_vertex_id) == "function" then
+            local ok_g, agv = pcall(actor.game_vertex_id, actor)
+            if ok_g and tonumber(agv) and tonumber(agv) < 65535 then
+                resolved_gv = tonumber(agv)
+            end
+        end
+        gv = resolved_gv or 0
+    elseif not same_level and resolved_gv then
+        gv = resolved_gv
+    end
     local cx, cy = tonumber(cur_x) or 512, tonumber(cur_y) or 384
     return {
         object_id  = 65535,
@@ -667,10 +1171,10 @@ function normalize_empty_map_right_click_table(x, y, z, lvid, gvid, level_name, 
         object     = nil,
         level_name = lvl,
         level      = lvl,
-        level_vid  = tonumber(lvid) or 0,
-        lvid       = tonumber(lvid) or 0,
-        game_vid   = tonumber(gvid) or 0,
-        gvid       = tonumber(gvid) or 0,
+        level_vid  = lv,
+        lvid       = lv,
+        game_vid   = gv,
+        gvid       = gv,
         pos        = { x = px, y = py, z = pz },
         position   = { x = px, y = py, z = pz },
         x          = px,
@@ -681,16 +1185,33 @@ function normalize_empty_map_right_click_table(x, y, z, lvid, gvid, level_name, 
     }
 end
 
+local function to_xray_vec3(pos, fx, fy, fz)
+    if type(pos) == "userdata" then
+        return pos
+    end
+    local px = tonumber((type(pos) == "table" and pos.x) or fx)
+    local py = tonumber((type(pos) == "table" and pos.y) or fy)
+    local pz = tonumber((type(pos) == "table" and pos.z) or fz)
+    if not HLP.is_finite_num(px) then px = 0 end
+    if not HLP.is_finite_num(py) then py = 0 end
+    if not HLP.is_finite_num(pz) then pz = 0 end
+    local ok_v, v = pcall(HLP.safe_vec3, px, py, pz)
+    if ok_v and v ~= nil then
+        return v
+    end
+    return { x = px, y = py, z = pz }
+end
+
 function on_map_context_menu_x(obj_id, x, y, z, lvid, gvid, level_name, property_ui, cur_x, cur_y)
     local raw_id = tonumber(obj_id)
     local id = (raw_id and raw_id > 0) and raw_id or 65535
-    local paw = gget("tasks_placeable_waypoints")
+    local paw = HLP.gget("tasks_placeable_waypoints")
     local prop_box = property_ui or (paw and paw.context_menu_ui)
 
     if id ~= 65535 then
         if paw and prop_box and type(paw.get_context_menu_options) == "function" then
             pcall(function() paw.get_context_menu_options(prop_box, id) end)
-            last_paw_action = "context_menu_obj:" .. tostring(id)
+            RT.last_paw_action = "context_menu_obj:" .. tostring(id)
             return true
         end
         return false
@@ -700,7 +1221,7 @@ function on_map_context_menu_x(obj_id, x, y, z, lvid, gvid, level_name, property
     local prev_temp_zone = paw and paw.last_temp_zone or nil
     local menu_opened = false
 
-    local rc_fn = gget("COnRightClickMap")
+    local rc_fn = HLP.gget("COnRightClickMap")
     if prop_box and type(rc_fn) == "function" then
         if pcall(function() rc_fn(prop_box, map_table) end) then
             menu_opened = true
@@ -719,7 +1240,7 @@ function on_map_context_menu_x(obj_id, x, y, z, lvid, gvid, level_name, property
         end
         if not paw_populated and type(paw.register_script_zone) == "function" then
             local ok_reg, se_obj = pcall(function()
-                return paw.register_script_zone(map_table.pos, map_table.lvid, map_table.gvid)
+                return paw.register_script_zone(to_xray_vec3(map_table.pos, map_table.x, map_table.y, map_table.z), map_table.lvid, map_table.gvid)
             end)
             if ok_reg and se_obj and se_obj.id then
                 paw.right_clicked = true
@@ -749,26 +1270,289 @@ function on_map_context_menu_x(obj_id, x, y, z, lvid, gvid, level_name, property
     end
 
     if not prop_box then
-        local level_mod = gget("level")
-        local dik = gget("DIK_keys")
+        local level_mod = HLP.gget("level")
+        local dik = HLP.gget("DIK_keys")
         local m2 = dik and (dik.MOUSE_2 or 338)
         if level_mod and m2 and type(level_mod.release_action) == "function" then
+            local ub = HLP.gget("gp_universal_bridge")
             if type(level_mod.press_action) == "function" then
-                pcall(function() level_mod.press_action(m2) end)
+                if type(ub) == "table" and type(ub.synth_press_action) == "function" then
+                    pcall(ub.synth_press_action, m2)
+                else
+                    pcall(level_mod.press_action, m2)
+                end
             end
-            pcall(function() level_mod.release_action(m2) end)
+            if type(ub) == "table" and type(ub.synth_release_action) == "function" then
+                pcall(ub.synth_release_action, m2)
+            else
+                pcall(level_mod.release_action, m2)
+            end
             menu_opened = true
         end
     end
 
     if not menu_opened then
-        last_paw_action = "context_menu_unavailable"
+        RT.last_paw_action = "context_menu_unavailable"
         return false
     end
 
-    last_paw_action = "context_menu_empty:" .. tostring(zone_id or 65535)
-    last_action = "map_context_menu_x:" .. tostring(map_table.cursor_x) .. tostring(":") .. tostring(map_table.cursor_y)
+    RT.last_paw_action = "context_menu_empty:" .. tostring(zone_id or 65535)
+    RT.last_action = "map_context_menu_x:" .. tostring(map_table.cursor_x) .. tostring(":") .. tostring(map_table.cursor_y)
     return true
+end
+
+function HLP.parse_quick_paw_reply(raw)
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local obj_s = raw:match("^obj:(%d+)")
+    if obj_s then
+        return tonumber(obj_s) or 65535, 0, 0, 0, 4294967295, 4294967295, ""
+    end
+    local px, py, pz, plv, pgv, plvl = raw:match("^pos:([^,;]+),([^,;]+),([^,;]+),([^,;]+),([^,;]+),?([^;]*)")
+    if px and py and pz then
+        return 65535, tonumber(px) or 0, tonumber(py) or 0, tonumber(pz) or 0, tonumber(plv) or 4294967295, tonumber(pgv) or 4294967295, tostring(plvl or "")
+    end
+    return nil
+end
+
+function get_alife_se_obj(id)
+    local num_id = HLP.valid_obj_id(id)
+    if num_id == nil then return nil end
+    local al_fn = HLP.gget("alife_object")
+    if type(al_fn) == "function" then
+        local ok, se = pcall(al_fn, num_id)
+        if ok and se then return se end
+    end
+    local al_sim = HLP.gget("alife")
+    if type(al_sim) == "function" then
+        local ok_s, sim = pcall(al_sim)
+        if ok_s and sim and type(sim.object) == "function" then
+            local ok_o, se = pcall(sim.object, sim, num_id)
+            if ok_o and se then return se end
+        end
+    end
+    return nil
+end
+
+local function se_obj_level_name(se_obj, fallback_tbl)
+    if type(fallback_tbl) == "table" and type(fallback_tbl.level) == "string" and fallback_tbl.level ~= "" then
+        return fallback_tbl.level
+    end
+    if not se_obj then return "" end
+    local gvid = nil
+    local ok_g, gv = pcall(function() return se_obj.m_game_vertex_id end)
+    if ok_g and gv ~= nil then gvid = gv end
+    if gvid ~= nil then
+        local gg_fn = HLP.gget("game_graph")
+        local al_fn = HLP.gget("alife")
+        if type(gg_fn) == "function" and type(al_fn) == "function" then
+            local ok_l, lvl = pcall(function()
+                return al_fn():level_name(gg_fn():vertex(gvid):level_id())
+            end)
+            if ok_l and type(lvl) == "string" then return lvl end
+        end
+    end
+    return ""
+end
+
+local function is_same_paw_waypoint(paw, id, map_table, has_coords)
+    if not (type(paw) == "table" and paw.waypoint_active == true) then
+        return false, nil
+    end
+    local pw = paw.placed_waypoint
+    local wp_id = (type(pw) == "table" and tonumber(pw.id)) or tonumber(paw.waypoint_id) or nil
+    if not wp_id then return false, nil end
+    if id ~= 65535 then
+        return (id == wp_id), wp_id
+    end
+    if not has_coords then return false, wp_id end
+    local se_wp = get_alife_se_obj(wp_id)
+    if not se_wp then return false, wp_id end
+    local wp_lvl = se_obj_level_name(se_wp, pw)
+    local tgt_lvl = tostring(map_table.level_name or "")
+    if wp_lvl ~= "" and tgt_lvl ~= "" and wp_lvl ~= tgt_lvl then
+        return false, wp_id
+    end
+    local ok_p, pos = pcall(function() return se_wp.position end)
+    if not (ok_p and pos) then return false, wp_id end
+    local ok_xz, wx, wz = pcall(function() return tonumber(pos.x), tonumber(pos.z) end)
+    if not (ok_xz and wx and wz) then return false, wp_id end
+    local dx = (tonumber(map_table.x) or 0) - wx
+    local dz = (tonumber(map_table.z) or 0) - wz
+    return ((dx * dx + dz * dz) <= (25 * 25)), wp_id
+end
+
+function on_map_quick_paw(obj_id, x, y, z, lvid, gvid, level_name)
+    if not is_paw_available() then
+        deny()
+        return false
+    end
+    local paw = HLP.gget("tasks_placeable_waypoints")
+
+    if obj_id == nil and x == nil and y == nil and z == nil
+        and type(paw.get_context_menu_options) == "function"
+        and type(paw.do_paw_action) == "function"
+    then
+        local cap_id, cap_tbl, cap_pbox = nil, nil, nil
+        local orig_gcmo = paw.get_context_menu_options
+        paw.get_context_menu_options = function(pbox, cid, maptbl)
+            cap_id, cap_tbl, cap_pbox = cid, maptbl, pbox
+            if pbox and type(pbox.RemoveAll) == "function" then pcall(pbox.RemoveAll, pbox) end
+            if pbox and type(pbox.Hide) == "function" then pcall(pbox.Hide, pbox) end
+        end
+        pcall(pda_map, "menu")
+        paw.get_context_menu_options = orig_gcmo
+        if cap_pbox and type(cap_pbox.Hide) == "function" then pcall(cap_pbox.Hide, cap_pbox) end
+        if cap_id ~= nil then
+            local c_pos = type(cap_tbl) == "table" and cap_tbl.pos or nil
+            local is_temp = (c_pos ~= nil)
+            local c_mt = {
+                x = (type(c_pos) == "userdata" or type(c_pos) == "table") and (tonumber(c_pos.x) or 0) or 0,
+                y = (type(c_pos) == "userdata" or type(c_pos) == "table") and (tonumber(c_pos.y) or 0) or 0,
+                z = (type(c_pos) == "userdata" or type(c_pos) == "table") and (tonumber(c_pos.z) or 0) or 0,
+            }
+            local wp_active_i = (paw.waypoint_active == true)
+            if wp_active_i then
+                local tm_mod = HLP.gget("task_manager")
+                if type(tm_mod) == "table" and type(tm_mod.get_task_manager) == "function" then
+                    local ok_tm, tm = pcall(tm_mod.get_task_manager)
+                    if ok_tm and type(tm) == "table" and (type(tm.task_info) ~= "table" or tm.task_info["task_placeable_waypoint"] == nil) then
+                        wp_active_i = false
+                    end
+                end
+            end
+            local same_wp_i, wp_id_i = is_same_paw_waypoint(paw, is_temp and 65535 or cap_id, c_mt, is_temp)
+            if same_wp_i then
+                if is_temp and type(paw.deregister_script_zone) == "function" then
+                    pcall(paw.deregister_script_zone, cap_id)
+                end
+                pcall(paw.do_paw_action, "wp_del")
+                state.actions = state.actions + 1
+                RT.last_paw_action = "quick_paw_wp_del:" .. tostring(wp_id_i)
+                RT.last_action = "quick_paw:wp_del"
+                show_pda_toast(L("wp_removed"), 1600)
+                return true
+            end
+            local wp_act_i = wp_active_i and "wp_mov" or "wp_set"
+            local wp_toast_i = wp_active_i and L("wp_moved") or L("wp_set")
+            local se_obj_i = get_alife_se_obj(cap_id)
+            if se_obj_i ~= nil then
+                pcall(paw.do_paw_action, wp_act_i, se_obj_i)
+            else
+                pcall(paw.do_paw_action, wp_act_i, nil, nil, { id = cap_id })
+            end
+            state.actions = state.actions + 1
+            RT.last_paw_action = "quick_paw_" .. wp_act_i .. ":" .. tostring(cap_id)
+            RT.last_action = "quick_paw:" .. wp_act_i .. ":" .. tostring(cap_id)
+            show_pda_toast(wp_toast_i, 1600)
+            return true
+        end
+    end
+
+    if obj_id == nil and x == nil and y == nil and z == nil then
+        local ub = HLP.gget("gp_universal_bridge")
+        if type(ub) == "table" and type(ub.get_map_quick_paw_target) == "function" then
+            local ok_u, u_id, ux, uy, uz, ulv, ugv, ulvl = pcall(ub.get_map_quick_paw_target)
+            if ok_u and (u_id ~= nil or ux ~= nil) then
+                obj_id, x, y, z, lvid, gvid, level_name = u_id, ux, uy, uz, ulv, ugv, ulvl
+            end
+        end
+    end
+    if obj_id == nil and x == nil and y == nil and z == nil then
+        local p_id, px, py, pz, plv, pgv, plvl = HLP.parse_quick_paw_reply(pda_map("quick_paw"))
+        if p_id ~= nil then
+            obj_id, x, y, z, lvid, gvid, level_name = p_id, px, py, pz, plv, pgv, plvl
+        elseif state.hover_spot then
+            local hs = state.hover_spot
+            obj_id, x, y, z, lvid, gvid, level_name = hs.obj_id, hs.x, hs.y, hs.z, hs.lvid, hs.gvid, hs.level_name
+        end
+    end
+
+    local raw_id = tonumber(obj_id)
+    local id = (raw_id and raw_id > 0) and raw_id or 65535
+    if id == 65535 and x == nil and state.hover_spot then
+        local hs = state.hover_spot
+        if hs.obj_id and hs.obj_id ~= 65535 then id = hs.obj_id end
+        x, y, z = hs.x, hs.y, hs.z
+        lvid, gvid, level_name = hs.lvid, hs.gvid, hs.level_name
+    end
+
+    local has_coords = (x ~= nil or y ~= nil or z ~= nil)
+    if id ~= 65535 or has_coords or (level_name and level_name ~= "") then
+        set_hover_spot(id, x, y, z, lvid, gvid, level_name)
+    end
+
+    local cx, cy = HLP.cursor_xy()
+    local map_table = normalize_empty_map_right_click_table(x, y, z, lvid, gvid, level_name, cx, cy)
+    if type(paw.do_paw_action) ~= "function" then
+        deny()
+        show_pda_toast(L("paw_missing"), 2000)
+        return false
+    end
+
+    local wp_active = (paw.waypoint_active == true)
+    if wp_active then
+        local tm_mod = HLP.gget("task_manager")
+        if type(tm_mod) == "table" and type(tm_mod.get_task_manager) == "function" then
+            local ok_tm, tm = pcall(tm_mod.get_task_manager)
+            if ok_tm and type(tm) == "table" then
+                local ti = tm.task_info
+                if type(ti) ~= "table" or ti["task_placeable_waypoint"] == nil then
+                    wp_active = false
+                end
+            end
+        end
+    end
+    local same_wp, wp_id = is_same_paw_waypoint(paw, id, map_table, has_coords)
+    if same_wp then
+        pcall(paw.do_paw_action, "wp_del")
+        state.actions = state.actions + 1
+        RT.last_paw_action = "quick_paw_wp_del:" .. tostring(wp_id)
+        RT.last_action = "quick_paw:wp_del"
+        show_pda_toast(L("wp_removed"), 1600)
+        return true
+    end
+
+    local wp_act = wp_active and "wp_mov" or "wp_set"
+    local wp_toast = wp_active and L("wp_moved") or L("wp_set")
+
+    if id ~= 65535 then
+        local se_obj = get_alife_se_obj(id)
+        if se_obj ~= nil then
+            pcall(paw.do_paw_action, wp_act, se_obj)
+        else
+            pcall(paw.do_paw_action, wp_act, nil, nil, { id = id })
+        end
+        state.actions = state.actions + 1
+        RT.last_paw_action = "quick_paw_" .. wp_act .. ":" .. tostring(id)
+        RT.last_action = "quick_paw:" .. wp_act .. ":" .. tostring(id)
+        show_pda_toast(wp_toast, 1600)
+        return true
+    end
+
+    if has_coords and type(paw.register_script_zone) == "function" then
+        local ok_reg, se_obj = pcall(paw.register_script_zone, to_xray_vec3(map_table.pos, map_table.x, map_table.y, map_table.z), map_table.lvid, map_table.gvid)
+        if ok_reg and se_obj and se_obj.id then
+            paw.last_temp_zone = se_obj.id
+            paw.last_clicked_id = se_obj.id
+            pcall(paw.do_paw_action, wp_act, se_obj)
+            state.actions = state.actions + 1
+            RT.last_paw_action = "quick_paw_" .. wp_act .. ":" .. tostring(se_obj.id)
+            RT.last_action = string.format("quick_paw:%s:%.1f,%.1f,%.1f", wp_act, map_table.x, map_table.y, map_table.z)
+            show_pda_toast(wp_toast, 1600)
+            return true
+        end
+    end
+
+    deny()
+    return false
+end
+
+function context_menu(obj_id, x, y, z, lvid, gvid, level_name, property_ui, cur_x, cur_y)
+    if obj_id == nil and x == nil and y == nil and z == nil and state.hover_spot then
+        local hs = state.hover_spot
+        obj_id, x, y, z, lvid, gvid, level_name = hs.obj_id, hs.x, hs.y, hs.z, hs.lvid, hs.gvid, hs.level_name
+    end
+    return on_map_context_menu_x(obj_id, x, y, z, lvid, gvid, level_name, property_ui, cur_x, cur_y)
 end
 
 -- ---------------------------------------------------------------------------
@@ -782,7 +1566,7 @@ local function pda_wnd()
     if not (level and type(level.present) == "function" and level.present()) then return nil end
     local dbm = _G and rawget(_G, "db")
     if not (type(dbm) == "table" and dbm.actor) then return nil end
-    local am = gget("ActorMenu")
+    local am = HLP.gget("ActorMenu")
     if type(am) == "table" and type(am.get_pda_menu) == "function" then
         local ok, w = pcall(am.get_pda_menu)
         if ok then return w end
@@ -810,7 +1594,7 @@ local function active_section(w)
 end
 
 local function menu_or_pause_blocking()
-    local mm_fn = gget("MainMenu")
+    local mm_fn = HLP.gget("MainMenu")
     if type(mm_fn) == "function" then
         local ok_m, mm = pcall(mm_fn)
         if ok_m and mm and type(mm.IsActive) == "function" then
@@ -841,7 +1625,7 @@ local function is_dialog_top(dlg, allowed_names, alt_dlg)
         end
         return false
     end
-    local st = gget("_UI_stack")
+    local st = HLP.gget("_UI_stack")
     if type(st) ~= "table" or #st == 0 then return true end
     local top_name = st[#st]
     for i = 1, #allowed_names do
@@ -852,7 +1636,7 @@ end
 
 local function get_active_paw_layer()
     if menu_or_pause_blocking() then return nil, nil end
-    local paw = gget("tasks_placeable_waypoints")
+    local paw = HLP.gget("tasks_placeable_waypoints")
     if type(paw) ~= "table" then return nil, nil end
     local ind = get_open_paw_sidebar()
     if ind then
@@ -902,10 +1686,15 @@ local function reset_tab_focus(sec)
     stop_desc_scroll()
     state.tab = sec
     if sec ~= nil then state.focus_id[sec] = nil end -- FIX-LIVE1: PDA tab can be nil (gamepad_last_error 2026-11-15)
+    state.rank_anchor = nil
+    state.rank_rs_acc = 0
     state.contact_key = nil
     state.ret = nil
+    state.last_map_a_ms = 0
+    state.last_task_pick_ms = 0
     if sec ~= "eptTasks" then
         state.map_filters_mode = false
+        state.hover_spot = nil
     end
     if sec == "eptTaskboard" then
         state.tab_field["eptTaskboard"] = "cat"
@@ -915,7 +1704,7 @@ local function reset_tab_focus(sec)
 end
 
 function install_hooks()
-    local pda_mod = gget("pda")
+    local pda_mod = HLP.gget("pda")
     if type(pda_mod) == "table" and type(pda_mod.set_active_subdialog) == "function" then
         if pda_mod.set_active_subdialog ~= state.wrapped_set_subdialog then
             local prev = pda_mod.set_active_subdialog
@@ -933,7 +1722,7 @@ function install_hooks()
             pda_mod.set_active_subdialog = state.wrapped_set_subdialog
         end
     end
-    local paw = gget("tasks_placeable_waypoints")
+    local paw = HLP.gget("tasks_placeable_waypoints")
     if type(paw) == "table" and type(paw.get_context_menu_options) == "function" then
         if paw.get_context_menu_options ~= state.wrapped_paw_menu then
             local prev_paw = paw.get_context_menu_options
@@ -954,10 +1743,19 @@ function get_tab_ui(sec)
     local cached = state.tab_ui[sec]
     if cached ~= nil then return cached end
     if sec == "eptTaskboard" then
-        local tb = gget("ui_pda_taskboard_tab")
+        local tb = HLP.gget("ui_pda_taskboard_tab")
         if type(tb) == "table" and tb.gui ~= nil then
             state.tab_ui[sec] = tb.gui
             return tb.gui
+        end
+    elseif sec == "eptWarfare" or (sec == "eptContacts" and HLP.gget("WARFARE") == true) then
+        local wf = HLP.gget("ui_pda_warfare_tab")
+        if type(wf) == "table" then
+            local g = wf.GUI or wf.gui or wf.SINGLETON
+            if g ~= nil then
+                state.tab_ui[sec] = g
+                return g
+            end
         end
     end
     return nil
@@ -966,6 +1764,7 @@ end
 local function is_pda_top_enabled()
     install_hooks()
     if not ENABLED then return false, nil, nil, nil end
+    if is_haruka_skills_open() then return false, nil, nil, nil end
     local paw_dlg, paw_kind = get_active_paw_layer()
     local w = pda_wnd()
     if paw_dlg then
@@ -995,89 +1794,6 @@ function modal_tag()
     return "UIPda"
 end
 
--- ---------------------------------------------------------------------------
--- Подсказки на Y (общий флаг gp_inv_rework.state.desc_hidden + hint_wnd + C++)
--- ---------------------------------------------------------------------------
-
--- FIX-LIVE2 13b: the PDA owns its own Y flag (no longer shared with the backpack);
--- it lives until the next Y or until the PDA is closed (reset in tick()).
-local function hints_hidden()
-    return state.fallback_desc_hidden == true
-end
-
--- FIX-LIVE2 13: in the real game hint_wnd is a luabind instance of utils_ui.UIHint (userdata),
--- so the old table-only wrapper never applied and every new contact re-opened the popup.
--- Patch the class method once and only act on hint windows marked by the PDA.
-local function hint_marked(hw)
-    local ok, v = pcall(function() return hw._gp_pda_hint end)
-    return ok and v == true
-end
-
-local function patch_uihint_class()
-    local uu = rawget(_G, "utils_ui")
-    local cls = type(uu) == "table" and uu.UIHint or nil
-    if cls == nil or state.uihint_patched then return end
-    local okg, orig = pcall(function() return cls.Update end)
-    if not okg or type(orig) ~= "function" then return end
-    local oks = pcall(function()
-        cls.Update = function(self, txt, ...)
-            if txt ~= nil and hints_hidden() and hint_marked(self) then
-                return orig(self, nil)
-            end
-            return orig(self, txt, ...)
-        end
-    end)
-    if oks then state.uihint_patched = true end
-end
-
-local function wrap_hint_wnd(ui)
-    local hw = ui and ui.hint_wnd
-    if hw == nil then return end
-    if type(hw) ~= "table" then
-        patch_uihint_class()
-        pcall(function() hw._gp_pda_hint = true end)
-        return
-    end
-    if type(hw.Update) ~= "function" then return end
-    if hw._gp_pda_wrapped then return end
-    local orig = hw.Update
-    hw.Update = function(self, text, ...)
-        if hints_hidden() then
-            return orig(self, nil)
-        end
-        return orig(self, text, ...)
-    end
-    hw._gp_pda_wrapped = true
-end
-
-local function sync_hints_hidden(ui)
-    local hidden = hints_hidden()
-    set_cpp_hints_hidden(hidden)
-    if ui then
-        wrap_hint_wnd(ui)
-        if hidden and ui.hint_wnd and type(ui.hint_wnd.Update) == "function" then
-            pcall(ui.hint_wnd.Update, ui.hint_wnd, nil)
-        end
-    end
-end
-
-local function toggle_hints(ui)
-    state.fallback_desc_hidden = not (state.fallback_desc_hidden == true)
-    local hidden = hints_hidden()
-    state.hints_synced = nil
-    set_cpp_hints_hidden(hidden)
-    if ui then
-        wrap_hint_wnd(ui)
-        if hidden and ui.hint_wnd and type(ui.hint_wnd.Update) == "function" then
-            pcall(ui.hint_wnd.Update, ui.hint_wnd, nil)
-        elseif not hidden and (state.tab == "eptRelations" or state.tab == "eptContacts") and type(ui.Update) == "function" then
-            pcall(ui.Update, ui)
-        end
-    end
-    state.actions = state.actions + 1
-    last_action = "toggle_hints:" .. tostring(hidden)
-    return "used"
-end
 
 -- ---------------------------------------------------------------------------
 -- Сбор целей по вкладкам
@@ -1123,9 +1839,9 @@ local function collect_taskboard(ui, field_only)
         end
         local cl = ui.category_list
         local cv = abs_rect(cl)
-        local n = safe_size(cl)
+        local n = HLP.safe_size(cl)
         for i = 0, n - 1 do
-            local it = safe_item(cl, i)
+            local it = HLP.safe_item(cl, i)
             local r = abs_rect(it)
             if r then
                 local cname = ""
@@ -1144,7 +1860,7 @@ local function collect_taskboard(ui, field_only)
                     item = it,
                     sv = cl,
                     r = r,
-                    vis = inside_rect(r, cv),
+                    vis = HLP.inside_rect(r, cv),
                 }
             end
         end
@@ -1152,9 +1868,9 @@ local function collect_taskboard(ui, field_only)
     if not field_only or field_only == "task" then
         local tl = ui.task_list
         local tv = abs_rect(tl)
-        local n = safe_size(tl)
+        local n = HLP.safe_size(tl)
         for i = 0, n - 1 do
-            local it = safe_item(tl, i)
+            local it = HLP.safe_item(tl, i)
             local r = abs_rect(it)
             if r then
                 local blocked = (type(it) == "table" and it.is_blocked == true) or false
@@ -1172,7 +1888,7 @@ local function collect_taskboard(ui, field_only)
                     item = it,
                     sv = tl,
                     r = r,
-                    vis = inside_rect(r, tv),
+                    vis = HLP.inside_rect(r, tv),
                 }
             end
         end
@@ -1194,17 +1910,17 @@ local function collect_child_list_targets(list_wnd, field, kind, out)
                     idx = i,
                     sv = list_wnd,
                     r = r,
-                    vis = inside_rect(r, vp),
+                    vis = HLP.inside_rect(r, vp),
                 }
             end
         end
         return true
     end
-    local n = safe_size(list_wnd)
+    local n = HLP.safe_size(list_wnd)
     if n > 0 then
         local vp = abs_rect(list_wnd)
         for i = 0, n - 1 do
-            local r = abs_rect(safe_item(list_wnd, i))
+            local r = abs_rect(HLP.safe_item(list_wnd, i))
             if r then
                 out[#out + 1] = {
                     id = field .. ":" .. (i + 1),
@@ -1213,7 +1929,7 @@ local function collect_child_list_targets(list_wnd, field, kind, out)
                     idx = i + 1,
                     sv = list_wnd,
                     r = r,
-                    vis = inside_rect(r, vp),
+                    vis = HLP.inside_rect(r, vp),
                 }
             end
         end
@@ -1249,22 +1965,43 @@ local function parse_cpp_targets(allowed)
 end
 
 local function collect_ranking(w)
-    local out = parse_cpp_targets({ ach = true, rank = true })
-    if #out > 0 then return out end
+    local cpp = parse_cpp_targets({ ach = true, rank = true })
+    local child_out = {}
     if w and type(w.FindChild) == "function" then
         local _, al = pcall(w.FindChild, w, "achievements_list")
         local _, rl = pcall(w.FindChild, w, "coc_ranking_list")
-        collect_child_list_targets(al, "ach", "ach", out)
-        collect_child_list_targets(rl, "rank", "rank", out)
+        local _, arl = pcall(w.FindChild, w, "coc_ranking_list_actor")
+        collect_child_list_targets(al, "ach", "ach", child_out)
+        collect_child_list_targets(rl, "rank", "rank", child_out)
+        collect_child_list_targets(arl, "rank", "rank", child_out)
     end
-    return out
+    if #cpp > 0 then
+        local container_only = (#cpp <= 2 and #child_out > 0)
+        if container_only then
+            for i = 1, #cpp do
+                local r = cpp[i].r
+                if not r or (r.y2 - r.y1) < 120 then
+                    container_only = false
+                    break
+                end
+            end
+        end
+        if not container_only then
+            return cpp
+        end
+    end
+    return child_out
 end
 
 local function collect_logs(w)
     local out = parse_cpp_targets({ logbtn = true })
+    if #out > 2 then
+        table.sort(out, function(a, b) return (a.r and a.r.x1 or 0) < (b.r and b.r.x1 or 0) end)
+        out = { out[#out - 1], out[#out] }
+    end
     if #out > 0 then return out end
     if w and type(w.FindChild) == "function" then
-        local names = { "filter_news", "filter_talk", "btn_prev_period", "btn_next_period" }
+        local names = { "btn_prev_period", "btn_next_period" }
         for i = 1, #names do
             local ok, ctrl = pcall(w.FindChild, w, names[i])
             if ok and ctrl and shown(ctrl) then
@@ -1304,7 +2041,7 @@ local function collect_relations(ui)
                     comp_id = ci.id,
                     sv = lb,
                     r = r,
-                    vis = inside_rect(r, vp),
+                    vis = HLP.inside_rect(r, vp),
                 }
             end
         end
@@ -1312,7 +2049,42 @@ local function collect_relations(ui)
     return out
 end
 
+local function collect_warfare(ui)
+    local out = {}
+    if not ui then return out end
+    local map_btn = ui.btn or ui.btn_to_map or ui.btn_map_wnd
+    if map_btn and shown(map_btn) then
+        local r = abs_rect(map_btn)
+        if r then
+            out[#out + 1] = {
+                id = "wf:btn_map",
+                field = "wf",
+                kind = "wf_map",
+                r = r,
+                vis = true,
+            }
+        end
+    end
+    if ui.scroll then
+        collect_child_list_targets(ui.scroll, "wf", "wf_row", out)
+    end
+    if #out == 0 and ui.progress_dominance and shown(ui.progress_dominance) then
+        local r = abs_rect(ui.progress_dominance)
+        if r then
+            out[#out + 1] = {
+                id = "wf:dom",
+                field = "wf",
+                kind = "wf_dom",
+                r = r,
+                vis = true,
+            }
+        end
+    end
+    return out
+end
+
 local function collect_contacts(ui)
+    if is_warfare_ui(ui) then return collect_warfare(ui) end
     local out = {}
     if not (ui and type(ui.contact_info) == "table") then return out end
     local lb = ui.listbox
@@ -1335,7 +2107,7 @@ local function collect_contacts(ui)
                     name = cname,
                     sv = lb,
                     r = r,
-                    vis = inside_rect(r, vp),
+                    vis = HLP.inside_rect(r, vp),
                 }
             end
         end
@@ -1345,10 +2117,10 @@ end
 
 local function collect_listbox_field(lb, field, kind)
     local out = {}
-    local n = safe_size(lb)
+    local n = HLP.safe_size(lb)
     local vp = abs_rect(lb)
     for i = 0, n - 1 do
-        local it = safe_item(lb, i)
+        local it = HLP.safe_item(lb, i)
         local r = abs_rect(it)
         if r then
             out[#out + 1] = {
@@ -1359,7 +2131,7 @@ local function collect_listbox_field(lb, field, kind)
                 item = it,
                 sv = lb,
                 r = r,
-                vis = inside_rect(r, vp),
+                vis = HLP.inside_rect(r, vp),
             }
         end
     end
@@ -1394,7 +2166,7 @@ end
 local function collect_radio(ui)
     local out = {}
     if not ui then return out end
-    for _, spec in ipairs(RADIO_BUTTONS) do
+    for _, spec in ipairs(CFG.RADIO_BUTTONS) do
         local w = spec.idx and (type(ui[spec.btn]) == "table" and ui[spec.btn][spec.idx]) or ui[spec.btn]
         if w and shown(w) then
             local r = abs_rect(w)
@@ -1418,7 +2190,7 @@ local function is_npc_interactive(ui)
     if not ui then return false end
     if ui.state ~= "default" then return false end
     if ui.dialog and not shown(ui.dialog) then return false end
-    return safe_size(ui.message_list) > 0
+    return HLP.safe_size(ui.message_list) > 0
 end
 
 local function collect_npc(ui)
@@ -1437,6 +2209,8 @@ local function collect_tab_targets(w, tab, ui, field_only)
         return collect_relations(ui)
     elseif tab == "eptContacts" then
         return collect_contacts(ui)
+    elseif tab == "eptWarfare" then
+        return collect_warfare(ui)
     elseif tab == "eptEncyclopedia" then
         return collect_encyclopedia(ui, field_only)
     elseif tab == "eptRadio" then
@@ -1453,7 +2227,7 @@ end
 -- Навигация, выбор стартовой цели и прокрутка
 -- ---------------------------------------------------------------------------
 
-local function by_id(list, id)
+function HLP.by_id(list, id)
     if not id then return nil end
     for i = 1, #list do
         if list[i].id == id then return list[i] end
@@ -1461,7 +2235,7 @@ local function by_id(list, id)
     return nil
 end
 
-local function in_field(list, field)
+function HLP.in_field(list, field)
     local out = {}
     for i = 1, #list do
         if list[i].field == field then out[#out + 1] = list[i] end
@@ -1469,10 +2243,10 @@ local function in_field(list, field)
     return out
 end
 
-local function target_at(list, x, y, field)
+function HLP.target_at(list, x, y, field)
     for i = 1, #list do
         local t = list[i]
-        if (not field or t.field == field) and rect_contains(t.r, x, y) then
+        if (not field or t.field == field) and HLP.rect_contains(t.r, x, y) then
             return t
         end
     end
@@ -1519,7 +2293,7 @@ local function remember_target(tab, t)
         state.tb_cat_id = t.id
         state.tb_cat_name = (t.cat_name and t.cat_name ~= "") and t.cat_name or nil
     end
-    return rect_center(t.r)
+    return HLP.rect_center(t.r)
 end
 
 local function focus(tab, t, no_move)
@@ -1527,7 +2301,7 @@ local function focus(tab, t, no_move)
     ensure_visible(t)
     local cx, cy = remember_target(tab, t)
     if not no_move then
-        move_cursor(cx, cy)
+        HLP.move_cursor(cx, cy)
     end
     return cx, cy
 end
@@ -1535,36 +2309,36 @@ end
 local function remember_paw_target(kind, t)
     if not t then return nil, nil end
     state.paw_focus[kind] = t.id
-    return rect_center(t.r)
+    return HLP.rect_center(t.r)
 end
 
 local function focus_paw(kind, t, no_move)
     if not t then return nil, nil end
     local cx, cy = remember_paw_target(kind, t)
     if not no_move then
-        move_cursor(cx, cy)
+        HLP.move_cursor(cx, cy)
     end
     return cx, cy
 end
 
 local function start_paw_target(kind, list)
-    if #list == 0 then return nil end
+    if type(list) ~= "table" or #list == 0 then return nil end
     if kind == "wp" then
-        return by_id(list, "paw_wp_ok") or list[1]
+        return HLP.by_id(list, "paw_wp_ok") or list[1]
     elseif kind == "pin" then
-        return by_id(list, "paw_pin_ok") or list[1]
+        return HLP.by_id(list, "paw_pin_ok") or list[1]
     end
     return list[1]
 end
 
 local function resolve_paw_target(dlg, kind, x, y)
     local list = (kind == "ind") and collect_paw_ind_targets(dlg) or collect_paw_modal_targets(dlg, kind)
-    if #list == 0 then return nil, list end
+    if type(list) ~= "table" or #list == 0 then return nil, type(list) == "table" and list or {} end
     if x and y then
-        local at = target_at(list, x, y)
+        local at = HLP.target_at(list, x, y)
         if at then return at, list end
     end
-    local cur = by_id(list, state.paw_focus[kind])
+    local cur = HLP.by_id(list, state.paw_focus[kind])
     if cur then return cur, list end
     return start_paw_target(kind, list), list
 end
@@ -1579,7 +2353,6 @@ local function is_pin_locked(dlg, kind)
     return false
 end
 
-local ARGB_ORDER = { "a", "r", "g", "b" }
 
 local function adjust_paw_argb(dlg, ch, delta)
     if not (dlg and ch) then return false end
@@ -1605,40 +2378,40 @@ local function adjust_paw_argb(dlg, ch, delta)
         pcall(dlg.RefreshIcon, dlg)
     end
     state.actions = state.actions + 1
-    last_paw_action = string.format("argb:%s:%d", tostring(ch), nxt)
-    last_action = "paw:" .. last_paw_action
+    RT.last_paw_action = string.format("argb:%s:%d", tostring(ch), nxt)
+    RT.last_action = "paw:" .. RT.last_paw_action
     return true
 end
 
 local function start_target(tab, w, ui, list)
     if #list == 0 then return nil end
     if tab == "eptTaskboard" then
-        local cats = in_field(list, "cat")
+        local cats = HLP.in_field(list, "cat")
         for i = 1, #cats do
             if cats[i].kind == "cat" then return cats[i] end
         end
         return cats[1] or list[1]
     elseif tab == "eptRanking" then
-        local a = in_field(list, "ach")
-        return a[1] or in_field(list, "rank")[1] or list[1]
+        local a = HLP.in_field(list, "ach")
+        return a[1] or HLP.in_field(list, "rank")[1] or list[1]
     elseif tab == "eptRadio" then
-        return by_id(list, "rad:rstart") or list[1]
+        return HLP.by_id(list, "rad:rstart") or list[1]
     elseif tab == "eptEncyclopedia" then
         local f = state.tab_field["eptEncyclopedia"] or "cat"
-        local fl = in_field(list, f)
-        return fl[1] or in_field(list, "cat")[1] or list[1]
+        local fl = HLP.in_field(list, f)
+        return fl[1] or HLP.in_field(list, "cat")[1] or list[1]
     end
     return list[1]
 end
 
-local function best_dir(list, cur, dir)
+function HLP.best_dir(list, cur, dir)
     if not cur or #list == 0 then return nil end
-    local cx, cy = rect_center(cur.r)
+    local cx, cy = HLP.rect_center(cur.r)
     local best, best_score = nil, math.huge
     for i = 1, #list do
         local t = list[i]
         if t.id ~= cur.id then
-            local tx, ty = rect_center(t.r)
+            local tx, ty = HLP.rect_center(t.r)
             local dx, dy = tx - cx, ty - cy
             local primary, cross
             if dir == 1 then
@@ -1661,7 +2434,7 @@ local function best_dir(list, cur, dir)
     return best
 end
 
-local function step_linear(items, cur, dir, wrap)
+function HLP.step_linear(items, cur, dir, wrap)
     if #items == 0 then return nil end
     local cur_i = 1
     for i = 1, #items do
@@ -1677,7 +2450,7 @@ local function step_linear(items, cur, dir, wrap)
     return nil
 end
 
-local function step_horiz(items, cur, dir)
+function HLP.step_horiz(items, cur, dir)
     if #items == 0 then return nil end
     local cur_i = 1
     for i = 1, #items do
@@ -1688,36 +2461,75 @@ local function step_horiz(items, cur, dir)
     return nil
 end
 
+local function step_ranking_scroll(w, field, dir)
+    if dir ~= 1 and dir ~= 2 then return false end
+    local step_px = (dir == 1) and -80 or 80
+    local key = (field == "ach") and "rank_ach" or "rank_list"
+    local ub = HLP.gget("gp_universal_bridge")
+    if type(ub) == "table" then
+        if type(ub.pda_scroll_step) == "function" then
+            local ok_s, res_s = pcall(ub.pda_scroll_step, "eptRanking", step_px, key)
+            if ok_s and res_s == true then return true end
+        elseif type(ub.pda_scroll_analog) == "function" then
+            local ok_s, res_s = pcall(ub.pda_scroll_analog, "eptRanking", (dir == 1) and -3.08 or 3.08, 50, key)
+            if ok_s and res_s == true then return true end
+        end
+    end
+    return false
+end
+
 local function nav_target(tab, w, ui, list, cur, dir)
     if tab == "eptTasks" then
         if state.map_filters_mode and (dir == 3 or dir == 4) then
-            return step_horiz(list, cur, dir)
+            return HLP.step_horiz(list, cur, dir)
         end
         return nil
     elseif tab == "eptTaskboard" then
         if dir ~= 1 and dir ~= 2 then return nil end
         local f = state.tab_field["eptTaskboard"] or "cat"
-        local items = in_field(list, f)
-        return step_linear(items, cur, dir, false)
+        local items = HLP.in_field(list, f)
+        return HLP.step_linear(items, cur, dir, false)
     elseif tab == "eptEncyclopedia" then
         if dir ~= 1 and dir ~= 2 then return nil end
         local f = state.tab_field["eptEncyclopedia"] or "cat"
-        local items = in_field(list, f)
-        return step_linear(items, cur, dir, true)
+        local items = HLP.in_field(list, f)
+        return HLP.step_linear(items, cur, dir, true)
     elseif tab == "eptNPC" then
         if dir ~= 1 and dir ~= 2 then return nil end
-        return step_linear(list, cur, dir, true)
+        return HLP.step_linear(list, cur, dir, true)
     elseif tab == "eptRanking" then
-        local same = in_field(list, cur.field)
+        local same = HLP.in_field(list, cur.field)
         if dir == 1 or dir == 2 then
-            return best_dir(same, cur, dir)
+            local hit = HLP.best_dir(same, cur, dir)
+            if hit then return hit end
+            if step_ranking_scroll(w, cur.field, dir) then
+                local list2 = collect_tab_targets(w, tab, ui, nil)
+                local same2 = HLP.in_field(list2, cur.field)
+                if #same2 > 0 then
+                    local hit2 = HLP.best_dir(same2, cur, dir)
+                    if hit2 then return hit2 end
+                    local edge = same2[1]
+                    for i = 2, #same2 do
+                        local r, er = same2[i].r, edge.r
+                        if r and er then
+                            if dir == 2 and r.y2 > er.y2 then
+                                edge = same2[i]
+                            elseif dir == 1 and r.y1 < er.y1 then
+                                edge = same2[i]
+                            end
+                        end
+                    end
+                    return edge
+                end
+            end
+            return nil
         elseif dir == 3 or dir == 4 then
             local other_field = (cur.field == "ach") and "rank" or "ach"
-            local other = in_field(list, other_field)
+            local other = HLP.in_field(list, other_field)
             if #other > 0 then
                 local candidates = { cur }
                 for i = 1, #other do candidates[#candidates + 1] = other[i] end
-                local hit = best_dir(candidates, cur, dir)
+                local hit = HLP.best_dir(candidates, cur, dir)
                 if hit and hit.id ~= cur.id then return hit end
                 return other[1]
             end
@@ -1725,11 +2537,13 @@ local function nav_target(tab, w, ui, list, cur, dir)
         return nil
     elseif tab == "eptLogs" then
         if dir == 3 or dir == 4 then
-            return best_dir(list, cur, dir) or step_horiz(list, cur, dir)
+            return HLP.best_dir(list, cur, dir) or HLP.step_horiz(list, cur, dir)
+        elseif dir == 1 or dir == 2 then
+            return HLP.best_dir(list, cur, dir)
         end
         return nil
     else
-        return best_dir(list, cur, dir)
+        return HLP.best_dir(list, cur, dir)
     end
 end
 
@@ -1744,7 +2558,7 @@ local function resolve_current_target(tab, w, ui, x, y)
     local list = collect_tab_targets(w, tab, ui, ff)
     if #list == 0 then return nil, list end
     if tab == "eptContacts" and state.contact_key and state.contact_key ~= "" then
-        local by_i = by_id(list, state.focus_id[tab])
+        local by_i = HLP.by_id(list, state.focus_id[tab])
         if by_i and by_i.name == state.contact_key then
             return by_i, list
         end
@@ -1755,10 +2569,10 @@ local function resolve_current_target(tab, w, ui, x, y)
         end
     end
     if x and y then
-        local at = target_at(list, x, y, ff)
+        local at = HLP.target_at(list, x, y, ff)
         if at then return at, list end
     end
-    local cur = by_id(list, state.focus_id[tab])
+    local cur = HLP.by_id(list, state.focus_id[tab])
     if cur then return cur, list end
     return start_target(tab, w, ui, list), list
 end
@@ -1776,8 +2590,8 @@ local function ensure_initial_focus()
             end
         end
         local list = (paw_kind == "ind") and collect_paw_ind_targets(paw_dlg) or collect_paw_modal_targets(paw_dlg, paw_kind)
-        if #list > 0 then
-            local cur = by_id(list, state.paw_focus[paw_kind])
+        if type(list) == "table" and #list > 0 then
+            local cur = HLP.by_id(list, state.paw_focus[paw_kind])
             if not cur then
                 local st = start_paw_target(paw_kind, list)
                 if st then focus_paw(paw_kind, st, false) end
@@ -1792,10 +2606,10 @@ local function ensure_initial_focus()
     local tab = active_section(w)
     if tab ~= state.tab then
         reset_tab_focus(tab)
-        sync_hints_hidden(get_tab_ui(tab))
         if tab == "eptTasks" then
             pda_map("eye_home")
-            move_cursor(MAP_EYE_X, MAP_EYE_Y)
+            local ex, ey = resolve_map_eye(w)
+            HLP.move_cursor(ex, ey)
             return
         end
     end
@@ -1804,7 +2618,7 @@ local function ensure_initial_focus()
     local ff = active_field_filter(tab)
     local list = collect_tab_targets(w, tab, ui, ff)
     if #list == 0 then return end
-    local cur = by_id(list, state.focus_id[tab])
+    local cur = HLP.by_id(list, state.focus_id[tab])
     if tab == "eptContacts" and state.contact_key and state.contact_key ~= "" then
         if not cur or cur.name ~= state.contact_key then
             local matched = nil
@@ -1832,18 +2646,20 @@ function focus_frame_active()
     local _, w, paw_dlg, paw_kind = is_pda_top_enabled()
     if paw_dlg then
         local list = (paw_kind == "ind") and collect_paw_ind_targets(paw_dlg) or collect_paw_modal_targets(paw_dlg, paw_kind)
-        return #list > 0
+        return type(list) == "table" and #list > 0
     end
     local tab = active_section(w)
     local ui = get_tab_ui(tab)
     if tab == "eptTasks" then
         if state.map_filters_mode then return true end
         local ov = map_overlay()
-        return ov == "menu" or ov == "tasks" or ov == "legend"
+        return ov == "tasks" or ov == "legend"
     elseif tab == "eptRelations" then
         return #collect_relations(ui) > 0
     elseif tab == "eptContacts" then
         return #collect_contacts(ui) > 0
+    elseif tab == "eptWarfare" then
+        return #collect_warfare(ui) > 0
     elseif tab == "eptNPC" then
         return is_npc_interactive(ui)
     elseif tab == "eptTaskboard" then
@@ -1864,7 +2680,7 @@ function query(x, y)
     local _, w, paw_dlg, paw_kind = is_pda_top_enabled()
     if paw_dlg then
         local t = resolve_paw_target(paw_dlg, paw_kind, x, y)
-        if not t then return no_hit(x, y) end
+        if not t then return HLP.no_hit(x, y) end
         local cx, cy = remember_paw_target(paw_kind, t)
         return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=%s",
             cx, cy, t.r.x2 - t.r.x1, t.r.y2 - t.r.y1, tostring(t.kind or "cell"))
@@ -1872,47 +2688,72 @@ function query(x, y)
     local tab = active_section(w)
     if tab == "eptTasks" and not state.map_filters_mode then
         local ov = map_overlay()
-        if ov == "legend" then return no_hit(x, y) end
+        if ov == "legend" then return HLP.no_hit(x, y) end
+        if ov == "tasks" then
+            local rs = pda_map("task_rect")
+            if type(rs) == "string" and rs ~= "" then
+                local rx1, ry1, rx2, ry2 = rs:match("^%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*$")
+                rx1, ry1, rx2, ry2 = tonumber(rx1), tonumber(ry1), tonumber(rx2), tonumber(ry2)
+                if rx1 and ry1 and rx2 and ry2 and (rx2 - rx1) > 1 and (ry2 - ry1) > 1 then
+                    local cx, cy = (rx1 + rx2) * 0.5, (ry1 + ry2) * 0.5
+                    return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=task_row",
+                        cx, cy, rx2 - rx1, ry2 - ry1)
+                end
+            end
+            return "hit:0"
+        end
         return "hit:0"
     end
     if not focus_frame_active() then
-        return no_hit(x, y)
+        return HLP.no_hit(x, y)
     end
     local ui = get_tab_ui(tab)
     local t = resolve_current_target(tab, w, ui, x, y)
     if not t or t.vis == false then
-        return no_hit(x, y)
+        return HLP.no_hit(x, y)
     end
     local cx, cy = remember_target(tab, t)
     return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=%s",
         cx, cy, t.r.x2 - t.r.x1, t.r.y2 - t.r.y1, tostring(t.kind or "cell"))
 end
 
+function focused_widget(x, y)
+    if not is_active() then return nil end
+    local _, _, paw_dlg, paw_kind = is_pda_top_enabled()
+    if not paw_dlg then return nil end
+    local nx, ny = tonumber(x), tonumber(y)
+    local t = resolve_paw_target(paw_dlg, paw_kind, nx, ny)
+    if t and t.kind == "check" and t.ctrl then
+        return t.ctrl, "chksq"
+    end
+    return nil
+end
+
 local function snap_paw(paw_dlg, paw_kind, x, y, dir)
     state.paw_kind = paw_kind
     local cur, list = resolve_paw_target(paw_dlg, paw_kind, x, y)
-    if #list == 0 then return stay(x, y) end
+    if #list == 0 then return HLP.stay(x, y) end
     if paw_kind == "ind" and cur and cur.field == "ind_single" then
         if dir == 1 and type(paw_dlg.IconPrev) == "function" then
             pcall(paw_dlg.IconPrev, paw_dlg)
             state.actions = state.actions + 1
-            last_paw_action = "ind:icon_prev"
-            last_action = "paw:" .. last_paw_action
+            RT.last_paw_action = "ind:icon_prev"
+            RT.last_action = "paw:" .. RT.last_paw_action
         elseif dir == 2 and type(paw_dlg.IconNext) == "function" then
             pcall(paw_dlg.IconNext, paw_dlg)
             state.actions = state.actions + 1
-            last_paw_action = "ind:icon_next"
-            last_action = "paw:" .. last_paw_action
+            RT.last_paw_action = "ind:icon_next"
+            RT.last_action = "paw:" .. RT.last_paw_action
         elseif dir == 3 and type(paw_dlg.SetPrev) == "function" then
             pcall(paw_dlg.SetPrev, paw_dlg)
             state.actions = state.actions + 1
-            last_paw_action = "ind:set_prev"
-            last_action = "paw:" .. last_paw_action
+            RT.last_paw_action = "ind:set_prev"
+            RT.last_action = "paw:" .. RT.last_paw_action
         elseif dir == 4 and type(paw_dlg.SetNext) == "function" then
             pcall(paw_dlg.SetNext, paw_dlg)
             state.actions = state.actions + 1
-            last_paw_action = "ind:set_next"
-            last_action = "paw:" .. last_paw_action
+            RT.last_paw_action = "ind:set_next"
+            RT.last_action = "paw:" .. RT.last_paw_action
         end
         local cx, cy = focus_paw(paw_kind, cur, true)
         return string.format("snap:1;cx=%.1f;cy=%.1f;kind=%s", cx, cy, tostring(cur.kind or "paw_icon"))
@@ -1925,34 +2766,34 @@ local function snap_paw(paw_dlg, paw_kind, x, y, dir)
             else
                 adjust_paw_argb(paw_dlg, ch, (dir == 1) and ARGB_FINE_STEP or -ARGB_FINE_STEP)
             end
-            local cx, cy = rect_center(cur.r)
-            return stay(cx, cy)
+            local cx, cy = HLP.rect_center(cur.r)
+            return HLP.stay(cx, cy)
         elseif dir == 3 or dir == 4 then
             local idx = 1
-            for i = 1, #ARGB_ORDER do
-                if ARGB_ORDER[i] == ch then idx = i break end
+            for i = 1, #CFG.ARGB_ORDER do
+                if CFG.ARGB_ORDER[i] == ch then idx = i break end
             end
             local nxt_idx = idx + ((dir == 4) and 1 or -1)
             local nxt = nil
-            if nxt_idx >= 1 and nxt_idx <= #ARGB_ORDER then
-                nxt = by_id(list, "paw_pin_argb_" .. ARGB_ORDER[nxt_idx])
+            if nxt_idx >= 1 and nxt_idx <= #CFG.ARGB_ORDER then
+                nxt = HLP.by_id(list, "paw_pin_argb_" .. CFG.ARGB_ORDER[nxt_idx])
             elseif nxt_idx < 1 then
-                nxt = by_id(list, "paw_pin_argb") or best_dir(list, cur, dir)
+                nxt = HLP.by_id(list, "paw_pin_argb") or HLP.best_dir(list, cur, dir)
             else
-                nxt = by_id(list, "paw_pin_ok") or best_dir(list, cur, dir)
+                nxt = HLP.by_id(list, "paw_pin_ok") or HLP.best_dir(list, cur, dir)
             end
             if nxt then
                 local cx, cy = focus_paw(paw_kind, nxt, true)
                 return string.format("snap:1;cx=%.1f;cy=%.1f;kind=%s", cx, cy, tostring(nxt.kind or "cell"))
             end
-            local cx, cy = rect_center(cur.r)
-            return stay(cx, cy)
+            local cx, cy = HLP.rect_center(cur.r)
+            return HLP.stay(cx, cy)
         end
     end
-    local nxt = cur and best_dir(list, cur, dir) or start_paw_target(paw_kind, list)
+    local nxt = cur and HLP.best_dir(list, cur, dir) or start_paw_target(paw_kind, list)
     if not nxt then
-        if cur then x, y = rect_center(cur.r) end
-        return stay(x, y)
+        if cur then x, y = HLP.rect_center(cur.r) end
+        return HLP.stay(x, y)
     end
     local cx, cy = focus_paw(paw_kind, nxt, true)
     return string.format("snap:1;cx=%.1f;cy=%.1f;kind=%s", cx, cy, tostring(nxt.kind or "cell"))
@@ -1968,11 +2809,11 @@ function snap(x, y, dir)
     local tab = active_section(w)
     if tab == "eptTasks" and not state.map_filters_mode then
         local ov = map_overlay()
-        if ov == "legend" then return stay(x, y) end
+        if ov == "legend" then return HLP.stay(x, y) end
         return "snap:0"
     end
     if not focus_frame_active() then
-        return stay(x, y)
+        return HLP.stay(x, y)
     end
     local ui = get_tab_ui(tab)
     local cur, list = resolve_current_target(tab, w, ui, x, y)
@@ -1983,11 +2824,20 @@ function snap(x, y, dir)
         nxt = start_target(tab, w, ui, list)
     end
     if not nxt then
-        if cur then x, y = rect_center(cur.r) end
-        return stay(x, y)
+        if cur then x, y = HLP.rect_center(cur.r) end
+        return HLP.stay(x, y)
     end
     local cx, cy = focus(tab, nxt, true)
     return string.format("snap:1;cx=%.1f;cy=%.1f;kind=%s", cx, cy, tostring(nxt.kind or "cell"))
+end
+
+function HLP.sv_can_scroll(sv)
+    if not sv or type(sv.GetMinScrollPos) ~= "function" or type(sv.GetMaxScrollPos) ~= "function" then
+        return false
+    end
+    local okn, mn = pcall(sv.GetMinScrollPos, sv)
+    local okx, mx = pcall(sv.GetMaxScrollPos, sv)
+    return okn and okx and (tonumber(mx) or 0) > (tonumber(mn) or 0)
 end
 
 local function sv_scroll(sv, key, y, dt)
@@ -2030,37 +2880,133 @@ function rs_analog(y, dt)
     end
     local tab = active_section(w)
     if tab == "eptRanking" then
-        -- FIX-LIVE2 12a: C++ CUIPdaWnd::GpScrollAnalog picks the list under the UI cursor.
-        -- Park the (hidden) cursor at a fixed anchor inside the list that holds the white frame,
-        -- so RS scrolls exactly that list and stops at its edge. The anchor is taken when the
-        -- focus moves and kept while scrolling (the focused row itself may scroll away).
         local fid = state.focus_id["eptRanking"]
         local a = state.rank_anchor
         if fid and (not a or a.id ~= fid) then
-            local t = by_id(collect_ranking(w), fid)
+            local t = HLP.by_id(collect_ranking(w), fid)
             if t and t.r then
                 a = { id = fid, x = (t.r.x1 + t.r.x2) * 0.5, y = (t.r.y1 + t.r.y2) * 0.5 }
                 state.rank_anchor = a
             end
         end
         if a and a.id == fid then
-            local cx, cy = cursor_xy()
-            if math.abs(cx - a.x) > 0.5 or math.abs(cy - a.y) > 0.5 then move_cursor(a.x, a.y) end
+            local cx, cy = HLP.cursor_xy()
+            if math.abs(cx - a.x) > 0.5 or math.abs(cy - a.y) > 0.5 then HLP.move_cursor(a.x, a.y) end
+        end
+        local has_ach = false
+        for _, rt in ipairs(collect_ranking(w)) do
+            if type(rt.id) == "string" and rt.id:match("^ach:") then has_ach = true; break end
+        end
+        local achievements = has_ach and type(fid) == "string" and fid:match("^ach:")
+        local function sync_ranking_focus_on_scroll(key)
+            local field = (key == "rank_ach") and "ach" or "rank"
+            local items = HLP.in_field(collect_ranking(w), field)
+            if #items == 0 then return end
+            local cur_fid = state.focus_id["eptRanking"]
+            local cur_i = 1
+            for i = 1, #items do
+                if items[i].id == cur_fid then cur_i = i; break end
+            end
+            local step_h = 40
+            if #items >= 2 and items[1].r and items[2].r then
+                local d = math.abs(items[2].r.y1 - items[1].r.y1)
+                if d >= 16 then step_h = d end
+            elseif items[1].r then
+                local d = math.abs(items[1].r.y2 - items[1].r.y1)
+                if d >= 16 then step_h = d end
+            end
+            local elapsed = math.min(50, math.max(1, tonumber(dt) or 16))
+            local dy = (tonumber(y) or 0) * 0.52 * elapsed
+            local acc = (tonumber(state.rank_rs_acc) or 0) + dy
+            while acc >= step_h and cur_i < #items do
+                cur_i = cur_i + 1
+                acc = acc - step_h
+            end
+            while acc <= -step_h and cur_i > 1 do
+                cur_i = cur_i - 1
+                acc = acc + step_h
+            end
+            if acc > step_h then acc = step_h elseif acc < -step_h then acc = -step_h end
+            state.rank_rs_acc = acc
+            local chosen = items[cur_i]
+            if chosen and chosen.id ~= cur_fid then
+                state.focus_id["eptRanking"] = chosen.id
+                if chosen.r then
+                    local nx = (chosen.r.x1 + chosen.r.x2) * 0.5
+                    local ny = (chosen.r.y1 + chosen.r.y2) * 0.5
+                    state.rank_anchor = { id = chosen.id, x = nx, y = ny }
+                    HLP.move_cursor(nx, ny)
+                end
+            end
+        end
+        local function try_scroll_ranking(list_name, key)
+            local ub = HLP.gget("gp_universal_bridge")
+            if type(ub) == "table" and type(ub.pda_scroll_analog) == "function" then
+                local ok_s, res_s = pcall(ub.pda_scroll_analog, tab, y, dt, key)
+                if ok_s and res_s == true then
+                    sync_ranking_focus_on_scroll(key)
+                    return true
+                end
+            end
+            return false
+        end
+        if achievements then
+            if try_scroll_ranking("achievements_list", "rank_ach") then
+                return true
+            end
+            return try_scroll_ranking("coc_ranking_list", "rank_list")
+        end
+        return try_scroll_ranking("coc_ranking_list", "rank_list")
+    end
+    if tab == "eptLogs" then
+        local ub = HLP.gget("gp_universal_bridge")
+        if type(ub) == "table" and type(ub.pda_scroll_analog) == "function" then
+            local ok_s, res_s = pcall(ub.pda_scroll_analog, tab, y, dt)
+            if ok_s and res_s == true then return true end
         end
         return false
     end
-    if tab == "eptTasks" or tab == "eptLogs" then
+    if tab == "eptTasks" then
         return false
     end
     local ui = get_tab_ui(tab)
     if tab == "eptTaskboard" then
-        return ui and ui.task_list and sv_scroll(ui.task_list, "tb_list", y, dt) or true
+        if not ui then return false end
+        local ff = state.tab_field["eptTaskboard"] or "cat"
+        if ff == "cat" then
+            if ui.category_list and HLP.sv_can_scroll(ui.category_list) and sv_scroll(ui.category_list, "tb_cat", y, dt) then
+                return true
+            end
+            if ui.task_list and sv_scroll(ui.task_list, "tb_list", y, dt) then
+                return true
+            end
+            return false
+        else
+            if ui.task_list and HLP.sv_can_scroll(ui.task_list) and sv_scroll(ui.task_list, "tb_list", y, dt) then
+                return true
+            end
+            local t = HLP.by_id(collect_taskboard(ui, "task"), state.focus_id["eptTaskboard"])
+            local dsv = t and t.item and t.item.scrollbar_description or nil
+            if dsv and HLP.sv_can_scroll(dsv) then
+                stop_desc_scroll()
+                if sv_scroll(dsv, "tb_desc", y, dt) then return true end
+            end
+            if ui.task_list and sv_scroll(ui.task_list, "tb_list", y, dt) then
+                return true
+            end
+            return false
+        end
     elseif tab == "eptRelations" then
-        return ui and ui.companion_listbox and sv_scroll(ui.companion_listbox, "rel_list", y, dt) or true
+        return (ui and ui.companion_listbox and sv_scroll(ui.companion_listbox, "rel_list", y, dt)) == true
     elseif tab == "eptContacts" then
-        return ui and ui.listbox and sv_scroll(ui.listbox, "con_list", y, dt) or true
+        if is_warfare_ui(ui) then
+            return (ui and ui.scroll and sv_scroll(ui.scroll, "warfare_list", y, dt)) == true
+        end
+        return (ui and ui.listbox and sv_scroll(ui.listbox, "con_list", y, dt)) == true
+    elseif tab == "eptWarfare" then
+        return (ui and ui.scroll and sv_scroll(ui.scroll, "warfare_list", y, dt)) == true
     elseif tab == "eptEncyclopedia" then
-        return ui and ui.scrollbar and sv_scroll(ui.scrollbar, "enc_desc", y, dt) or true
+        return (ui and ui.scrollbar and sv_scroll(ui.scrollbar, "enc_desc", y, dt)) == true
     elseif tab == "eptRadio" or tab == "eptGlitched" then
         return true
     elseif tab == "eptNPC" then
@@ -2086,16 +3032,55 @@ end
 local function visible_tabs(w)
     local tc = tab_control(w)
     local out = {}
-    for i = 1, #TAB_ORDER do
-        local id = TAB_ORDER[i]
-        local ok = true
-        if tc and type(tc.GetButtonById) == "function" then
+    local seen = {}
+    local has_getter = tc and (type(tc.GetButtonById) == "function")
+    local has_warfare_btn = false
+    if has_getter then
+        local ok_w, wbtn = pcall(tc.GetButtonById, tc, "eptWarfare")
+        if ok_w and wbtn ~= nil and shown(wbtn) then
+            has_warfare_btn = true
+        end
+    end
+    local spec = resolve_pda_profile(w)
+    local order = (spec and type(spec.tabs_order) == "string" and spec.tabs_order ~= "")
+        and HLP.split_csv(spec.tabs_order) or TAB_ORDER
+    if #order == 0 then order = TAB_ORDER end
+    local warfare_added = false
+    for i = 1, #order do
+        local id = order[i]
+        local ok = not has_getter
+        if has_getter then
             local ok_b, btn = pcall(tc.GetButtonById, tc, id)
             if ok_b and btn ~= nil then
                 ok = shown(btn)
             end
         end
-        if ok then out[#out + 1] = id end
+        if ok and not seen[id] then
+            out[#out + 1] = id
+            seen[id] = true
+            if id == "eptContacts" and has_warfare_btn and not seen["eptWarfare"] then
+                out[#out + 1] = "eptWarfare"
+                seen["eptWarfare"] = true
+                warfare_added = true
+            end
+        end
+    end
+    if has_warfare_btn and not warfare_added and not seen["eptWarfare"] then
+        out[#out + 1] = "eptWarfare"
+        seen["eptWarfare"] = true
+    end
+    if spec and type(spec.dynamic_tabs) == "string" and spec.dynamic_tabs ~= "" then
+        local dyn = HLP.split_csv(spec.dynamic_tabs)
+        for i = 1, #dyn do
+            local id = dyn[i]
+            if not seen[id] and has_getter then
+                local ok_b, btn = pcall(tc.GetButtonById, tc, id)
+                if ok_b and btn ~= nil and shown(btn) then
+                    out[#out + 1] = id
+                    seen[id] = true
+                end
+            end
+        end
     end
     if #out == 0 then out[1] = "eptTasks" end
     return out
@@ -2114,15 +3099,15 @@ local function switch_to_tab(w, next_id)
         pcall(w.SetActiveSubdialog, w, next_id)
     end
     reset_tab_focus(next_id)
-    sync_hints_hidden(get_tab_ui(next_id))
     if next_id == "eptTasks" then
         pda_map("eye_home")
-        move_cursor(MAP_EYE_X, MAP_EYE_Y)
+        local ex, ey = resolve_map_eye(w)
+        HLP.move_cursor(ex, ey)
     else
         ensure_initial_focus()
     end
     state.actions = state.actions + 1
-    last_action = "tab:" .. tostring(next_id)
+    RT.last_action = "tab:" .. tostring(next_id)
 end
 
 local function cycle_tab(w, delta)
@@ -2148,10 +3133,10 @@ local function exit_filters_mode(restore_eye)
     state.map_filters_mode = false
     pda_map("filters_mode:0")
     if restore_eye then
-        move_cursor(state.saved_eye_x or MAP_EYE_X, state.saved_eye_y or MAP_EYE_Y)
+        HLP.move_cursor(state.saved_eye_x or CFG.MAP_EYE_X, state.saved_eye_y or CFG.MAP_EYE_Y)
     end
     state.actions = state.actions + 1
-    last_action = "map_filters:0"
+    RT.last_action = "map_filters:0"
 end
 
 local function rect_hold_reply(r)
@@ -2176,9 +3161,26 @@ local function hovered_paw_delete_menu_item()
         end
     end
     if not txt or txt == "" then return nil, nil, nil end
-    local paw = gget("tasks_placeable_waypoints")
-    if type(paw) ~= "table" or type(paw.action) ~= "table" then return nil, nil, nil end
-    local ac = paw.action[txt]
+    local paw = HLP.gget("tasks_placeable_waypoints")
+    if type(paw) ~= "table" or (type(paw.action) ~= "table" and type(paw.action_codes) ~= "table") then return nil, nil, nil end
+    local ac = type(paw.action) == "table" and paw.action[txt] or nil
+    if not ac and type(paw.action_codes) == "table" and game and type(game.translate_string) == "function" then
+        for k, entry in pairs(paw.action_codes) do
+            local code = type(entry) == "table" and (entry.act or k) or k
+            if (code == "pn_del" or code == "pn_clr" or code == "wp_del")
+                and type(entry) == "table" and type(entry.text) == "string" and entry.text ~= "" then
+                if txt == entry.text then
+                    ac = k
+                    break
+                end
+                local ok_tr, tr_txt = pcall(game.translate_string, entry.text)
+                if ok_tr and tr_txt == txt then
+                    ac = k
+                    break
+                end
+            end
+        end
+    end
     if not ac then return nil, nil, nil end
     local act_code = ac
     if type(paw.action_codes) == "table" and type(paw.action_codes[ac]) == "table" and paw.action_codes[ac].act then
@@ -2193,15 +3195,15 @@ end
 local function handle_paw_button(name, phase, dlg, kind)
     if kind == "ind" then
         if phase ~= "press" then return "used" end
-        local paw = gget("tasks_placeable_waypoints")
+        local paw = HLP.gget("tasks_placeable_waypoints")
         local pin_dlg = paw and paw.GUI_PinOpts
         if name == "LB" then
             if type(dlg.SetPrev) == "function" then
                 pcall(dlg.SetPrev, dlg)
                 state.paw_focus["ind"] = nil
                 state.actions = state.actions + 1
-                last_paw_action = "ind:set_prev"
-                last_action = "paw:" .. last_paw_action
+                RT.last_paw_action = "ind:set_prev"
+                RT.last_action = "paw:" .. RT.last_paw_action
             end
             return "used"
         elseif name == "RB" then
@@ -2209,8 +3211,8 @@ local function handle_paw_button(name, phase, dlg, kind)
                 pcall(dlg.SetNext, dlg)
                 state.paw_focus["ind"] = nil
                 state.actions = state.actions + 1
-                last_paw_action = "ind:set_next"
-                last_action = "paw:" .. last_paw_action
+                RT.last_paw_action = "ind:set_next"
+                RT.last_action = "paw:" .. RT.last_paw_action
             end
             return "used"
         elseif name == "A" then
@@ -2229,12 +3231,14 @@ local function handle_paw_button(name, phase, dlg, kind)
                 close_paw_sidebar()
                 if pin_dlg and shown(pin_dlg) then
                     local plist = collect_paw_modal_targets(pin_dlg, "pin")
-                    local sb = by_id(plist, "paw_pin_sidebar") or by_id(plist, "paw_pin_ok") or plist[1]
-                    if sb then focus_paw("pin", sb, false) end
+                    if type(plist) == "table" then
+                        local sb = HLP.by_id(plist, "paw_pin_sidebar") or HLP.by_id(plist, "paw_pin_ok") or plist[1]
+                        if sb then focus_paw("pin", sb, false) end
+                    end
                 end
                 state.actions = state.actions + 1
-                last_paw_action = "ind:apply"
-                last_action = "paw:ind_apply"
+                RT.last_paw_action = "ind:apply"
+                RT.last_action = "paw:ind_apply"
             end)
             return "used"
         elseif name == "B" then
@@ -2242,8 +3246,10 @@ local function handle_paw_button(name, phase, dlg, kind)
                 close_paw_sidebar()
                 if pin_dlg and shown(pin_dlg) then
                     local plist = collect_paw_modal_targets(pin_dlg, "pin")
-                    local sb = by_id(plist, "paw_pin_sidebar") or by_id(plist, "paw_pin_ok") or plist[1]
-                    if sb then focus_paw("pin", sb, false) end
+                    if type(plist) == "table" then
+                        local sb = HLP.by_id(plist, "paw_pin_sidebar") or HLP.by_id(plist, "paw_pin_ok") or plist[1]
+                        if sb then focus_paw("pin", sb, false) end
+                    end
                 end
             end)
             return "used"
@@ -2253,16 +3259,16 @@ local function handle_paw_button(name, phase, dlg, kind)
 
     local cur, list = resolve_paw_target(dlg, kind)
     local del_id = (kind == "wp") and "paw_wp_reset" or "paw_pin_delete"
-    local is_hold_del_btn = (name == "X") or (name == "A" and cur and cur.id == del_id)
+    local is_hold_del_btn = (name == "A" and cur and cur.id == del_id)
     if is_hold_del_btn then
         if phase == "press" then
             if is_pin_locked(dlg, kind) then return deny() end
-            local del_t = by_id(list, del_id)
+            local del_t = HLP.by_id(list, del_id)
             if not del_t then return deny() end
             focus_paw(kind, del_t, false)
             return rect_hold_reply(del_t.r)
         elseif phase == "release" or phase == "cancel" then
-            last_paw_action = (kind == "wp") and "wp_reset_cancel" or "pin_delete_cancel"
+            RT.last_paw_action = (kind == "wp") and "wp_reset_cancel" or "pin_delete_cancel"
             if name == "A" and phase == "release" then
                 return deny()
             end
@@ -2272,13 +3278,13 @@ local function handle_paw_button(name, phase, dlg, kind)
             defer(function()
                 if kind == "wp" then
                     if type(dlg.Reset) == "function" then pcall(dlg.Reset, dlg) end
-                    last_paw_action = "wp_reset"
+                    RT.last_paw_action = "wp_reset"
                 else
                     if type(dlg.DeletePin) == "function" then pcall(dlg.DeletePin, dlg) end
-                    last_paw_action = "pin_deleted"
+                    RT.last_paw_action = "pin_deleted"
                 end
                 state.actions = state.actions + 1
-                last_action = "paw:" .. last_paw_action
+                RT.last_action = "paw:" .. RT.last_paw_action
             end)
             return "used"
         end
@@ -2292,11 +3298,19 @@ local function handle_paw_button(name, phase, dlg, kind)
         local fn = (type(game.gamepad_open_osk) == "function" and game.gamepad_open_osk)
             or (type(game.gamepad_new_game_keyboard) == "function" and game.gamepad_new_game_keyboard)
         if not fn then return false end
-        local ok_o, opened = pcall(fn, ctrl)
+        local ok_o, opened = pcall(fn, ctrl, "auto", nil, { owner = dlg })
         return ok_o and opened == true
     end
 
-    if name == "LB" or name == "RB" then
+    if name == "X" then
+        defer(function()
+            if type(dlg.OnAccept) == "function" then pcall(dlg.OnAccept, dlg) end
+            state.actions = state.actions + 1
+            RT.last_paw_action = "accept_" .. tostring(kind)
+            RT.last_action = "paw:" .. RT.last_paw_action
+        end)
+        return "used"
+    elseif name == "LB" or name == "RB" then
         if kind == "pin" and cur and cur.argb_ch then
             if is_pin_locked(dlg, kind) then return deny() end
             adjust_paw_argb(dlg, cur.argb_ch, (name == "RB") and ARGB_COARSE_STEP or -ARGB_COARSE_STEP)
@@ -2305,26 +3319,26 @@ local function handle_paw_button(name, phase, dlg, kind)
     elseif name == "Y" then
         if is_pin_locked(dlg, kind) then return deny() end
         local edit_t = (cur and (cur.kind == "edit" or cur.kind == "argb")) and cur
-            or by_id(list, (kind == "wp") and "paw_wp_name" or "paw_pin_input")
+            or HLP.by_id(list, (kind == "wp") and "paw_wp_name" or "paw_pin_input")
         if edit_t then
             focus_paw(kind, edit_t, false)
             if open_osk_for_edit(edit_t.ctrl) then
                 state.actions = state.actions + 1
-                last_paw_action = "osk_y:" .. tostring(kind)
-                last_action = "paw:" .. last_paw_action
+                RT.last_paw_action = "osk_y:" .. tostring(kind)
+                RT.last_action = "paw:" .. RT.last_paw_action
                 return "used"
             end
         end
         state.actions = state.actions + 1
-        last_paw_action = "osk_y:" .. tostring(kind)
-        last_action = "paw:" .. last_paw_action
+        RT.last_paw_action = "osk_y:" .. tostring(kind)
+        RT.last_action = "paw:" .. RT.last_paw_action
         return ""
     elseif name == "B" then
         if kind == "pin" and cur and cur.argb_ch then
-            local chk_t = by_id(list, "paw_pin_argb")
+            local chk_t = HLP.by_id(list, "paw_pin_argb")
             if chk_t then focus_paw(kind, chk_t, false) end
-            last_paw_action = "argb_exit"
-            last_action = "paw:argb_exit"
+            RT.last_paw_action = "argb_exit"
+            RT.last_action = "paw:argb_exit"
             return "used"
         end
         defer(function()
@@ -2339,16 +3353,16 @@ local function handle_paw_button(name, phase, dlg, kind)
             focus_paw(kind, cur, false)
             if open_osk_for_edit(cur.ctrl) then
                 state.actions = state.actions + 1
-                last_paw_action = "osk:" .. cur.id
-                last_action = "paw:" .. last_paw_action
+                RT.last_paw_action = "osk:" .. cur.id
+                RT.last_action = "paw:" .. RT.last_paw_action
                 return "used"
             end
             if cur.ctrl and type(cur.ctrl.CaptureFocus) == "function" then
                 pcall(cur.ctrl.CaptureFocus, cur.ctrl, true)
             end
             state.actions = state.actions + 1
-            last_paw_action = "osk_click:" .. cur.id
-            last_action = "paw:" .. last_paw_action
+            RT.last_paw_action = "osk_click:" .. cur.id
+            RT.last_action = "paw:" .. RT.last_paw_action
             return ""
         elseif cur.kind == "check" then
             if cur.id ~= "paw_pin_lock" and is_pin_locked(dlg, kind) then return deny() end
@@ -2369,42 +3383,43 @@ local function handle_paw_button(name, phase, dlg, kind)
                         if type(dlg.Update) == "function" then pcall(dlg.Update, dlg) end
                     end
                     state.actions = state.actions + 1
-                    last_paw_action = "check:" .. cur.id
-                    last_action = "paw:" .. last_paw_action
+                    RT.last_paw_action = "check:" .. cur.id
+                    RT.last_action = "paw:" .. RT.last_paw_action
                 end
             end)
             return "used"
         elseif cur.id == "paw_pin_sidebar" then
             defer(function()
                 if type(dlg.ToggleSidebar) == "function" then pcall(dlg.ToggleSidebar, dlg) end
+                local paw_m = HLP.gget("tasks_placeable_waypoints")
+                local raw_ind = (type(paw_m) == "table") and paw_m.GUI_PinInd or nil
+                if raw_ind and type(raw_ind.Update) == "function" then
+                    pcall(raw_ind.Update, raw_ind)
+                end
                 local ind = get_open_paw_sidebar()
                 if ind then
+                    if ind.dialog and not shown(ind.dialog) and type(ind.dialog.Show) == "function" then
+                        pcall(ind.dialog.Show, ind.dialog, true)
+                    end
                     state.paw_kind = "ind"
                     state.paw_focus["ind"] = nil
                     local ilist = collect_paw_ind_targets(ind)
-                    if ilist[1] then focus_paw("ind", ilist[1], false) end
+                    if type(ilist) == "table" and ilist[1] then focus_paw("ind", ilist[1], false) end
                 end
                 state.actions = state.actions + 1
-                last_paw_action = "toggle_sidebar"
-                last_action = "paw:toggle_sidebar"
+                RT.last_paw_action = "toggle_sidebar"
+                RT.last_action = "paw:toggle_sidebar"
             end)
             return "used"
         elseif cur.id == "paw_pin_sound" then
             defer(function()
                 if type(dlg.ToggleSound) == "function" then pcall(dlg.ToggleSound, dlg) end
                 state.actions = state.actions + 1
-                last_paw_action = "toggle_sound"
-                last_action = "paw:toggle_sound"
+                RT.last_paw_action = "toggle_sound"
+                RT.last_action = "paw:toggle_sound"
             end)
             return "used"
-        elseif cur.id == "paw_pin_ok" or cur.id == "paw_wp_ok" then
-            defer(function()
-                if type(dlg.OnAccept) == "function" then pcall(dlg.OnAccept, dlg) end
-                state.actions = state.actions + 1
-                last_paw_action = "accept_" .. tostring(kind)
-                last_action = "paw:" .. last_paw_action
-            end)
-            return "used"
+
         elseif cur.id == "paw_pin_cancel" or cur.id == "paw_wp_cancel" then
             defer(function()
                 close_paw_modal_if_open()
@@ -2416,62 +3431,90 @@ local function handle_paw_button(name, phase, dlg, kind)
     return "used"
 end
 
--- FIX-LIVE3 п.21: LB/RB листают фильтры карты (входят в режим фильтров, по кругу)
-local function step_filter(dir)
+local function bit_set_4(mask, bit_idx)
+    local p = 2 ^ bit_idx
+    return math.floor((mask or 0) / p) % 2 == 1
+end
+
+local function apply_map_filter_mask(mask)
+    local m = math.floor(tonumber(mask) or 0xF) % 16
+    local ub = HLP.gget("gp_universal_bridge")
+    if type(ub) == "table" and type(ub.pda_map_set_filters_mask) == "function" then
+        local ok, r = pcall(ub.pda_map_set_filters_mask, m)
+        if ok and (r == true or r == 1) then return true end
+    end
+    if type(game) == "table" and type(game.gamepad_pda_map_set_filters_mask) == "function" then
+        local ok, r = pcall(game.gamepad_pda_map_set_filters_mask, m)
+        if ok and (r == true or r == 1) then return true end
+    end
+    if pda_map("filters_mask:" .. tostring(m)) == "1" then
+        return true
+    end
+    -- Safe fallback: toggle changed filter checkboxes by clicking their rects when C++ export is unavailable
     local filters = collect_filters()
-    if #filters == 0 then return deny() end
-    local t
-    if not state.map_filters_mode then
-        local ex, ey = cursor_xy()
-        state.saved_eye_x, state.saved_eye_y = ex, ey
-        state.map_filters_mode = true
-        pda_map("filters_mode:1")
-        t = (dir > 0) and filters[1] or filters[#filters]
-    else
-        local cur = by_id(filters, state.focus_id["eptTasks"])
-        if not cur then
-            t = (dir > 0) and filters[1] or filters[#filters]
-        else
-            local i = cur.idx + dir
-            if i < 1 then i = #filters elseif i > #filters then i = 1 end
-            t = filters[i]
+    if #filters == 0 then return false end
+    local prev = tonumber(state.map_filter_mask)
+    if prev == nil then prev = 0xF end
+    local ex, ey = HLP.cursor_xy()
+    local click_fn = (type(ub) == "table" and type(ub.cursor_click) == "function") and ub.cursor_click or nil
+    for b = 0, 3 do
+        local ft = filters[b + 1]
+        if ft and ft.r and bit_set_4(prev, b) ~= bit_set_4(m, b) then
+            local fx, fy = HLP.rect_center(ft.r)
+            HLP.move_cursor(fx, fy)
+            if click_fn then
+                pcall(click_fn, 0, true)
+                pcall(click_fn, 0, false)
+            end
         end
     end
-    focus("eptTasks", t, false)
+    if not (ex >= 121 and ex <= 899 and ey >= 43 and ey <= 727) then
+        ex, ey = resolve_map_eye()
+    end
+    HLP.move_cursor(ex, ey)
+    return true
+end
+
+function HLP.set_map_hint_hidden(hidden)
+    local ub = HLP.gget("gp_universal_bridge")
+    if type(ub) ~= "table" or type(ub.pda_map_set_hint_hidden) ~= "function" then return false end
+    local ok, applied = pcall(ub.pda_map_set_hint_hidden, hidden)
+    if not ok or applied ~= true then return false end
+    state.map_hint_hidden = hidden
+    return true
+end
+
+local function cycle_map_filter_preset(direction)
+    local cur_i = tonumber(state.map_filter_preset) or #MAP_FILTER_PRESETS
+    local next_i = ((cur_i - 1 + direction) % #MAP_FILTER_PRESETS) + 1
+    local preset = MAP_FILTER_PRESETS[next_i]
+    if not apply_map_filter_mask(preset.mask) then
+        return deny()
+    end
+    state.map_filter_preset = next_i
+    state.map_filter_mask = preset.mask
+    state.map_filters_mode = false
     state.actions = state.actions + 1
-    last_action = "map_filter_step:" .. tostring(t.id)
+    RT.last_action = string.format("map_filter_preset:%d:0x%X", next_i, preset.mask)
     return "used"
 end
 
 local function handle_map_button(name, phase)
     local ov = map_overlay()
+    if ov ~= "tasks" and state.task_desc_hidden then
+        state.task_desc_hidden = false
+    end
     if state.map_filters_mode then
-        if phase ~= "press" then return "used" end
-        if name == "LB" or name == "RB" then
-            return step_filter(name == "RB" and 1 or -1)
-        elseif name == "Y" or name == "B" then
-            exit_filters_mode(true)
-            return "used"
-        elseif name == "A" then
-            local filters = collect_filters()
-            local cur = by_id(filters, state.focus_id["eptTasks"]) or filters[1]
-            if cur then
-                focus("eptTasks", cur, false)
-                state.actions = state.actions + 1
-                last_action = "map_filter_click:" .. cur.id
-                return ""
-            end
-            return "used"
-        end
-        return "used"
+        exit_filters_mode(false)
+    end
+    if phase == "press" and (ov ~= "" or name ~= "A") then
+        state.last_map_a_ms = 0
     end
 
     if name == "View" then
-        if phase == "press" then return view_hold_reply() end
-        if phase == "release" then
-            defer(function() pda_map("tasks"); state.actions = state.actions + 1; last_action = "map:tasks" end)
-        elseif phase == "hold" then
-            defer(function() pda_map("legend"); state.actions = state.actions + 1; last_action = "map:legend" end)
+        if phase == "press" then
+            if ov == "tasks" then state.task_desc_hidden = false end
+            defer(function() pda_map("tasks"); state.actions = state.actions + 1; RT.last_action = "map:tasks" end)
         end
         return "used"
     end
@@ -2483,11 +3526,11 @@ local function handle_map_button(name, phase)
                 if phase == "press" then
                     return rect_hold_reply(del_rect)
                 elseif phase == "release" or phase == "cancel" then
-                    last_paw_action = "menu_del_cancel"
+                    RT.last_paw_action = "menu_del_cancel"
                     return "used"
                 elseif phase == "hold" then
                     defer(function()
-                        local paw = gget("tasks_placeable_waypoints")
+                        local paw = HLP.gget("tasks_placeable_waypoints")
                         local pbox = state.map_menu.prop_box
                         if paw and type(paw.execute_context_menu_option) == "function" then
                             pcall(paw.execute_context_menu_option, pbox, state.map_menu.id, state.map_menu.level_name, del_txt)
@@ -2500,8 +3543,8 @@ local function handle_map_button(name, phase)
                         state.map_menu.hover_text = ""
                         state.map_menu.hover_rect = nil
                         state.actions = state.actions + 1
-                        last_paw_action = "menu_del:" .. tostring(del_act)
-                        last_action = "map:" .. last_paw_action
+                        RT.last_paw_action = "menu_del:" .. tostring(del_act)
+                        RT.last_action = "map:" .. RT.last_paw_action
                     end)
                     return "used"
                 end
@@ -2513,60 +3556,141 @@ local function handle_map_button(name, phase)
         end
     end
 
+    if name == "X" and ov == "" then
+        if not is_paw_available() then
+            if phase == "press" then
+                defer(function()
+                    local ready, wnd, paw_dialog = is_pda_top_enabled()
+                    if not ready or paw_dialog or not is_gamepad() or active_section(wnd) ~= "eptTasks"
+                        or map_overlay() ~= "" then return end
+                    if pda_map("menu") ~= "1" then
+                        deny()
+                        return
+                    end
+                    state.actions = state.actions + 1
+                    RT.last_action = "map:menu"
+                end)
+            end
+            return "used"
+        end
+        if phase == "press" then
+            return rect_hold_reply(state.x_icon_rect)
+        elseif phase == "release" then
+            defer(function()
+                local ready, wnd, paw_dialog = is_pda_top_enabled()
+                if not ready or paw_dialog or not is_gamepad() or active_section(wnd) ~= "eptTasks"
+                    or map_overlay() ~= "" then return end
+                if pda_map("menu") ~= "1" then
+                    deny()
+                    return
+                end
+                state.actions = state.actions + 1
+                RT.last_action = "map:menu"
+            end)
+            return "used"
+        elseif phase == "hold" then
+            defer(function()
+                local ready, wnd, paw_dialog = is_pda_top_enabled()
+                if not ready or paw_dialog or not is_gamepad() or active_section(wnd) ~= "eptTasks"
+                    or map_overlay() ~= "" then return end
+                on_map_quick_paw()
+            end)
+            return "used"
+        end
+        return "used"
+    end
+
     if phase ~= "press" then return "used" end
     if ov == "legend" then
         return (name == "B") and "" or "used"
-    elseif ov == "tasks" and name == "A" then
-        -- FIX-LIVE3 п.22: A по строке задания — сделать активным и сразу центрировать карту
-        if pda_map("task_pick") == "1" then
+    elseif ov == "tasks" then
+        if name == "A" then
+            -- FIX-LIVE3 п.22: A по строке задания — сделать активным и сразу центрировать карту
+            if pda_map("task_pick") == "1" then
+                state.task_desc_hidden = false
+                state.saved_eye_x, state.saved_eye_y = resolve_map_eye()
+                state.hover_spot = nil
+                state.last_task_pick_ms = now_ms()
+                state.actions = state.actions + 1
+                RT.last_action = "map:task_pick"
+                return "used"
+            end
+            return ""
+        elseif name == "Y" then
+            state.task_desc_hidden = not (state.task_desc_hidden == true)
+            pda_map(state.task_desc_hidden and "task_hide_hint" or "task_show_hint")
             state.actions = state.actions + 1
-            last_action = "map:task_pick"
+            RT.last_action = state.task_desc_hidden and "map:task_hide_hint" or "map:task_show_hint"
             return "used"
+        elseif name == "B" then
+            state.task_desc_hidden = false
+            return ""
         end
-        return ""
-    elseif ov == "menu" or ov == "tasks" then
-        if name == "A" or name == "B" then return "" end
+        return "used"
+    elseif ov == "menu" then
+        if name == "A" then
+            pda_map("propbox_click")
+            state.actions = state.actions + 1
+            RT.last_action = "map:propbox_click"
+            return "used"
+        elseif name == "B" then
+            return ""
+        end
         return "used"
     end
 
     if name == "LB" or name == "RB" then
-        return step_filter(name == "RB" and 1 or -1)
+        return cycle_map_filter_preset(name == "RB" and 1 or -1)
     elseif name == "LS" then
+        state.saved_eye_x, state.saved_eye_y = resolve_map_eye()
+        state.hover_spot = nil
         pda_map("center")
+        pda_map("eye_home")
         state.actions = state.actions + 1
-        last_action = "map:center"
-        return "used"
-    elseif name == "X" then
-        defer(function()
-            if type(game) == "table" and type(game.gamepad_pda_map) == "function" then
-                local r = pda_map("menu")
-                if r == "" then
-                    deny()
-                    return
-                end
-            else
-                local cx, cy = cursor_xy()
-                if not on_map_context_menu_x(65535, 0, 0, 0, 0, 0, nil, nil, cx, cy) then
-                    deny()
-                    return
-                end
-            end
-            state.actions = state.actions + 1
-            last_action = "map:menu"
-        end)
+        RT.last_action = "map:center"
         return "used"
     elseif name == "Y" then
-        local filters = collect_filters()
-        if #filters == 0 then return deny() end
-        local ex, ey = cursor_xy()
-        state.saved_eye_x, state.saved_eye_y = ex, ey
-        state.map_filters_mode = true
-        pda_map("filters_mode:1")
-        focus("eptTasks", filters[1], false)
+        if not HLP.set_map_hint_hidden(not state.map_hint_hidden) then return deny() end
         state.actions = state.actions + 1
-        last_action = "map_filters:1"
+        RT.last_action = state.map_hint_hidden and "map:hide_hint" or "map:show_hint"
         return "used"
-    elseif name == "A" or name == "B" then
+    elseif name == "A" then
+        local cur_t = now_ms()
+        local dbl_win = CFG.MAP_DBL_A_MS or 350
+        if state.last_task_pick_ms > 0 and cur_t >= state.last_task_pick_ms
+            and (cur_t - state.last_task_pick_ms) <= dbl_win then
+            state.last_task_pick_ms = 0
+            state.last_map_a_ms = 0
+            RT.last_action = "map:task_pick_dedup"
+            return "used"
+        end
+        local is_dbl = (state.last_map_a_ms > 0 and cur_t >= state.last_map_a_ms
+            and (cur_t - state.last_map_a_ms) <= dbl_win)
+        if is_dbl then
+            state.last_map_a_ms = 0
+            if pda_map("task_focus") == "1" then
+                state.saved_eye_x, state.saved_eye_y = resolve_map_eye()
+                state.hover_spot = nil
+                state.actions = state.actions + 1
+                RT.last_action = "map:task_focus"
+                return "used"
+            end
+        else
+            state.last_map_a_ms = cur_t
+        end
+        local ub = HLP.gget("gp_universal_bridge")
+        if type(ub) == "table" and type(ub.pda_map_left_click) == "function" then
+            local ok_lc, res_lc = pcall(ub.pda_map_left_click)
+            if ok_lc and res_lc == true then
+                state.actions = state.actions + 1
+                RT.last_action = "map:left_click"
+                return "used"
+            end
+            state.last_map_a_ms = 0
+            return deny()
+        end
+        return ""
+    elseif name == "B" then
         return ""
     end
     return "used"
@@ -2592,7 +3716,7 @@ local function drain_return(tab, w, ui)
                         if list[i].cat_name == state.tb_cat_name then pick = list[i] break end
                     end
                 end
-                pick = pick or by_id(list, "tb:cat:0") or list[1]
+                pick = pick or HLP.by_id(list, "tb:cat:0") or list[1]
             else
                 pick = list[1]
             end
@@ -2626,7 +3750,7 @@ local function handle_taskboard_button(name, phase, w, ui)
                 pcall(ui.OnBtnRefreshClicked, ui)
                 state.ret = { tab = "eptTaskboard", kind = "tb_refresh", check_after = now_ms() + 60, until_ms = now_ms() + 600 }
                 state.actions = state.actions + 1
-                last_action = "tb:refresh"
+                RT.last_action = "tb:refresh"
             end
         end)
         return "used"
@@ -2639,7 +3763,7 @@ local function handle_taskboard_button(name, phase, w, ui)
                     pcall(ui.OnBtnRefreshClicked, ui)
                     state.ret = { tab = "eptTaskboard", kind = "tb_refresh", check_after = now_ms() + 60, until_ms = now_ms() + 600 }
                     state.actions = state.actions + 1
-                    last_action = "tb:refresh"
+                    RT.last_action = "tb:refresh"
                 end
             end)
             return "used"
@@ -2658,7 +3782,7 @@ local function handle_taskboard_button(name, phase, w, ui)
                     state.tb_cat_name = (t.cat_name and t.cat_name ~= "") and t.cat_name or nil
                     focus("eptTaskboard", tasks[1], false)
                     state.actions = state.actions + 1
-                    last_action = "tb:open_cat:" .. t.cat_idx
+                    RT.last_action = "tb:open_cat:" .. t.cat_idx
                 else
                     deny()
                 end
@@ -2688,11 +3812,11 @@ local function handle_taskboard_button(name, phase, w, ui)
                             if cats[i].cat_name == state.tb_cat_name then pick = cats[i] break end
                         end
                     end
-                    pick = pick or by_id(cats, state.tb_cat_id) or cats[1]
+                    pick = pick or HLP.by_id(cats, state.tb_cat_id) or cats[1]
                     if pick then focus("eptTaskboard", pick, false) end
                 end
                 state.actions = state.actions + 1
-                last_action = "tb:accept:" .. t.task_idx
+                RT.last_action = "tb:accept:" .. t.task_idx
             end)
             return "used"
         end
@@ -2708,9 +3832,9 @@ local function handle_taskboard_button(name, phase, w, ui)
                     if cats[i].cat_name == state.tb_cat_name then pick = cats[i] break end
                 end
             end
-            pick = pick or by_id(cats, state.tb_cat_id) or cats[1]
+            pick = pick or HLP.by_id(cats, state.tb_cat_id) or cats[1]
             if pick then focus("eptTaskboard", pick, false) end
-            last_action = "tb:back_to_cat"
+            RT.last_action = "tb:back_to_cat"
             return "used"
         end
         defer(function() switch_to_tab(w, "eptTasks") end)
@@ -2727,7 +3851,7 @@ local function handle_relations_button(name, phase, ui)
                 if ui and type(ui.btn_to_text) == "function" then
                     pcall(ui.btn_to_text, ui)
                     state.actions = state.actions + 1
-                    last_action = "rel:btn_to_text"
+                    RT.last_action = "rel:btn_to_text"
                 end
             end)
         elseif phase == "hold" then
@@ -2735,7 +3859,7 @@ local function handle_relations_button(name, phase, ui)
                 if ui and ui.auto_chk and ui.auto_chk.GetCheck and ui.auto_chk.SetCheck then
                     pcall(function() ui.auto_chk:SetCheck(not ui.auto_chk:GetCheck()) end)
                     state.actions = state.actions + 1
-                    last_action = "rel:auto_chk"
+                    RT.last_action = "rel:auto_chk"
                 end
             end)
         end
@@ -2744,12 +3868,27 @@ local function handle_relations_button(name, phase, ui)
     if phase ~= "press" then return "used" end
     if name == "A" then
         if #collect_relations(ui) > 0 then
-            local cx, cy = cursor_xy()
+            local cx, cy = HLP.cursor_xy()
             defer(function() on_pda_a_extra(cx, cy) end)
         end
         return "used"
-    elseif name == "Y" then
-        return toggle_hints(ui)
+    elseif name == "B" then
+        return ""
+    end
+    return "used"
+end
+
+local function handle_warfare_button(name, phase, w, ui)
+    if phase ~= "press" then return "used" end
+    if name == "A" or name == "View" then
+        if ui and type(ui.btn_map) == "function" then
+            defer(function()
+                pcall(ui.btn_map, ui)
+                state.actions = state.actions + 1
+                RT.last_action = "warfare:btn_map"
+            end)
+        end
+        return "used"
     elseif name == "B" then
         return ""
     end
@@ -2757,6 +3896,9 @@ local function handle_relations_button(name, phase, ui)
 end
 
 local function handle_contacts_button(name, phase, ui)
+    if is_warfare_ui(ui) then
+        return handle_warfare_button(name, phase, pda_wnd(), ui)
+    end
     if name == "View" then
         if phase == "press" then return view_hold_reply() end
         if phase == "release" then
@@ -2768,7 +3910,7 @@ local function handle_contacts_button(name, phase, ui)
                         if type(ui.Reset) == "function" then ui:Reset() end
                     end)
                     state.actions = state.actions + 1
-                    last_action = "con:show_all"
+                    RT.last_action = "con:show_all"
                 end
             end)
         elseif phase == "hold" then
@@ -2779,14 +3921,13 @@ local function handle_contacts_button(name, phase, ui)
                         if type(ui.SaveCheckBoxSettings) == "function" then ui:SaveCheckBoxSettings() end
                     end)
                     state.actions = state.actions + 1
-                    last_action = "con:auto_chk"
+                    RT.last_action = "con:auto_chk"
                 end
             end)
         end
         return "used"
     end
     if phase ~= "press" then return "used" end
-    if name == "Y" then return toggle_hints(ui) end
     if name == "B" then return "" end
     return "used"
 end
@@ -2806,7 +3947,7 @@ local function handle_encyclopedia_button(name, phase, w, ui)
                         end
                     end)
                     state.actions = state.actions + 1
-                    last_action = "enc:image_chk"
+                    RT.last_action = "enc:image_chk"
                 end
             end)
         elseif phase == "hold" then
@@ -2817,7 +3958,7 @@ local function handle_encyclopedia_button(name, phase, w, ui)
                         if type(ui.SaveCheckBoxSettings) == "function" then ui:SaveCheckBoxSettings() end
                     end)
                     state.actions = state.actions + 1
-                    last_action = "enc:msg_chk"
+                    RT.last_action = "enc:msg_chk"
                 end
             end)
         end
@@ -2841,7 +3982,7 @@ local function handle_encyclopedia_button(name, phase, w, ui)
                     state.tab_field["eptEncyclopedia"] = "art"
                     focus("eptEncyclopedia", arts[1], false)
                     state.actions = state.actions + 1
-                    last_action = "enc:cat:" .. t.idx
+                    RT.last_action = "enc:cat:" .. t.idx
                 else
                     deny()
                 end
@@ -2859,7 +4000,7 @@ local function handle_encyclopedia_button(name, phase, w, ui)
                 reset_scrollview(ui.scrollbar, "enc_desc")
                 focus("eptEncyclopedia", t, false)
                 state.actions = state.actions + 1
-                last_action = "enc:art:" .. t.idx
+                RT.last_action = "enc:art:" .. t.idx
             end)
             return "used"
         end
@@ -2869,9 +4010,9 @@ local function handle_encyclopedia_button(name, phase, w, ui)
             state.tab_field["eptEncyclopedia"] = "cat"
             local cats = collect_encyclopedia(ui, "cat")
             local cur_idx = ui and ui.category_list and type(ui.category_list.GetSelectedIndex) == "function" and tonumber(ui.category_list:GetSelectedIndex())
-            local pick = (cur_idx and cur_idx >= 0) and by_id(cats, "cat:" .. cur_idx) or by_id(cats, state.mem_id["eptEncyclopedia:cat"]) or cats[1]
+            local pick = (cur_idx and cur_idx >= 0) and HLP.by_id(cats, "cat:" .. cur_idx) or HLP.by_id(cats, state.mem_id["eptEncyclopedia:cat"]) or cats[1]
             if pick then focus("eptEncyclopedia", pick, false) end
-            last_action = "enc:back_to_cat"
+            RT.last_action = "enc:back_to_cat"
             return "used"
         end
         return ""
@@ -2879,13 +4020,13 @@ local function handle_encyclopedia_button(name, phase, w, ui)
     return "used"
 end
 
-local function is_radio_player_target(t)
+function HLP.is_radio_player_target(t)
     if not t or type(t.id) ~= "string" then return false end
     return t.id:find("^rad:p") ~= nil
 end
 
 local function get_plyr_playing()
-    local rmod = gget("ui_pda_radio_tab")
+    local rmod = HLP.gget("ui_pda_radio_tab")
     if type(rmod) == "table" and type(rmod.get_plyr_param) == "function" then
         local ok_p, p = pcall(rmod.get_plyr_param)
         if ok_p and type(p) == "table" and p.state == true then return true end
@@ -2910,16 +4051,26 @@ local function handle_radio_button(name, phase, w, ui)
     end
     if name == "A" then
         local t = resolve_current_target("eptRadio", w, ui)
-        if not (t and ui and t.cb and type(ui[t.cb]) == "function") then
+        local cb_fn = (t and ui and t.cb and type(ui[t.cb]) == "function" and ui[t.cb]) or nil
+        local use_ch_fallback = false
+        if not cb_fn and t and ui and t.ch_idx and type(ui.On_Radio_Channel) == "function" then
+            cb_fn = ui.On_Radio_Channel
+            use_ch_fallback = true
+        end
+        if not cb_fn then
             return deny()
         end
         defer(function()
             if t.ch_idx then
-                pcall(ui[t.cb], ui, t.ch_idx)
+                if use_ch_fallback then
+                    pcall(cb_fn, ui, t.ch_idx)
+                else
+                    pcall(cb_fn, ui)
+                end
                 state.radio_ch = t.ch_idx
                 state.radio_last_mode = "radio"
             else
-                pcall(ui[t.cb], ui)
+                pcall(cb_fn, ui)
                 if t.id == "rad:rstart" then
                     state.radio_playing = true
                     state.radio_last_mode = "radio"
@@ -2931,47 +4082,47 @@ local function handle_radio_button(name, phase, w, ui)
                     state.radio_last_mode = "player"
                 elseif t.id == "rad:pstop" then
                     state.radio_last_mode = "player"
-                elseif is_radio_player_target(t) then
+                elseif HLP.is_radio_player_target(t) then
                     state.radio_last_mode = "player"
                 else
                     state.radio_last_mode = "radio"
                 end
             end
             state.actions = state.actions + 1
-            last_action = "radio:" .. t.id
+            RT.last_action = "radio:" .. t.id
         end)
         return "used"
     elseif name == "X" then
         -- В34 (= А, [без Миши]): старт / стоп радио или плеера на свободной кнопке X
         if not ui then return deny() end
         local t = resolve_current_target("eptRadio", w, ui)
-        local prefer_player = is_radio_player_target(t) or (not t and state.radio_last_mode == "player")
+        local prefer_player = HLP.is_radio_player_target(t) or (not t and state.radio_last_mode == "player")
         defer(function()
             local p_on = get_plyr_playing()
             local r_on = get_radio_playing(ui)
             if p_on and type(ui.On_Player_Stop) == "function" then
                 pcall(ui.On_Player_Stop, ui)
                 state.radio_last_mode = "player"
-                last_action = "radio:x_pstop"
+                RT.last_action = "radio:x_pstop"
             elseif r_on and type(ui.On_Radio_Stop) == "function" then
                 pcall(ui.On_Radio_Stop, ui)
                 state.radio_playing = false
                 state.radio_last_mode = "radio"
-                last_action = "radio:x_rstop"
+                RT.last_action = "radio:x_rstop"
             elseif prefer_player and type(ui.On_Player_Start) == "function" then
                 pcall(ui.On_Player_Start, ui)
                 state.radio_playing = false
                 state.radio_last_mode = "player"
-                last_action = "radio:x_pstart"
+                RT.last_action = "radio:x_pstart"
             elseif type(ui.On_Radio_Start) == "function" then
                 pcall(ui.On_Radio_Start, ui)
                 state.radio_playing = true
                 state.radio_last_mode = "radio"
-                last_action = "radio:x_rstart"
+                RT.last_action = "radio:x_rstart"
             elseif type(ui.On_Player_Start) == "function" then
                 pcall(ui.On_Player_Start, ui)
                 state.radio_last_mode = "player"
-                last_action = "radio:x_pstart"
+                RT.last_action = "radio:x_pstart"
             end
             state.actions = state.actions + 1
         end)
@@ -2980,18 +4131,25 @@ local function handle_radio_button(name, phase, w, ui)
         -- В34 (= А, [без Миши]): переключение плейлиста MP3-плеера или радиоканала на свободной кнопке Y
         if not ui then return deny() end
         local t = resolve_current_target("eptRadio", w, ui)
-        local use_radio_ch = (get_radio_playing(ui) or (t and not is_radio_player_target(t))) and not get_plyr_playing()
+        local use_radio_ch = (get_radio_playing(ui) or (t and not HLP.is_radio_player_target(t))) and not get_plyr_playing()
         defer(function()
-            if use_radio_ch and type(ui.On_Radio_Channel) == "function" then
+            local next_ch = (state.radio_ch == 1) and 2 or 1
+            local ch_cb_name = (next_ch == 1) and "On_Radio_Channel_1" or "On_Radio_Channel_2"
+            local ch_direct = (type(ui[ch_cb_name]) == "function") and ui[ch_cb_name] or nil
+            local ch_legacy = (not ch_direct and type(ui.On_Radio_Channel) == "function") and ui.On_Radio_Channel or nil
+            if use_radio_ch and (ch_direct or ch_legacy) then
                 if not get_radio_playing(ui) and type(ui.On_Radio_Start) == "function" then
                     pcall(ui.On_Radio_Start, ui)
                     state.radio_playing = true
                 end
-                local next_ch = (state.radio_ch == 1) and 2 or 1
                 state.radio_ch = next_ch
                 state.radio_last_mode = "radio"
-                pcall(ui.On_Radio_Channel, ui, next_ch)
-                last_action = "radio:y_ch" .. tostring(next_ch)
+                if ch_direct then
+                    pcall(ch_direct, ui)
+                else
+                    pcall(ch_legacy, ui, next_ch)
+                end
+                RT.last_action = "radio:y_ch" .. tostring(next_ch)
             elseif type(ui.On_Player_Playlist) == "function" then
                 if not get_plyr_playing() and type(ui.On_Player_Start) == "function" then
                     pcall(ui.On_Player_Start, ui)
@@ -2999,7 +4157,7 @@ local function handle_radio_button(name, phase, w, ui)
                 end
                 state.radio_last_mode = "player"
                 pcall(ui.On_Player_Playlist, ui)
-                last_action = "radio:y_playlist"
+                RT.last_action = "radio:y_playlist"
             end
             state.actions = state.actions + 1
         end)
@@ -3027,7 +4185,7 @@ local function handle_npc_button(name, phase, w, ui)
                 reset_scrollview(ui.scrollbar, "npc_desc")
                 focus("eptNPC", t, false)
                 state.actions = state.actions + 1
-                last_action = "npc:msg:" .. t.idx
+                RT.last_action = "npc:msg:" .. t.idx
             end)
         end
         return "used"
@@ -3072,25 +4230,63 @@ function pda_button(name, phase)
         return handle_taskboard_button(name, phase, w, ui)
     elseif tab == "eptRanking" then
         if phase ~= "press" then return "used" end
-        if name == "Y" then return toggle_hints(ui) end
+
+        if name == "X" and haruka_skills_available() then
+            defer(function()
+                local m = HLP.gget("ui_haru_skills")
+                if not (type(m) == "table" and type(m.start) == "function") then return end
+                if not is_3d_pda_enabled() and w and type(w.HideDialog) == "function" then
+                    pcall(w.HideDialog, w)
+                end
+                pcall(m.start)
+                state.actions = state.actions + 1
+                RT.last_action = "ranking:skills"
+            end)
+            return "used"
+        end
         if name == "B" then return "" end
         return "used"
     elseif tab == "eptRelations" then
         return handle_relations_button(name, phase, ui)
     elseif tab == "eptContacts" then
         return handle_contacts_button(name, phase, ui)
+    elseif tab == "eptWarfare" then
+        return handle_warfare_button(name, phase, w, ui)
     elseif tab == "eptEncyclopedia" then
         return handle_encyclopedia_button(name, phase, w, ui)
     elseif tab == "eptRadio" then
         return handle_radio_button(name, phase, w, ui)
     elseif tab == "eptLogs" then
+        if name == "View" then
+            if phase == "press" then return view_hold_reply() end
+            if phase == "release" then
+                defer(function()
+                    local ub = HLP.gget("gp_universal_bridge")
+                    if type(ub) == "table" and type(ub.pda_logs_toggle_filter) == "function" then
+                        pcall(ub.pda_logs_toggle_filter, 0)
+                    end
+                    state.actions = state.actions + 1
+                    RT.last_action = "logs:filter_news"
+                end)
+            elseif phase == "hold" then
+                defer(function()
+                    local ub = HLP.gget("gp_universal_bridge")
+                    if type(ub) == "table" and type(ub.pda_logs_toggle_filter) == "function" then
+                        pcall(ub.pda_logs_toggle_filter, 1)
+                    end
+                    state.actions = state.actions + 1
+                    RT.last_action = "logs:filter_talk"
+                end)
+            end
+            return "used"
+        end
         if phase ~= "press" then return "used" end
         if name == "A" then
             local t = resolve_current_target("eptLogs", w, ui)
             if t then
                 focus("eptLogs", t, false)
                 state.actions = state.actions + 1
-                last_action = "logs:" .. t.id
+                RT.last_action = "logs:" .. t.id
                 return ""
             end
             return "used"
@@ -3117,7 +4313,7 @@ local function step_task_desc_scroll(tab, ui, dt)
         stop_desc_scroll()
         return
     end
-    local t = ui and by_id(collect_taskboard(ui, "task"), state.focus_id["eptTaskboard"])
+    local t = ui and HLP.by_id(collect_taskboard(ui, "task"), state.focus_id["eptTaskboard"])
     local item = t and t.item or nil
     local sv = item and item.scrollbar_description or nil
     if not sv or type(sv.GetMaxScrollPos) ~= "function" or type(sv.SetScrollPos) ~= "function" then
@@ -3175,55 +4371,55 @@ end
 -- ---------------------------------------------------------------------------
 
 local function xmlh()
-    if not XML_INIT and CScriptXmlInit then
+    if not RT.XML_INIT and CScriptXmlInit then
         local x = CScriptXmlInit()
         if x and type(x.ParseFile) == "function" then
             pcall(x.ParseFile, x, "ui_gp_workshop.xml")
-            XML_INIT = x
+            RT.XML_INIT = x
         end
     end
-    return XML_INIT
+    return RT.XML_INIT
 end
 
-local function icons_mod()
-    local ic = gget("gp_icons")
+function HLP.icons_mod()
+    local ic = HLP.gget("gp_icons")
     return type(ic) == "table" and ic or nil
 end
 
-local function align_mod()
-    local al = gget("gp_hint_align")
+function HLP.align_mod()
+    local al = HLP.gget("gp_hint_align")
     return type(al) == "table" and al or nil
 end
 
 local function resolve_tex(slot)
-    local ic = icons_mod()
+    local ic = HLP.icons_mod()
     if ic and type(ic.tex) == "function" then return ic.tex(slot, "round") end
-    return FALLBACK_TEX[slot] or "ui_gp_xbox_south"
+    return CFG.FALLBACK_TEX[slot] or "ui_gp_xbox_south"
 end
 
 local function strip_px(h)
-    local _, sh = screen_wh()
+    local _, sh = HLP.screen_wh()
     return math.max(1, math.floor(h * sh / 768 + 0.5))
 end
 
 local function icon_tex_ratio(slot)
-    local ic = icons_mod()
+    local ic = HLP.icons_mod()
     if ic and type(ic.dims) == "function" then
         local _, _, tw, th = ic.dims(slot, "round")
         if tw and th and th > 0 then return tw / th end
     end
-    return SHOULDER[slot] and SHOULDER_K or 1
+    return CFG.SHOULDER[slot] and SHOULDER_K or 1
 end
 
 local function strip_icon_box(h_ui, cy, tex, slot)
-    local ic = icons_mod()
-    local al = align_mod()
+    local ic = HLP.icons_mod()
+    local al = HLP.align_mod()
     local h = h_ui * ((ic and type(ic.scale_k) == "function") and ic.scale_k() or 1)
     if al and type(al.icon_scale) == "function" and tex then
         h = h * al.icon_scale(tex)
     end
     local ratio = icon_tex_ratio(slot)
-    local sw, sh = screen_wh()
+    local sw, sh = HLP.screen_wh()
     local px_h = math.max(8, math.floor(h * sh / 768 + 0.5))
     local px_w = (math.abs(ratio - 1) < 0.01) and px_h or math.max(8, math.floor(px_h * ratio + 0.5))
     local iw = (al and type(al.px_w) == "function") and al.px_w(px_w) or (px_w * 1024 / sw)
@@ -3232,26 +4428,35 @@ local function strip_icon_box(h_ui, cy, tex, slot)
     return iw, ih, iy
 end
 
+function get_paw_badges(dlg) return RT.paw_badge_holders[dlg] end
+
+function HLP.safe_field(obj, key)
+    if obj == nil then return nil end
+    if type(obj) == "table" then return obj[key] end
+    local ok, val = pcall(function() return obj[key] end)
+    return ok and val or nil
+end
+
 local function place_strip_icon(st, slot, x, mid)
     local tex = resolve_tex(slot)
-    if st._gp_tex ~= tex and type(st.InitTexture) == "function" then
+    if RT.static_tex_cache[st] ~= tex and type(st.InitTexture) == "function" then
         pcall(st.InitTexture, st, tex)
-        st._gp_tex = tex
+        RT.static_tex_cache[st] = tex
     end
     local iw, ih, iy = strip_icon_box(STRIP_ICON_H, mid, tex, slot)
-    local al = align_mod()
+    local al = HLP.align_mod()
     local ix = (al and type(al.snap_x) == "function") and al.snap_x(x) or x
-    if vector2 then
-        st:SetWndPos(vector2():set(ix, iy))
-        st:SetWndSize(vector2():set(iw, ih))
-    end
+    local vp = HLP.safe_vec2(ix, iy)
+    if vp and st.SetWndPos then pcall(st.SetWndPos, st, vp) end
+    local vs = HLP.safe_vec2(iw, ih)
+    if vs and st.SetWndSize then pcall(st.SetWndSize, st, vs) end
     if GetARGB and st.SetTextureColor then pcall(st.SetTextureColor, st, GetARGB(255, 255, 255, 255)) end
-    st:Show(true)
+    pcall(st.Show, st, true)
     return ix, iy, iw, ih
 end
 
 local function hud_hints_allowed()
-    local ic = icons_mod()
+    local ic = HLP.icons_mod()
     if ic and type(ic.hints_visible) == "function" then
         return ic.hints_visible("menu") ~= false
     end
@@ -3260,7 +4465,7 @@ end
 
 local function paint_paw_dialog_badges(dlg, kind, show_pad)
     if type(dlg) ~= "table" and type(dlg) ~= "userdata" then return end
-    local holder = (type(dlg) == "table") and rawget(dlg, "_gp_paw_badges") or dlg._gp_paw_badges
+    local holder = RT.paw_badge_holders[dlg]
     local want = show_pad == true and shown(dlg) and hud_hints_allowed()
     if not want then
         if holder then
@@ -3269,7 +4474,7 @@ local function paint_paw_dialog_badges(dlg, kind, show_pad)
         end
         return
     end
-    local parent = dlg.dialog or dlg
+    local parent = HLP.safe_field(dlg, "dialog") or dlg
     local xml = xmlh()
     if not xml or not parent then return end
     if not holder then
@@ -3279,7 +4484,7 @@ local function paint_paw_dialog_badges(dlg, kind, show_pad)
         if xs.Enable then pcall(xs.Enable, xs, false) end
         if bs.Enable then pcall(bs.Enable, bs, false) end
         holder = { x_st = xs, b_st = bs }
-        if type(dlg) == "table" then rawset(dlg, "_gp_paw_badges", holder) else dlg._gp_paw_badges = holder end
+        RT.paw_badge_holders[dlg] = holder
     end
     local function place_btn_badge(st, tex_key, btn, slot, allow)
         if not (allow and btn and shown(btn) and btn.GetWndPos and btn.GetHeight) then
@@ -3291,18 +4496,20 @@ local function paint_paw_dialog_badges(dlg, kind, show_pad)
             pcall(st.InitTexture, st, tex)
             holder[tex_key] = tex
         end
-        local pos = btn:GetWndPos()
+        local ok_p, pos = pcall(btn.GetWndPos, btn)
+        if not ok_p then pos = nil end
         local bx = tonumber(pos and pos.x) or 0
         local by = tonumber(pos and pos.y) or 0
-        local bh = tonumber(btn:GetHeight()) or 22
+        local ok_h, bh_raw = pcall(btn.GetHeight, btn)
+        local bh = (ok_h and tonumber(bh_raw)) or 22
         local iw, ih, iy = strip_icon_box(14, by + bh * 0.5, tex, slot)
-        local al = align_mod()
+        local al = HLP.align_mod()
         local pad_l = (al and type(al.px_w) == "function") and al.px_w(4) or 4
         local ix = (al and type(al.snap_x) == "function") and al.snap_x(bx + pad_l) or (bx + pad_l)
-        if vector2 and st.SetWndPos and st.SetWndSize then
-            pcall(st.SetWndPos, st, vector2():set(ix, iy))
-            pcall(st.SetWndSize, st, vector2():set(iw, ih))
-        end
+        local vp = HLP.safe_vec2(ix, iy)
+        if vp and st.SetWndPos then pcall(st.SetWndPos, st, vp) end
+        local vs = HLP.safe_vec2(iw, ih)
+        if vs and st.SetWndSize then pcall(st.SetWndSize, st, vs) end
         if GetARGB and st.SetTextureColor then
             pcall(st.SetTextureColor, st, GetARGB(255, 255, 255, 255))
         end
@@ -3310,90 +4517,30 @@ local function paint_paw_dialog_badges(dlg, kind, show_pad)
     end
     local locked = false
     if kind == "pin" then
-        if dlg.locked == true then locked = true end
-        if dlg.check_lock and type(dlg.check_lock.GetCheck) == "function" then
-            local ok_c, v = pcall(dlg.check_lock.GetCheck, dlg.check_lock)
+        if HLP.safe_field(dlg, "locked") == true then locked = true end
+        local chk = HLP.safe_field(dlg, "check_lock")
+        if chk and type(chk.GetCheck) == "function" then
+            local ok_c, v = pcall(chk.GetCheck, chk)
             if ok_c and v == true then locked = true end
         end
     end
-    local del_btn = (kind == "wp") and dlg.btn_wpreset or dlg.btn_delete
-    place_btn_badge(holder.x_st, "x_tex", del_btn, "X", not locked)
-    place_btn_badge(holder.b_st, "b_tex", dlg.btn_cancel, "B", true)
+    local ok_btn = HLP.safe_field(dlg, "btn_ok")
+    local cancel_btn = HLP.safe_field(dlg, "btn_cancel")
+    place_btn_badge(holder.x_st, "x_tex", ok_btn, "X", true)
+    place_btn_badge(holder.b_st, "b_tex", cancel_btn, "B", true)
 end
 
 local function sync_paw_badges(show_pad)
-    local paw = gget("tasks_placeable_waypoints")
+    local paw = HLP.gget("tasks_placeable_waypoints")
     if type(paw) ~= "table" then return end
     if paw.GUI_WP then
-        paint_paw_dialog_badges(paw.GUI_WP, "wp", show_pad and shown(paw.GUI_WP))
+        pcall(paint_paw_dialog_badges, paw.GUI_WP, "wp", show_pad and shown(paw.GUI_WP))
     end
     if paw.GUI_PinOpts then
-        paint_paw_dialog_badges(paw.GUI_PinOpts, "pin", show_pad and shown(paw.GUI_PinOpts))
+        pcall(paint_paw_dialog_badges, paw.GUI_PinOpts, "pin", show_pad and shown(paw.GUI_PinOpts))
     end
 end
 
-local function paint_tabs(w, tab, pad)
-    local tc = tab_control(w)
-    if not tc then return end
-    tc._gp_pda = tc._gp_pda or {}
-    local holder = tc._gp_pda
-    local show_lr = pad and shown(tc) and not tabs_switching_blocked(w, tab) and not is_paw_modal_open() and hud_hints_allowed()
-    if not show_lr then
-        if holder.lt then holder.lt:Show(false) end
-        if holder.rt then holder.rt:Show(false) end
-        return
-    end
-    local xml = xmlh()
-    if not xml then return end
-    if not holder.lt then
-        holder.lt = xml:InitStatic("icon", tc)
-        holder.rt = xml:InitStatic("icon", tc)
-        if holder.lt.Enable then holder.lt:Enable(false) end
-        if holder.rt.Enable then holder.rt:Enable(false) end
-    end
-    local lt_tex, rt_tex = resolve_tex("LT"), resolve_tex("RT")
-    if holder.lt._gp_tex ~= lt_tex and holder.lt.InitTexture then
-        pcall(holder.lt.InitTexture, holder.lt, lt_tex)
-        holder.lt._gp_tex = lt_tex
-    end
-    if holder.rt._gp_tex ~= rt_tex and holder.rt.InitTexture then
-        pcall(holder.rt.InitTexture, holder.rt, rt_tex)
-        holder.rt._gp_tex = rt_tex
-    end
-    local left_x, right_x, bar_cy = 0, (tc.GetWidth and tonumber(tc:GetWidth()) or 550), (tc.GetHeight and tonumber(tc:GetHeight()) or 27) * 0.5
-    if type(tc.GetButtonById) == "function" then
-        local tabs = visible_tabs(w)
-        local min_x, max_x = nil, nil
-        for i = 1, #tabs do
-            local ok_b, b = pcall(tc.GetButtonById, tc, tabs[i])
-            if ok_b and b and shown(b) and b.GetWndPos and b.GetWidth then
-                local pos = b:GetWndPos()
-                local bx1 = tonumber(pos.x) or 0
-                local bx2 = bx1 + (tonumber(b:GetWidth()) or 79)
-                if not min_x or bx1 < min_x then
-                    min_x = bx1
-                    bar_cy = (tonumber(pos.y) or 0) + (tonumber(b.GetHeight and b:GetHeight() or 27)) * 0.5
-                end
-                if not max_x or bx2 > max_x then max_x = bx2 end
-            end
-        end
-        if min_x then left_x = min_x end
-        if max_x then right_x = max_x end
-    end
-    local ih = 18
-    local ws = gget("utils_xml")
-    local w_k = (ws and type(ws.is_widescreen) == "function" and ws.is_widescreen()) and 0.75 or 1.0
-    local iw = ih * icon_tex_ratio("LT") * w_k
-    local gap = 6 * w_k
-    if vector2 then
-        holder.lt:SetWndSize(vector2():set(iw, ih))
-        holder.lt:SetWndPos(vector2():set(left_x - gap - iw, bar_cy - ih * 0.5))
-        holder.rt:SetWndSize(vector2():set(iw, ih))
-        holder.rt:SetWndPos(vector2():set(right_x + gap, bar_cy - ih * 0.5))
-    end
-    holder.lt:Show(true)
-    holder.rt:Show(true)
-end
 
 local function build_strip_items(w, tab, ui)
     if not w or tab == "eptGlitched" or is_paw_modal_open() then
@@ -3410,14 +4557,19 @@ local function build_strip_items(w, tab, ui)
         items[#items + 1] = { { "LT", "RT" }, L("tabs") }
     end
     if tab == "eptTasks" then
-        if state.map_filters_mode then
-            items[#items + 1] = { { "A" }, L("toggle") }
-        else
-            items[#items + 1] = { { "View" }, L("tasks_legend") }
-            if map_overlay() == "" and pda_map("spot") ~= "" then
-                items[#items + 1] = { { "A" }, L("select") }
-            end
+        local ov = map_overlay()
+        if ov == "tasks" then
+            return {
+                { { "A" }, L("task_pick_mark", "st_gp_pda_task_pick_mark") },
+                { { "Y" }, state.task_desc_hidden and L("task_show_desc", "st_gp_pda_task_show_desc") or L("task_hide_desc", "st_gp_pda_task_hide_desc") },
+                { { "B" }, L("close") },
+            }
         end
+        items[#items + 1] = { { "View" }, L("tasks") }
+        items[#items + 1] = { { "L3" }, L("center") }
+        items[#items + 1] = { { "X" }, is_paw_allowed(w) and L("menu_route") or L("menu") }
+        items[#items + 1] = { { "LB", "RB" }, L("filters") }
+        items[#items + 1] = { { "Y" }, state.map_hint_hidden and L("show_desc") or L("hide_desc") }
     elseif tab == "eptTaskboard" then
         local ff = state.tab_field["eptTaskboard"] or "cat"
         local t = resolve_current_target(tab, w, ui)
@@ -3426,33 +4578,58 @@ local function build_strip_items(w, tab, ui)
         elseif #collect_taskboard(ui, "task") > 0 then
             items[#items + 1] = { { "A" }, L("take") }
         end
+    elseif tab == "eptRanking" then
+        if haruka_skills_available() then
+            items[#items + 1] = { { "X" }, L("skills") }
+        end
     elseif tab == "eptRelations" then
         items[#items + 1] = { { "View" }, L("text_refresh") }
         if #collect_relations(ui) > 0 then
             items[#items + 1] = { { "A" }, L("orders") }
         end
     elseif tab == "eptContacts" then
-        items[#items + 1] = { { "View" }, L("known_refresh") }
+        if is_warfare_ui(ui) then
+            if type(ui.btn_map) == "function" then
+                items[#items + 1] = { { "A" }, L("warfare_map") }
+            end
+        else
+            items[#items + 1] = { { "View" }, L("known_refresh") }
+        end
+    elseif tab == "eptWarfare" then
+        if ui and type(ui.btn_map) == "function" then
+            items[#items + 1] = { { "A" }, L("warfare_map") }
+        end
     elseif tab == "eptEncyclopedia" then
         items[#items + 1] = { { "View" }, L("img_msg") }
         items[#items + 1] = { { "A" }, L("open") }
-    elseif tab == "eptRadio" or tab == "eptLogs" then
+    elseif tab == "eptRadio" then
         items[#items + 1] = { { "A" }, L("press") }
+        items[#items + 1] = { { "X" }, L("radio_play_stop") }
+        items[#items + 1] = { { "Y" }, L("radio_ch_playlist") }
+    elseif tab == "eptLogs" then
+        items[#items + 1] = { { "View" }, L("logs_view_filters", "st_gp_pda_logs_view_filters") }
+        items[#items + 1] = { { "A" }, L("logs_date", "st_gp_pda_logs_date") }
     end
     return items
 end
 
+-- 2D & HUD strip state stored in RT
+
 local function paint_strip(hud, items, show_pad)
     if not hud then return end
-    local s = hud._strip
-    if not show_pad or #items == 0 then
+    local is_2d = (RT.pda_2d_strip_host ~= nil and rawequal(hud, RT.pda_2d_strip_host))
+    local s = is_2d and RT.pda_2d_strip_data or RT.strip_by_hud[hud]
+    if not show_pad or not items or #items == 0 then
         state.view_icon_rect = nil
+        state.x_icon_rect = nil
         if s then
             s.bg:Show(false)
-            for i = 1, 4 do
-                s.items[i].icons[1]:Show(false)
-                s.items[i].icons[2]:Show(false)
-                s.items[i].label:Show(false)
+            for i = 1, STRIP_MAX_SLOTS do
+                if s.items[i] then
+                    s.items[i].icons[1]:Show(false)
+                    s.items[i].icons[2]:Show(false)
+                    s.items[i].label:Show(false)
+                end
             end
             s.key = nil
         end
@@ -3463,7 +4640,7 @@ local function paint_strip(hud, items, show_pad)
     if not s then
         s = { bg = x:InitStatic("strip", hud), items = {} }
         if s.bg.Enable then s.bg:Enable(false) end
-        for i = 1, 4 do
+        for i = 1, STRIP_MAX_SLOTS do
             local ic1, ic2 = x:InitStatic("icon", hud), x:InitStatic("icon", hud)
             local lbl = x:InitTextWnd("label", hud)
             if ic1.Enable then ic1:Enable(false) end
@@ -3471,27 +4648,33 @@ local function paint_strip(hud, items, show_pad)
             if lbl.Enable then lbl:Enable(false) end
             s.items[i] = { icons = { ic1, ic2 }, label = lbl }
         end
-        hud._strip = s
+        if is_2d then
+            RT.pda_2d_strip_data = s
+        else
+            RT.strip_by_hud[hud] = s
+        end
+        if type(hud) == "table" then hud._strip = s end
     end
-    local ic = icons_mod()
+    local n_items = math.min(#items, STRIP_MAX_SLOTS)
+    local ic = HLP.icons_mod()
     local rev = (ic and type(ic.revision) == "function") and ic.revision() or 0
-    local sw, sh = screen_wh()
+    local sw, sh = HLP.screen_wh()
     local key = tostring(sw) .. "x" .. tostring(sh) .. "|r" .. tostring(rev)
-    for i = 1, #items do
+    for i = 1, n_items do
         key = key .. "|" .. table.concat(items[i][1], ",") .. ":" .. items[i][2]
     end
     if s.key == key then return end
     s.key = key
 
-    local al = align_mod()
+    local al = HLP.align_mod()
     local pw = function(px) return (al and al.px_w) and al.px_w(px) or (px * 1024 / sw) end
     local gap = pw(strip_px(STRIP_GAP_H))
     local space = pw(strip_px(STRIP_SPACE_H))
     local step = pw(math.floor(STRIP_STEP_PX * sh / 1080 + 0.5))
     local pad_x = pw(strip_px(STRIP_PAD_X_H))
 
-    local total, widths = 0, {}
-    for i = 1, #items do
+    local item_sum, widths = 0, {}
+    for i = 1, n_items do
         local it = items[i]
         local w_sum = 0
         for _, slot in ipairs(it[1]) do
@@ -3503,15 +4686,23 @@ local function paint_strip(hud, items, show_pad)
         if lab.AdjustWidthToText then lab:AdjustWidthToText() end
         local lw = tonumber(lab:GetWidth()) or 40
         widths[i] = w_sum - space + gap + lw
-        total = total + widths[i] + (i > 1 and step or 0)
+        item_sum = item_sum + widths[i]
     end
 
-    local bg_w = total + 2 * pad_x
-    local bg_x = (al and al.snap_x) and al.snap_x(STRIP_CX - bg_w * 0.5) or (STRIP_CX - bg_w * 0.5)
-    if vector2 then
-        s.bg:SetWndPos(vector2():set(bg_x, STRIP_Y1))
-        s.bg:SetWndSize(vector2():set(bg_w, STRIP_Y2 - STRIP_Y1))
+    local total = item_sum + ((n_items > 1) and ((n_items - 1) * step) or 0)
+    local max_total = 984 - 2 * pad_x
+    if n_items > 1 and total > max_total then
+        step = math.max(pw(8), (max_total - item_sum) / (n_items - 1))
+        total = item_sum + (n_items - 1) * step
     end
+
+    local bg_w = math.min(1008, total + 2 * pad_x)
+    local bg_x = (al and al.snap_x) and al.snap_x(STRIP_CX - bg_w * 0.5) or (STRIP_CX - bg_w * 0.5)
+    if bg_x < 8 then bg_x = 8 end
+    local vbp = HLP.safe_vec2(bg_x, STRIP_Y1)
+    if vbp and s.bg.SetWndPos then s.bg:SetWndPos(vbp) end
+    local vbs = HLP.safe_vec2(bg_w, STRIP_Y2 - STRIP_Y1)
+    if vbs and s.bg.SetWndSize then s.bg:SetWndSize(vbs) end
     s.bg:Show(true)
 
     local cx = STRIP_CX - total * 0.5
@@ -3519,9 +4710,10 @@ local function paint_strip(hud, items, show_pad)
     local _, ih0, iy0 = strip_icon_box(STRIP_ICON_H, cy, resolve_tex("A"), "A")
     local mid = iy0 + ih0 * 0.5
     state.view_icon_rect = nil
+    state.x_icon_rect = nil
 
-    for i = 1, 4 do
-        local it, si = items[i], s.items[i]
+    for i = 1, STRIP_MAX_SLOTS do
+        local it, si = (i <= n_items) and items[i] or nil, s.items[i]
         if it then
             local xx = cx
             for k = 1, 2 do
@@ -3530,6 +4722,8 @@ local function paint_strip(hud, items, show_pad)
                     local ix, iy, iw, ih = place_strip_icon(si.icons[k], slot, xx, mid)
                     if slot == "View" then
                         state.view_icon_rect = { x1 = ix, y1 = iy, x2 = ix + iw, y2 = iy + ih }
+                    elseif slot == "X" then
+                        state.x_icon_rect = { x1 = ix, y1 = iy, x2 = ix + iw, y2 = iy + ih }
                     end
                     xx = xx + iw + space
                 else
@@ -3538,10 +4732,10 @@ local function paint_strip(hud, items, show_pad)
             end
             xx = xx - space + gap
             local ly = (al and al.label_y) and al.label_y(mid, 24, "graffiti19") or (mid - 12)
-            if vector2 then
-                si.label:SetWndPos(vector2():set(xx, ly))
-                si.label:SetWndSize(vector2():set(si.label:GetWidth(), 24))
-            end
+            local vlp = HLP.safe_vec2(xx, ly)
+            if vlp and si.label.SetWndPos then si.label:SetWndPos(vlp) end
+            local vls = HLP.safe_vec2(si.label:GetWidth(), 24)
+            if vls and si.label.SetWndSize then si.label:SetWndSize(vls) end
             si.label:Show(true)
             cx = cx + widths[i] + step
         else
@@ -3559,38 +4753,132 @@ end
 class "UIGpPdaHud" (CUIScriptWnd)
 
 function UIGpPdaHud:__init() super()
-    if self.SetWndRect and Frect then self:SetWndRect(Frect():set(0, 0, 1024, 768)) end
+    local fr = HLP.safe_frect(0, 0, 1024, 768)
+    if self.SetWndRect and fr then self:SetWndRect(fr) end
     if self.SetAutoDelete then self:SetAutoDelete(false) end
     if self.AllowWorkInPause then self:AllowWorkInPause(true) end
 end
 
 function UIGpPdaHud:Update()
     CUIScriptWnd.Update(self)
+    if self._is_2d_host then return end
     tick(true)
 end
 
 function hud_attach()
-    if hud_wnd then return hud_wnd end
+    if RT.hud_wnd then return RT.hud_wnd end
     if not (get_hud and UIGpPdaHud) then return nil end
     local ok_h, h = pcall(get_hud)
     if not (ok_h and h and type(h.AddDialogToRender) == "function") then return nil end
     local ok_w, w = pcall(UIGpPdaHud)
     if ok_w and w then
         pcall(h.AddDialogToRender, h, w)
-        hud_wnd = w
+        RT.hud_wnd = w
     end
-    return hud_wnd
+    return RT.hud_wnd
+end
+
+local function detach_2d_pda_strip()
+    if RT.pda_2d_strip_host then
+        paint_strip(RT.pda_2d_strip_host, nil, false)
+        RT.strip_by_hud[RT.pda_2d_strip_host] = nil
+        if RT.pda_2d_strip_parent and type(RT.pda_2d_strip_parent.DetachChild) == "function" then
+            pcall(RT.pda_2d_strip_parent.DetachChild, RT.pda_2d_strip_parent, RT.pda_2d_strip_host)
+        end
+        RT.pda_2d_strip_host = nil
+        RT.pda_2d_strip_parent = nil
+        RT.pda_2d_strip_data = nil
+    end
+end
+
+local function ensure_2d_pda_strip_host(w)
+    if not w or type(w.AttachChild) ~= "function" then return nil end
+    local wx, wy = 0, 0
+    if type(w.GetWndPos) == "function" then
+        local ok_p, wp = pcall(w.GetWndPos, w)
+        if ok_p and wp then
+            local tx, ty = tonumber(wp.x), tonumber(wp.y)
+            if HLP.is_finite_num(tx) then wx = tx end
+            if HLP.is_finite_num(ty) then wy = ty end
+        end
+    end
+    if RT.pda_2d_strip_host and rawequal(RT.pda_2d_strip_parent, w) then
+        local vp = HLP.safe_vec2(-wx, -wy)
+        if type(RT.pda_2d_strip_host.SetWndPos) == "function" and vp then
+            pcall(RT.pda_2d_strip_host.SetWndPos, RT.pda_2d_strip_host, vp)
+        end
+        return RT.pda_2d_strip_host
+    end
+    detach_2d_pda_strip()
+    local ctor = UIGpPdaHud or HLP.gget("CUIScriptWnd") or HLP.gget("CUIWindow")
+    if not ctor then return nil end
+    local ok_h, host = pcall(ctor)
+    if not (ok_h and host) then return nil end
+    if type(host) == "table" then host._is_2d_host = true end
+    pcall(function() host._is_2d_host = true end)
+    if type(host.SetAutoDelete) == "function" then pcall(host.SetAutoDelete, host, false) end
+    local hfr = HLP.safe_frect(-wx, -wy, 1024 - wx, 768 - wy)
+    if type(host.SetWndRect) == "function" and hfr then pcall(host.SetWndRect, host, hfr) end
+    local hvp = HLP.safe_vec2(-wx, -wy)
+    if type(host.SetWndPos) == "function" and hvp then pcall(host.SetWndPos, host, hvp) end
+    local hvs = HLP.safe_vec2(1024, 768)
+    if type(host.SetWndSize) == "function" and hvs then pcall(host.SetWndSize, host, hvs) end
+    if type(host.Show) == "function" then pcall(host.Show, host, true) end
+    pcall(w.AttachChild, w, host)
+    RT.pda_2d_strip_host = host
+    RT.pda_2d_strip_parent = w
+    return host
+end
+
+local function reset_runtime_state()
+    if state.map_hint_hidden then HLP.set_map_hint_hidden(false) end
+    state.tab = nil
+    state.tab_ui = {}
+    state.tab_field = {}
+    state.focus_id = {}
+    state.mem_id = {}
+    state.rank_anchor = nil
+    state.rank_rs_acc = 0
+    state.tb_cat_id = nil
+    state.tb_cat_name = nil
+    state.contact_key = nil
+    state.map_filters_mode = false
+    state.paw_kind = nil
+    state.paw_focus = {}
+    state.ind_rs_acc = 0
+    state.map_menu = { prop_box = nil, id = nil, level_name = nil, hover_text = "", hover_rect = nil }
+    state.hover_spot = nil
+    state.queue = {}
+    state.sv_acc = {}
+    state.ret = nil
+    state.desc = { item = nil, key = nil, phase = "top", since = 0, pos = 0 }
+    state.last_tick = nil
+    state.last_hud_tick = -1
+    state.view_icon_rect = nil
+    state.x_icon_rect = nil
+
+    state.task_desc_hidden = false
+    state.last_map_a_ms = 0
+    state.last_task_pick_ms = 0
+    RT.XML_INIT = nil
+    RT.paw_badge_holders = setmetatable({}, { __mode = "k" })
+    RT.static_tex_cache = setmetatable({}, { __mode = "k" })
+    RT.paw_upval_idx = setmetatable({}, { __mode = "k" })
 end
 
 function hud_detach()
-    if not hud_wnd then return end
+    reset_runtime_state()
+    state.tab_ui = {}
+    detach_2d_pda_strip()
+    if not RT.hud_wnd then return end
+    RT.strip_by_hud[RT.hud_wnd] = nil
     if get_hud then
         local ok_h, h = pcall(get_hud)
         if ok_h and h and type(h.RemoveDialogToRender) == "function" then
-            pcall(h.RemoveDialogToRender, h, hud_wnd)
+            pcall(h.RemoveDialogToRender, h, RT.hud_wnd)
         end
     end
-    hud_wnd = nil
+    RT.hud_wnd = nil
 end
 
 function tick(from_hud)
@@ -3601,7 +4889,7 @@ function tick(from_hud)
 
     local ok_top, w, paw_dlg = is_pda_top_enabled()
     local gp = is_gamepad()
-    local pad = ok_top and gp and hud_hints_allowed()
+    local pad = ok_top and gp and hud_hints_allowed() and not is_mouse_mode_active()
     sync_paw_badges(pad and paw_dlg ~= nil)
 
     if not (ok_top and gp) then
@@ -3609,38 +4897,55 @@ function tick(from_hud)
         state.map_filters_mode = false
         local pw = pda_wnd()
         if not (pw and shown(pw)) then
+            if state.map_hint_hidden then HLP.set_map_hint_hidden(false) end
             if state.tab ~= nil then reset_tab_focus(nil) end
-            state.hints_synced = nil
-            state.fallback_desc_hidden = false -- FIX-LIVE2 13b: new PDA opening shows descriptions again
+
+            state.task_desc_hidden = false
+            state.last_map_a_ms = 0
+            state.last_task_pick_ms = 0
             state.ret = nil
             if type(state.queue) == "table" then
                 for i = #state.queue, 1, -1 do state.queue[i] = nil end
             end
         end
-        if pw then paint_tabs(pw, active_section(pw), false) end
-        paint_strip(hud_wnd, nil, false)
+        detach_2d_pda_strip()
+        paint_strip(RT.hud_wnd, nil, false)
         return
     end
 
     drain_queue()
     ensure_initial_focus()
     if paw_dlg then
-        if w then paint_tabs(w, active_section(w), false) end
-        paint_strip(hud_wnd, nil, false)
+        detach_2d_pda_strip()
+        paint_strip(RT.hud_wnd, nil, false)
         return
     end
 
     local tab = active_section(w)
+    if state.task_desc_hidden and (tab ~= "eptTasks" or map_overlay() ~= "tasks") then
+        state.task_desc_hidden = false
+    end
     local ui = get_tab_ui(tab)
     drain_return(tab, w, ui)
     step_task_desc_scroll(tab, ui, dt)
 
-    paint_tabs(w, tab, pad)
-    paint_strip(hud_wnd or hud_attach(), build_strip_items(w, tab, ui), pad)
+    local strip_items = build_strip_items(w, tab, ui)
+    if not is_3d_pda_enabled() and w and type(w.AttachChild) == "function" then
+        local host_2d = ensure_2d_pda_strip_host(w)
+        if host_2d then
+            paint_strip(RT.hud_wnd, nil, false)
+            paint_strip(host_2d, strip_items, pad)
+        else
+            paint_strip(RT.hud_wnd or hud_attach(), strip_items, pad)
+        end
+    else
+        detach_2d_pda_strip()
+        paint_strip(RT.hud_wnd or hud_attach(), strip_items, pad)
+    end
 end
 
 local function on_actor_update()
-    if hud_wnd and now_ms() == state.last_hud_tick then return end
+    if RT.hud_wnd and now_ms() == state.last_hud_tick then return end
     tick(false)
 end
 
@@ -3661,11 +4966,11 @@ end
 -- ---------------------------------------------------------------------------
 
 function get_last_action()
-    return last_action
+    return RT.last_action
 end
 
 function get_last_paw_action()
-    return last_paw_action
+    return RT.last_paw_action
 end
 
 function is_npc_pda_active()
@@ -3679,10 +4984,27 @@ function handle_npc_pda_back()
     return false
 end
 
+function on_pda_right_stick_scroll(cur_x, cur_y, wheel_dir, dt_ms_opt, use_focus)
+    if not is_active() then return false end
+    local w_dir = tonumber(wheel_dir) or 0
+    if math.abs(w_dir) < 1e-4 then return false end
+    local dt = tonumber(dt_ms_opt)
+    if not dt or dt <= 0 then
+        dt = 32
+    end
+    local _, w = is_pda_top_enabled()
+    local tab = w and active_section(w) or ""
+    if use_focus and (tab == "eptRanking" or tab == "eptLogs") then
+        return rs_analog(w_dir, dt) == true
+    end
+    return rs_analog(w_dir, dt) == true
+end
+
 function collect_active_pda_lua_targets()
     if is_paw_modal_open() then
         local dlg, kind = get_open_paw_modal()
-        return collect_paw_modal_targets(dlg, kind)
+        local res = collect_paw_modal_targets(dlg, kind)
+        return type(res) == "table" and res or {}
     end
     local w = pda_wnd()
     if not (w and shown(w)) then return {} end
@@ -3691,7 +5013,7 @@ function collect_active_pda_lua_targets()
     local out = {}
     for i = 1, #raw do
         local t = raw[i]
-        local cx, cy = rect_center(t.r)
+        local cx, cy = HLP.rect_center(t.r)
         out[#out + 1] = {
             x1 = t.r.x1, y1 = t.r.y1, x2 = t.r.x2, y2 = t.r.y2,
             cx = cx, cy = cy, w = t.r.x2 - t.r.x1, h = t.r.y2 - t.r.y1,
@@ -3715,27 +5037,28 @@ function on_pda_a_extra(cur_x, cur_y)
         local cx, cy = tonumber(cur_x) or 0, tonumber(cur_y) or 0
         local rels = collect_relations(ui)
         for i = 1, #rels do
-            if rect_contains(rels[i].r, cx, cy) then
+            if HLP.rect_contains(rels[i].r, cx, cy) then
                 comp_id = rels[i].comp_id
                 break
             end
         end
     end
     if not comp_id then return false end
-    local axr = gget("axr_companions")
-    local level_mod = gget("level")
-    local npc = level_mod and type(level_mod.object_by_id) == "function" and level_mod.object_by_id(comp_id)
+    local axr = HLP.gget("axr_companions")
+    local level_mod = HLP.gget("level")
+    local valid_cid = HLP.valid_obj_id(comp_id)
+    local npc = valid_cid ~= nil and level_mod and type(level_mod.object_by_id) == "function" and level_mod.object_by_id(valid_cid)
     if axr and npc then
         if type(axr.set_companion_squad_move_mode) == "function" and type(axr.get_companion_move_mode) == "function" then
             pcall(function()
                 local cur_state = axr.get_companion_move_mode(npc)
                 axr.set_companion_squad_move_mode((cur_state == 2) and 1 or 2, npc)
             end)
-            last_action = "companion_cmd:" .. tostring(comp_id)
+            RT.last_action = "companion_cmd:" .. tostring(comp_id)
             return true
         elseif type(axr.cycle_companions_move_mode) == "function" then
             pcall(axr.cycle_companions_move_mode)
-            last_action = "companion_cmd:" .. tostring(comp_id)
+            RT.last_action = "companion_cmd:" .. tostring(comp_id)
             return true
         end
     end
@@ -3746,6 +5069,7 @@ function cursor_query_target(x, y)
     if not is_paw_modal_open() then return "0" end
     local cx, cy = tonumber(x) or 0, tonumber(y) or 0
     local targets = collect_paw_modal_targets()
+    if type(targets) ~= "table" then return "0" end
     local best = nil
     local best_dist_sq = 32 * 32
     for i = 1, #targets do
@@ -3772,6 +5096,7 @@ function cursor_dpad_snap(dir, x, y)
     local cx, cy = tonumber(x) or 0, tonumber(y) or 0
     if d < 1 or d > 4 then return "0" end
     local targets = collect_paw_modal_targets()
+    if type(targets) ~= "table" then return "0" end
     local cur = nil
     for i = 1, #targets do
         local t = targets[i]
@@ -3781,9 +5106,9 @@ function cursor_dpad_snap(dir, x, y)
     for i = 1, #targets do
         wrapped[i] = { id = "paw:" .. i, r = targets[i] }
     end
-    local best = best_dir(wrapped, cur and { id = "cur", r = cur } or { id = "cur", r = { x1 = cx, y1 = cy, x2 = cx, y2 = cy } }, d)
+    local best = HLP.best_dir(wrapped, cur and { id = "cur", r = cur } or { id = "cur", r = { x1 = cx, y1 = cy, x2 = cx, y2 = cy } }, d)
     if best then
-        local bx, by = rect_center(best.r)
+        local bx, by = HLP.rect_center(best.r)
         return string.format("1;%.1f;%.1f", bx, by)
     end
     return "0"

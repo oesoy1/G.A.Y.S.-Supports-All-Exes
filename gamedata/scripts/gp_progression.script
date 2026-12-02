@@ -36,7 +36,7 @@ OWNED_WINDOWS = {
 }
 
 HOLD_PAUSE_MS = 300
-HOLD_FILL_MS  = 700
+HOLD_FILL_MS  = 400
 SCROLL_SPEED  = 520
 
 local DIR_UP    = 1
@@ -66,7 +66,9 @@ local TEXT_RU = {
     tabs          = "Вкладки",
     learn_hold    = "Выучить (удерж.)",
     trait_hold    = "Улучш./Разбор (удерж.)",
-    confirm_hold  = "Подтвердить (удерж.)",
+    confirm       = "Принять",
+    cancel        = "Отменить",
+    ok            = "Ок",
     reset_hold    = "Сброс (удерж.)",
     reset_slider  = "Сбросить (1.0)",
     slider_step   = "Ползунок",
@@ -83,7 +85,9 @@ local TEXT_EN = {
     tabs          = "Tabs",
     learn_hold    = "Learn (hold)",
     trait_hold    = "Upgr./Destroy (hold)",
-    confirm_hold  = "Confirm (hold)",
+    confirm       = "Accept",
+    cancel        = "Cancel",
+    ok            = "OK",
     reset_hold    = "Reset (hold)",
     reset_slider  = "Reset (1.0)",
     slider_step   = "Slider",
@@ -242,10 +246,10 @@ end
 -- 2. Значки Dot Marks (gp_icons) и полосы подсказок P16 (gp_hint_align S1–S5)
 -- -----------------------------------------------------------------------------
 
-function icon_metrics(button, font)
+function icon_metrics(button, font, is_hold)
     local ic = rawget(_G, "gp_icons")
     local al = rawget(_G, "gp_hint_align")
-    local tex = ic and type(ic.tex) == "function" and ic.tex(button, "round") or ("ui_gp_white_xbox_" .. tostring(button):lower())
+    local tex = ic and type(ic.tex) == "function" and ic.tex(button, "round", is_hold == true) or ("ui_gp_white_xbox_" .. tostring(button):lower())
     local vis_w, vis_h, tex_w, tex_h = 22, 22, 28, 28
     if ic and type(ic.dims) == "function" then
         vis_w, vis_h, tex_w, tex_h = ic.dims(button, "round")
@@ -260,10 +264,10 @@ function icon_metrics(button, font)
     return tex, iw, ih, px_w_total, px_h_total
 end
 
-function place_badge(st, button, x, cy, font, alpha)
+function place_badge(st, button, x, cy, font, alpha, is_hold)
     if not st then return 0 end
     local al = rawget(_G, "gp_hint_align")
-    local tex, iw, ih = icon_metrics(button, font)
+    local tex, iw, ih = icon_metrics(button, font, is_hold == true)
     local ix = al and al.snap_x(x) or x
     local iy = al and al.snap_y(cy - ih * 0.5) or (cy - ih * 0.5)
     if st._gp_tex ~= tex then
@@ -288,7 +292,7 @@ function ring_suffix(st)
     return string.format(":%.1f,%.1f,%.1f,%.1f", r.x1, r.y1, r.x2, r.y2)
 end
 
-function paint_btn_with_badge(holder, slot_key, parent, btn, glyph, font)
+function paint_btn_with_badge(holder, slot_key, parent, btn, glyph, font, is_hold)
     if not btn or not parent then return nil end
     local entry = holder[slot_key]
     local show = is_gamepad() and hints_visible("menu") and shown(btn)
@@ -326,7 +330,7 @@ function paint_btn_with_badge(holder, slot_key, parent, btn, glyph, font)
     local al = rawget(_G, "gp_hint_align")
     local gap = al and al.px_w(6) or (6 * 1024 / 1920)
     local alpha = enabled(btn) and 255 or DIM_ALPHA
-    local iw = place_badge(entry.icon, glyph, p.x + gap, cy, font or "letterica16", alpha)
+    local iw = place_badge(entry.icon, glyph, p.x + gap, cy, font or "letterica16", alpha, is_hold == true)
     local v2 = rawget(_G, "vector2")
     if entry.label and v2 then
         pcall(entry.label.SetText, entry.label, entry.orig_text or "")
@@ -383,7 +387,7 @@ function paint_strip(holder, key, parent, x, y, w, items, show)
     local measured = {}
     for i, it in ipairs(items) do
         local sl = strip.slots[i]
-        local _, iw = icon_metrics(it.glyph, "letterica18")
+        local _, iw = icon_metrics(it.glyph, "letterica18", it.hold == true)
         local tw = 48
         if sl.label then
             pcall(sl.label.SetText, sl.label, it.text or "")
@@ -401,7 +405,7 @@ function paint_strip(holder, key, parent, x, y, w, items, show)
         local it = items[i]
         if it then
             local m = measured[i]
-            local iw = place_badge(sl.icon, it.glyph, cx, cy, "letterica18", it.dim and DIM_ALPHA or 255)
+            local iw = place_badge(sl.icon, it.glyph, cx, cy, "letterica18", it.dim and DIM_ALPHA or 255, it.hold == true)
             local ly = al and al.label_y(cy, 24, "letterica18") or (cy - 12)
             if sl.label and v2 then
                 pcall(sl.label.SetWndPos, sl.label, v2():set(cx + iw + gap, ly))
@@ -725,9 +729,6 @@ function exp_layer(g, s)
 end
 
 local function collect_generic_children(list, root, sv, field)
-    if not root or type(root.controls) == "table" then
-        -- handled by specific collectors when needed
-    end
     local view = sv and abs_rect(sv) or nil
     if type(root) == "table" then
         for k, v in pairs(root) do
@@ -750,18 +751,7 @@ function collect_experience(g, s, layer)
     local list = {}
 
     if layer == "msgbox" then
-        local mb, mb_kind = get_active_msgbox(g)
-        if mb and type(mb.buttons) == "table" then
-            for _, bname in ipairs({ "ok", "yes", "no", "cancel" }) do
-                local btn = mb.buttons[bname]
-                if shown(btn) then
-                    add_target(list, "mb:" .. bname, "msgbox", btn, abs_rect(btn), "btn", {
-                        mb = mb, mb_btn = bname, mb_kind = mb_kind,
-                    })
-                end
-            end
-        end
-        return list
+        return {}
     end
 
     if layer == "combo" and s.combo and s.combo.list then
@@ -933,10 +923,6 @@ function step_experience_button(g, s, name, phase)
                     local sw = g.main_windows.skills and g.main_windows.skills.wnd
                     if sw and sw.can_learn_skill and sw.OnLearn then sw:OnLearn() end
                 end)
-            elseif h.kind == "msgbox_yes" and h.mb then
-                return defer(s, function()
-                    if h.mb.callback_btn_yes then h.mb:callback_btn_yes() end
-                end)
             elseif h.kind == "trait_upgrade" then
                 return defer(s, function()
                     local tw = g.main_windows.traits and g.main_windows.traits.wnd
@@ -964,26 +950,14 @@ function step_experience_button(g, s, name, phase)
             end)
         end
         if name == "X" then
-            if mb and mb.buttons and shown(mb.buttons.yes) then
-                s.hold = { kind = "msgbox_yes", mb = mb }
-                return string.format("hold:%d:%d", HOLD_PAUSE_MS, HOLD_FILL_MS)
-            end
-            return deny()
-        end
-        if name == "A" then
-            local list = collect_experience(g, s, layer)
-            local cur = by_id(list, s.cur_id) or reading_first(list)
-            if not cur or not mb then return deny() end
-            if cur.mb_btn == "yes" then
-                -- В4: подтверждение разрушительного действия/престижа требует удержания X
-                return deny()
-            elseif cur.mb_btn == "no" and mb.callback_btn_no then
-                return defer(s, function() mb:callback_btn_no() end)
-            elseif cur.mb_btn == "cancel" and mb.callback_btn_cancel then
-                return defer(s, function() mb:callback_btn_cancel() end)
-            elseif cur.mb_btn == "ok" and mb.callback_btn_ok then
+            if mb and mb.buttons and shown(mb.buttons.yes) and mb.callback_btn_yes then
+                return defer(s, function() mb:callback_btn_yes() end)
+            elseif mb and mb.buttons and shown(mb.buttons.ok) and mb.callback_btn_ok then
                 return defer(s, function() mb:callback_btn_ok() end)
+            elseif mb and mb.HideMessage then
+                return defer(s, function() mb:HideMessage() end)
             end
+            return "used"
         end
         return "used"
     end
@@ -1068,7 +1042,7 @@ function step_experience_button(g, s, name, phase)
             return defer(s, function()
                 local gm = rawget(_G, "game")
                 if gm and type(gm.gamepad_new_game_keyboard) == "function" then
-                    pcall(gm.gamepad_new_game_keyboard, tab_wnd.search_skill_input)
+                    pcall(gm.gamepad_new_game_keyboard, tab_wnd.search_skill_input, "GenericEdit", nil, { owner = g })
                 end
             end)
         elseif cur.action == "hide_lrn" and tab_wnd then
@@ -1126,8 +1100,14 @@ function paint_experience(g, s)
     local layer = exp_layer(g, s)
     local items = {}
     if layer == "msgbox" then
-        items[#items + 1] = { glyph = "X", text = txt("confirm_hold") }
-        items[#items + 1] = { glyph = "B", text = txt("back") }
+        local mb = get_active_msgbox(g)
+        local is_ok_only = mb and mb.buttons and shown(mb.buttons.ok) and not shown(mb.buttons.yes)
+        if is_ok_only then
+            items[#items + 1] = { glyph = "X", text = txt("ok") }
+        else
+            items[#items + 1] = { glyph = "X", text = txt("confirm") }
+            items[#items + 1] = { glyph = "B", text = txt("cancel") }
+        end
     elseif layer == "combo" then
         items[#items + 1] = { glyph = "A", text = txt("select") }
         items[#items + 1] = { glyph = "B", text = txt("back") }
@@ -1135,9 +1115,9 @@ function paint_experience(g, s)
         items[#items + 1] = { glyph = "LT", text = txt("tabs") }
         items[#items + 1] = { glyph = "A",  text = txt("select") }
         if g.current_wnd == "skills" then
-            items[#items + 1] = { glyph = "X", text = txt("learn_hold") }
+            items[#items + 1] = { glyph = "X", text = txt("learn_hold"), hold = true }
         elseif g.current_wnd == "traits" then
-            items[#items + 1] = { glyph = "X", text = txt("trait_hold") }
+            items[#items + 1] = { glyph = "X", text = txt("trait_hold"), hold = true }
         end
         if haruka_skills_available() then
             items[#items + 1] = { glyph = "View", text = txt("to_skills") }
@@ -1164,7 +1144,7 @@ function collect_laser(g)
             local t = g.tracks[def.name]
             local ctrl = type(t) == "table" and t.ctrl or nil
             if shown(ctrl) then
-                add_target(list, "track:" .. def.name, "sliders", ctrl, abs_rect(ctrl), "slider", {
+                add_target(list, "track:" .. def.name, "sliders", ctrl, abs_rect(ctrl), "trk", {
                     track_def = def, track_entry = t,
                 })
             end
@@ -1176,15 +1156,9 @@ function collect_laser(g)
     if shown(g.chk_hide_alt) then
         add_target(list, "chk:alt", "checks", g.chk_hide_alt, abs_rect(g.chk_hide_alt), "btn", { action = "chk_alt" })
     end
-    if shown(g.btn_reset) then
-        add_target(list, "btn:reset", "footer", g.btn_reset, abs_rect(g.btn_reset), "btn", { action = "reset_hold" })
-    end
     -- E6 / ТЗ 22 §5.3: btn_export скрыт вне режима отладки — добавляем строго при shown(btn_export)
     if shown(g.btn_export) then
         add_target(list, "btn:export", "footer", g.btn_export, abs_rect(g.btn_export), "btn", { action = "export" })
-    end
-    if shown(g.btn_close) then
-        add_target(list, "btn:close", "footer", g.btn_close, abs_rect(g.btn_close), "btn", { action = "close" })
     end
     return list
 end
@@ -1247,14 +1221,9 @@ function step_laser_button(g, s, name, phase)
             return defer(s, function() g.chk_hide_primary:SetCheck(not g.chk_hide_primary:GetCheck()) end)
         elseif cur.action == "chk_alt" and g.chk_hide_alt then
             return defer(s, function() g.chk_hide_alt:SetCheck(not g.chk_hide_alt:GetCheck()) end)
-        elseif cur.action == "reset_hold" then
-            -- В4: сброс ЛЦУ защищён удержанием X 0,3+0,7 с
-            return deny()
         elseif cur.action == "export" then
             if not shown(g.btn_export) or type(g.ExportToDefaults) ~= "function" then return deny() end
             return defer(s, function() g:ExportToDefaults() end)
-        elseif cur.action == "close" then
-            return defer(s, function() if g.Close then g:Close() end end)
         end
     end
     return "used"
@@ -1262,12 +1231,12 @@ end
 
 function paint_laser(g, s)
     local parent = g.back or g
-    s.ui.reset_icon = paint_btn_with_badge(s.ui, "btn_reset", parent, g.btn_reset, "X", "letterica16")
+    s.ui.reset_icon = paint_btn_with_badge(s.ui, "btn_reset", parent, g.btn_reset, "X", "letterica16", true)
     paint_btn_with_badge(s.ui, "btn_close", parent, g.btn_close, "B", "letterica16")
 
     local items = {
         { glyph = "LB", text = txt("coarse_step") },
-        { glyph = "X",  text = txt("reset_hold") },
+        { glyph = "X",  text = txt("reset_hold"), hold = true },
         { glyph = "B",  text = txt("close") },
     }
     local dr = abs_rect(parent)
@@ -1282,9 +1251,16 @@ end
 --    Без касания gp_hooks_vanilla.script (владение W4-HOOKS)!
 -- -----------------------------------------------------------------------------
 
+function lighting_gui()
+    local module = rawget(_G, "ui_ctrl_lighting")
+    local dlg = type(module) == "table" and module.GUI or nil
+    if ENABLED and is_top_dialog(dlg) then return dlg end
+end
+
 function lighting_focused_index(dlg)
     if not dlg or type(dlg.Track) ~= "table" then return 1 end
-    for i = 1, 3 do
+    if dlg._gp_light_owned and is_gamepad() then return dlg._gp_light_idx end
+    for i = 1, #LIGHTING_DEFS do
         local ctrl = dlg.Track[i]
         if ctrl and type(ctrl.IsCursorOverWindow) == "function" then
             local ok, over = pcall(ctrl.IsCursorOverWindow, ctrl)
@@ -1297,26 +1273,96 @@ function lighting_focused_index(dlg)
     return tonumber(dlg._gp_light_idx) or 1
 end
 
-function lighting_reset_current(dlg)
-    dlg = dlg or state.active_light_dlg
-    if not dlg or not shown(dlg) or type(dlg.Track) ~= "table" then return deny() end
-    local idx = lighting_focused_index(dlg)
-    local ctrl = dlg.Track[idx]
-    local spec = LIGHTING_DEFS[idx] or { def = 1.0 }
-    if not ctrl or type(ctrl.GetFValue) ~= "function" or type(ctrl.SetFValue) ~= "function" then
-        return deny()
+local function lighting_track(dlg, index)
+    local track = type(dlg.Track) == "table" and dlg.Track[index]
+    if track and shown(track) and enabled(track)
+        and type(track.GetFValue) == "function" and type(track.SetFValue) == "function" then
+        return track, abs_rect(track)
     end
-    local ok_v, cur = pcall(ctrl.GetFValue, ctrl)
-    cur = ok_v and tonumber(cur) or spec.def
-    if math.abs(cur - spec.def) < 1e-4 then
-        return deny()
+end
+
+local function select_lighting_track(dlg, start, finish, step)
+    for index = start, finish, step do
+        local track, rect = lighting_track(dlg, index)
+        if rect then
+            dlg._gp_light_idx = index
+            dlg._gp_light_owned = true
+            return track, rect
+        end
     end
-    pcall(ctrl.SetFValue, ctrl, spec.def)
-    if type(dlg.Value) == "table" then dlg.Value[idx] = spec.def end
+end
+
+local function current_lighting_track(dlg, initial)
+    local index = initial and not dlg._gp_light_owned and 1 or lighting_focused_index(dlg)
+    local track, rect = select_lighting_track(dlg, index, index, 1)
+    if track then return track, rect end
+    return select_lighting_track(dlg, 1, #LIGHTING_DEFS, 1)
+end
+
+local function set_lighting_value(dlg, index, track, value)
+    if not pcall(track.SetFValue, track, value) then return deny() end
+    if type(dlg.Value) == "table" then dlg.Value[index] = value end
     if type(dlg.Callback_Track) == "function" then
-        pcall(dlg.Callback_Track, dlg, idx, spec.def)
+        pcall(dlg.Callback_Track, dlg, index, value)
     end
     return "used"
+end
+
+function lighting_query()
+    local dlg = lighting_gui()
+    if not dlg or not is_gamepad() then return "hit:0" end
+    local _, rect = current_lighting_track(dlg, true)
+    if not rect then return "hit:0" end
+    local cx, cy = center(rect)
+    return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=trk",
+        cx, cy, rect.x2 - rect.x1, rect.y2 - rect.y1)
+end
+
+function lighting_focused_widget()
+    local dlg = lighting_gui()
+    if not dlg or not is_gamepad() then return nil end
+    local track, rect = current_lighting_track(dlg, true)
+    if not track or not rect then return nil end
+    return track, "trk"
+end
+
+function lighting_snap(_, _, dir)
+    local dlg = lighting_gui()
+    if not dlg or not is_gamepad() then return "snap:0" end
+    local track, rect = current_lighting_track(dlg, true)
+    if not track then return "snap:0" end
+    local index = dlg._gp_light_idx
+    if dir == 1 or dir == 2 then
+        local step = dir == 1 and -1 or 1
+        local finish = dir == 1 and 1 or #LIGHTING_DEFS
+        local _, next_rect = select_lighting_track(dlg, index + step, finish, step)
+        rect = next_rect or rect
+    elseif dir == 3 or dir == 4 then
+        local ok, current = pcall(track.GetFValue, track)
+        current = ok and tonumber(current) or nil
+        if current then
+            local spec = LIGHTING_DEFS[index]
+            local delta = (dir == 3 and -1 or 1) * spec.step
+            local value = math.floor((current + delta) * 1000000 + 0.5) / 1000000
+            value = math.max(spec.min, math.min(spec.max, value))
+            if math.abs(current - value) >= 1e-4 then set_lighting_value(dlg, index, track, value) end
+        end
+    end
+    local cx, cy = center(rect)
+    return string.format("snap:1;cx=%.1f;cy=%.1f;kind=trk", cx, cy)
+end
+
+function lighting_reset_current(dlg)
+    dlg = dlg or lighting_gui() or state.active_light_dlg
+    if not is_top_dialog(dlg) then return deny() end
+    local track = current_lighting_track(dlg)
+    if not track then return deny() end
+    local index = dlg._gp_light_idx
+    local value = LIGHTING_DEFS[index].def
+    local ok, current = pcall(track.GetFValue, track)
+    current = ok and tonumber(current) or nil
+    if not current or math.abs(current - value) < 1e-4 then return deny() end
+    return set_lighting_value(dlg, index, track, value)
 end
 
 function paint_lighting(dlg)
@@ -1408,6 +1454,15 @@ function query(x, y)
     local cx, cy = center(cur.r)
     return string.format("hit:1;cx=%.1f;cy=%.1f;w=%.1f;h=%.1f;kind=%s",
         cx, cy, cur.r.x2 - cur.r.x1, cur.r.y2 - cur.r.y1, cur.kind)
+end
+
+function focused_widget(x, y)
+    local kind, g = current()
+    if not kind then return nil end
+    local s = wnd_state(g, kind)
+    local cur = resolve_focus(kind, g, s, tonumber(x) or 0, tonumber(y) or 0)
+    if not cur or cur.vis == false then return nil end
+    return cur.w, cur.kind
 end
 
 function snap(x, y, dir)
@@ -1609,6 +1664,11 @@ local function hook_laser()
     local orig_upd = cls.Update
     if type(orig_upd) == "function" then
         cls.Update = function(self, ...)
+            if shown(self) then
+                state.active_laser_dlg = self
+            elseif rawequal(state.active_laser_dlg, self) then
+                state.active_laser_dlg = nil
+            end
             local r = orig_upd(self, ...)
             tick_window("laser", self)
             return r
@@ -1642,16 +1702,30 @@ local function hook_lighting()
     local orig_upd = cls.Update
     if type(orig_upd) == "function" then
         cls.Update = function(self, ...)
-            state.active_light_dlg = self
+            if shown(self) then
+                state.active_light_dlg = self
+            elseif rawequal(state.active_light_dlg, self) then
+                state.active_light_dlg = nil
+            end
+            if not is_gamepad() then self._gp_light_owned = nil end
             lighting_focused_index(self)
             local r = orig_upd(self, ...)
             paint_lighting(self)
             return r
         end
     end
+    local orig_close = cls.Close
+    if type(orig_close) == "function" then
+        cls.Close = function(self, ...)
+            self._gp_light_idx = 1
+            self._gp_light_owned = nil
+            if rawequal(state.active_light_dlg, self) then state.active_light_dlg = nil end
+            return orig_close(self, ...)
+        end
+    end
     if type(m.gamepad_reset_current) ~= "function" then
         m.gamepad_reset_current = function()
-            return lighting_reset_current(state.active_light_dlg)
+            return lighting_reset_current()
         end
     end
     return true
@@ -1706,6 +1780,22 @@ function install_bridge_wrap()
     return true
 end
 
+function on_net_destroy()
+    state.active_laser_dlg = nil
+    state.active_light_dlg = nil
+    state.desc_hidden_fb   = false
+    XML = nil
+end
+
+function on_gui_hide()
+    if state.active_laser_dlg and not shown(state.active_laser_dlg) then
+        state.active_laser_dlg = nil
+    end
+    if state.active_light_dlg and not shown(state.active_light_dlg) then
+        state.active_light_dlg = nil
+    end
+end
+
 function on_game_start()
     if gp_compat and gp_compat.is_engine_compatible and not gp_compat.is_engine_compatible() then return end
     install_hooks()
@@ -1716,5 +1806,8 @@ function on_game_start()
             install_hooks()
             install_bridge_wrap()
         end)
+        reg("GUI_on_hide", on_gui_hide)
+        reg("actor_on_net_destroy", on_net_destroy)
+        reg("on_game_load", on_net_destroy)
     end
 end

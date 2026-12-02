@@ -19,9 +19,9 @@ _GP_FILE_MARKER = "GAYS_REL1_20261114"
 ENABLED = true
 STOP_MS = 150             -- «движение = клик»: рамка стоит на цели столько мс (ТЗ §1 п. 12, уточнить на стенде)
 HOLD_PAUSE = 300          -- удержание: пауза, затем кольцо (ТЗ §1 п. 4)
-HOLD_FILL = 700
+HOLD_FILL = 400
 local FIELD_HOLD_FILL = 400
-PICKUP_FILL = 1500        -- «Взять» в окошке: 0,3 + 1,5 с (ТЗ §9)
+PICKUP_FILL = 400         -- «Взять» в окошке: 0,3 + 0,4 с
 RETURN_MS = 3000          -- ждать сброса окна после ремонта/модификации не дольше
 SPARE_RETURN_MS = 1500
 REOPEN_GAP_MS = 400       -- Update окна не шёл дольше — окно открыто заново
@@ -34,11 +34,9 @@ TABS = { "state", "repair", "upgrade", "craft" }
 TAB_DLG = { state = "dlg_state", repair = "dlg_repair", upgrade = "dlg_upgrade", craft = "dlg_craft" }
 TAB_OPEN = { state = "OnButton_state", repair = "OnButton_repair", upgrade = "OnButton_upgrade", craft = "OnButton_craft" }
 FIRST_FIELD = { state = "kits", repair = "inv", upgrade = "inv", craft = "sec" }
--- где рамка на цели = клик после остановки
-CLICK_FIELDS = { craft = { sec = true, rec = true } }
 -- B — шаг назад: поле -> поле (нет записи — выход в игру)
 BACK = { repair = { spares = "parts", parts = "inv" }, upgrade = { tree = "inv" },
-    craft = { comp = "rec", rec = "sec", ins = "sec", flt = "sec" } }
+    craft = { comp = "rec", rec = "sec", ins = "sec" } }
 -- детали ремонта по кругу (ТЗ §6): 6 верх, 1 слева вверху, 2 слева внизу, 3 низ, 4 справа внизу, 5 справа вверху
 PART_NAV = {
     [6] = { [3] = 1, [4] = 5, [2] = 3 },
@@ -54,12 +52,11 @@ ACTION = { repair = { btn = "btn_repair", fn = "Repair", text = "ui_mm_repair" }
 FURN = {
     { id = "f:use", btn = "btn_use_workshop", glyph = "X", text = "st_use_workshop" },
     { id = "f:stash", btn = "btn_access_stash", glyph = "Y", text = "st_access_stash" },
-    { id = "f:pickup", btn = "btn_pickup", glyph = "B", text = "st_pickup" },
+    { id = "f:pickup", btn = "btn_pickup", glyph = "B", text = "st_pickup", hold = true },
     { id = "f:close", btn = "btn_close", glyph = "B", text = "st_close" },
 }
 SHOULDER = { LB = true, RB = true, LT = true, RT = true }
 CIRCLE_K = 1.5            -- круг значка / высота заглавной подписи (ТЗ §4, В8: провайдер gp_icons Dot Marks)
-RING_SCALE_K = 0.945      -- UICursor::RenderHoldIconRing рисует внешний радиус на 0.945 от половины меньшей стороны
 MELTER_REINIT_MS = 600    -- окно ожидания отложенного перескана melter_reinit (0,1 с в nearby_stashes)
 -- нижняя плашка (ТЗ §3): ед. UI экрана (dialog 124,50 + макет x 49…727, y 678…706)
 STRIP = { x1 = 173, y1 = 728, x2 = 851, y2 = 756 }
@@ -72,10 +69,6 @@ DIM_ALPHA = 110           -- значок на серой (недоступно�
 LABELS_RU = {
     select = "Выбрать", parts = "Запчасти", place = "Поставить", mark = "Отметить", layer = "Слой",
     instructions = "Инструкции", back = "Назад", exit = "Выход",
-    toggle = "Переключить", search = "Поиск", clear = "Сбросить",
-    avail_off = "[ ] Только доступные", avail_on = "[x] Только доступные",
-    search_ph = "Поиск...", search_fmt = "Поиск: %s",
-    no_recipes = "Нет подходящих рецептов",
     loot_all_hold = "Взять всё (удерж.)",
     loot_all_tap = "Взять всё",
     loot_one_hold = "Взять выбранное (удерж.)",
@@ -85,10 +78,6 @@ LABELS_RU = {
 LABELS_EN = {
     select = "Select", parts = "Spare parts", place = "Install", mark = "Mark", layer = "Layer",
     instructions = "Instructions", back = "Back", exit = "Exit",
-    toggle = "Toggle", search = "Search", clear = "Clear",
-    avail_off = "[ ] Available only", avail_on = "[x] Available only",
-    search_ph = "Search...", search_fmt = "Search: %s",
-    no_recipes = "No matching recipes",
     loot_all_hold = "Loot all (hold)",
     loot_all_tap = "Loot all",
     loot_one_hold = "Loot selected (hold)",
@@ -100,7 +89,7 @@ state = {
     layer = "mod", mem = {}, queue = {}, gui = nil, tab = nil, place = false, last_tick = nil,
     stop_id = nil, stop_at = 0, stop_done = false, cur_id = nil, cur_field = nil,
     spare_from = nil, spare_ret = nil, ret = nil, hold = nil, tree_acc = nil,
-    craft_only_avail = false, craft_search = "", craft_cat = nil, flt_from = nil,
+    craft_selected_rec = nil,
     furn = nil, furn_place = false, last_ftick = nil, fqueue = {},
     clicks = 0, denies = 0, actions = 0,
 }
@@ -161,7 +150,24 @@ function cursor_xy()
     return 0, 0
 end
 
+local function is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function safe_set_pos(wnd, x, y)
+    if wnd and vector2 and is_finite_num(x) and is_finite_num(y) then
+        wnd:SetWndPos(vector2():set(x, y))
+    end
+end
+
+local function safe_set_size(wnd, w, h)
+    if wnd and vector2 and is_finite_num(w) and is_finite_num(h) then
+        wnd:SetWndSize(vector2():set(w, h))
+    end
+end
+
 function move_cursor(x, y)
+    if not (is_finite_num(x) and is_finite_num(y)) then return end
     if SetCursorPosition and vector2 then
         pcall(function() SetCursorPosition(vector2():set(x, y)) end)
     end
@@ -190,41 +196,6 @@ function hints_shown()
     return true
 end
 
-function lower_text(s)
-    if type(s) ~= "string" or s == "" then return "" end
-    local n = #s
-    local out = {}
-    local i = 1
-    while i <= n do
-        local b = s:byte(i)
-        local b2 = (i < n) and s:byte(i + 1) or nil
-        if b >= 65 and b <= 90 then
-            out[#out + 1] = string.char(b + 32)
-            i = i + 1
-        elseif (b == 208 or b == 209) and b2 and b2 >= 128 and b2 <= 191 then
-            if b == 208 and b2 == 129 then
-                out[#out + 1] = string.char(209, 145)
-            elseif b == 208 and b2 >= 144 and b2 <= 159 then
-                out[#out + 1] = string.char(208, b2 + 32)
-            elseif b == 208 and b2 >= 160 and b2 <= 175 then
-                out[#out + 1] = string.char(209, b2 - 32)
-            else
-                out[#out + 1] = s:sub(i, i + 1)
-            end
-            i = i + 2
-        elseif b == 168 then
-            out[#out + 1] = string.char(184)
-            i = i + 1
-        elseif b >= 192 and b <= 223 then
-            out[#out + 1] = string.char(b + 32)
-            i = i + 1
-        else
-            out[#out + 1] = string.char(b)
-            i = i + 1
-        end
-    end
-    return table.concat(out)
-end
 
 function rw()
     local m = _G.gp_inv_rework
@@ -239,7 +210,29 @@ function deny()
     return "used"
 end
 
+function bridge_has_cap(name)
+    local ub = rawget(_G, "gp_universal_bridge")
+    if type(ub) == "table" and type(ub.has_cap) == "function" then
+        local ok, v = pcall(ub.has_cap, name)
+        if ok then return v == true end
+    end
+    return true
+end
+
 function is_russian()
+    if ui_options then
+        local loc
+        if type(ui_options.curr_localization) == "function" then
+            local ok, v = pcall(ui_options.curr_localization)
+            if ok then loc = v end
+        elseif type(ui_options.curr_localization) == "string" then
+            loc = ui_options.curr_localization
+        end
+        if type(loc) == "string" and loc ~= "" then
+            loc = loc:lower()
+            return loc == "rus" or loc == "ukr"
+        end
+    end
     local s = game and game.translate_string and game.translate_string("ui_total_weight") or ""
     return type(s) == "string" and s:find("[\192-\255]") ~= nil
 end
@@ -287,7 +280,8 @@ end
 
 -- "furn"/"ws" и окно, если рамка верстака сейчас работает
 function current()
-    if not ENABLED or not is_gamepad() then return nil end
+    if not ENABLED then return nil end
+    install_hooks()
     local new_game = _G.gp_new_game
     local character = new_game and new_game.current()
     if character then return "new_game", character end
@@ -301,6 +295,7 @@ end
 -- Движок (через gp_bridge.inv_focus_frame_active) каждый кадр: рамка вместо курсора, LS прыгает по целям
 function focus_frame_active()
     install_hooks()
+    if not is_gamepad() then return false end
     return current() ~= nil
 end
 
@@ -350,7 +345,16 @@ function cc_targets(list, cc, field)
 end
 
 function collect_state(list, dlg)
-    for i = 1, 6 do
+    local max_kits = 6
+    local fp = rawget(_G, "gp_ui_fingerprint")
+    if type(fp) == "table" and type(fp.resolve_screen_profile) == "function" then
+        local ok_p, prof = pcall(fp.resolve_screen_profile, "workshop", dlg)
+        if ok_p and type(prof) == "table" and type(prof.spec) == "table" then
+            local tc = tonumber(prof.spec.toolkit_count)
+            if tc and tc >= 1 and tc <= 6 then max_kits = tc end
+        end
+    end
+    for i = 1, max_kits do
         local w = dlg.toolkit_b and dlg.toolkit_b[i]
         if not shown(w) then w = dlg.toolkit_ico and dlg.toolkit_ico[i] end
         if shown(w) then add_target(list, "kits:" .. i, "kits", w, abs_rect(w), "btn") end
@@ -403,244 +407,7 @@ function collect_upgrade(list, dlg)
     collect_tree(list, dlg)
 end
 
--- VIDEO1-FIX 2026-11-17: building the filter strip used to throw inside the
--- per-frame workshop tick (CUIEditBox:Show before AttachChild -> Runtime Error),
--- so _gpws_flt was never stored and 7 windows + an orphan edit box were created
--- again every frame until the engine ran out of memory ("not enough memory"
--- crash on opening the workbench). Now: one attempt per dialog, guarded.
-function ensure_craft_filter_ui(dlg)
-    if not dlg then return nil end
-    if dlg._gpws_flt ~= nil then return dlg._gpws_flt or nil end
-    dlg._gpws_flt = false
-    local ok, f = pcall(build_craft_filter_ui, dlg)
-    if ok and f then
-        dlg._gpws_flt = f
-        return f
-    end
-    return nil
-end
-
-function build_craft_filter_ui(dlg)
-    local x = xmlh()
-    local f = {
-        avail_bg = x:InitStatic("strip", dlg),
-        avail_txt = x:InitTextWnd("measure16", dlg),
-        search_bg = x:InitStatic("strip", dlg),
-        search_txt = x:InitTextWnd("measure16", dlg),
-        clear_bg = x:InitStatic("strip", dlg),
-        clear_txt = x:InitTextWnd("measure16", dlg),
-        empty_txt = x:InitTextWnd("measure16", dlg),
-    }
-    -- VIDEO1-FIX2: a bare CUIEditBox() has no texture/font and throws a C++
-    -- "Runtime Error" on Show (BusyHands popup even inside pcall). Build it from
-    -- XML like MCM does (ui_gp_workshop.xml <edit>), text-window fallback below.
-    if x.InitEditBox then
-        local ok, eb = pcall(x.InitEditBox, x, "edit", dlg)
-        if ok and eb then
-            eb:Show(false)
-            f.edit = eb
-        end
-    end
-    if not f.edit then
-        f.edit = x:InitTextWnd("measure16", dlg)
-        f.edit:Show(false)
-    end
-    f.avail_bg:SetWndPos(vector2():set(34, 64))
-    f.avail_bg:SetWndSize(vector2():set(146, 22))
-    f.avail_txt:SetWndPos(vector2():set(40, 63))
-    f.avail_txt:SetWndSize(vector2():set(136, 24))
-    f.search_bg:SetWndPos(vector2():set(188, 64))
-    f.search_bg:SetWndSize(vector2():set(183, 22))
-    f.search_txt:SetWndPos(vector2():set(194, 63))
-    f.search_txt:SetWndSize(vector2():set(171, 24))
-    f.clear_bg:SetWndPos(vector2():set(375, 64))
-    f.clear_bg:SetWndSize(vector2():set(24, 22))
-    f.clear_txt:SetWndPos(vector2():set(383, 63))
-    f.clear_txt:SetWndSize(vector2():set(16, 24))
-    f.clear_txt:SetText("x")
-    f.empty_txt:SetWndPos(vector2():set(194, 210))
-    f.empty_txt:SetWndSize(vector2():set(171, 24))
-    f.empty_txt:Show(false)
-    return f
-end
-
-function craft_recipe_title(sec)
-    if not sec then return "" end
-    local u = rawget(_G, "ui_item")
-    if type(u) == "table" and type(u.get_sec_name) == "function" then
-        local ok, n = pcall(u.get_sec_name, sec)
-        if ok and type(n) == "string" and n ~= "" then return n .. " " .. tostring(sec) end
-    end
-    return tostring(tr(sec)) .. " " .. tostring(sec)
-end
-
-function build_craft_stock(dlg)
-    local actor = rawget(_G, "db") and db.actor
-    if not (actor and actor.iterate_inventory) then return nil end
-    local belt = {}
-    if actor.iterate_belt then
-        pcall(actor.iterate_belt, actor, function(_, arty)
-            if arty and arty.id then belt[arty:id()] = true end
-        end)
-    end
-    local seen = {}
-    local counts = {}
-    local ammo_boxes = {}
-    local ammo_partials = {}
-    local function add_item(_, item)
-        if not (item and item.id and item.section) then return end
-        local id = item:id()
-        if seen[id] or belt[id] then return end
-        seen[id] = true
-        local sec = item:section()
-        local is_ammo = IsItem and IsItem("ammo", sec)
-        if is_ammo and item.ammo_get_count and item.ammo_box_size then
-            local sz = item:ammo_get_count() or 0
-            local bsz = item:ammo_box_size() or 1
-            if sz >= bsz then
-                ammo_boxes[sec] = (ammo_boxes[sec] or 0) + 1
-            else
-                local prev = ammo_partials[sec]
-                if not prev then
-                    ammo_partials[sec] = sz
-                elseif prev + sz >= bsz then
-                    ammo_boxes[sec] = (ammo_boxes[sec] or 0) + 1
-                    ammo_partials[sec] = nil
-                end
-            end
-        else
-            local cnt = (IsItem and IsItem("multiuse", nil, item) and item.get_remaining_uses and item:get_remaining_uses()) or 1
-            counts[sec] = (counts[sec] or 0) + cnt
-        end
-    end
-    pcall(actor.iterate_inventory, actor, add_item, nil)
-    local stash_id = dlg and (dlg.stashId or (dlg.owner and dlg.owner.stashId))
-    if stash_id and get_object_by_id then
-        local st_obj = get_object_by_id(stash_id)
-        if st_obj and st_obj.iterate_inventory_box then
-            pcall(st_obj.iterate_inventory_box, st_obj, add_item, nil)
-        end
-    end
-    return { counts = counts, ammo = ammo_boxes }
-end
-
-function craft_recipe_available(dlg, v, ci, stock)
-    if ci and ci.flags and ci.flags.available ~= nil then return ci.flags.available == true end
-    if type(v) ~= "table" then return true end
-    if v.available ~= nil then return v.available == true end
-    if v.rsp and dlg.recipes_items and not dlg.recipes_items[v.rsp] then return false end
-    if v.tool and dlg.toolkits_state and not dlg.toolkits_state[v.tool] then return false end
-    if stock then
-        for k = 1, 4 do
-            local comp = v[k]
-            if type(comp) == "table" and comp[1] then
-                local sec, req = comp[1], tonumber(comp[2]) or 1
-                local have = (IsItem and IsItem("ammo", sec)) and (stock.ammo[sec] or 0) or (stock.counts[sec] or 0)
-                if have < req then return false end
-            end
-        end
-    end
-    return true
-end
-
-function apply_craft_filter(dlg)
-    if not dlg or dlg._gpws_filtering then return end
-    local f = ensure_craft_filter_ui(dlg)
-    local cc = type(dlg.CC) == "table" and dlg.CC.list or nil
-    if not cc then return end
-    local q = lower_text(state.craft_search or "")
-    local only = state.craft_only_avail == true
-    if not only and q == "" then
-        if f then f.empty_txt:Show(false) end
-        return
-    end
-    dlg._gpws_filtering = true
-    local r = type(dlg.recipes) == "table" and dlg.last_type and dlg.recipes[dlg.last_type] or nil
-    local stock = only and build_craft_stock(dlg) or nil
-    local had_any, kept = false, 0
-    if type(r) == "table" and type(cc.Reinit) == "function" then
-        local inv, ind = {}, {}
-        for i, v in pairs(r) do
-            had_any = true
-            local title = q ~= "" and lower_text(craft_recipe_title(v.sec)) or ""
-            local ok_q = (q == "" or title:find(q, 1, true) ~= nil)
-            local ok_a = (not only) or craft_recipe_available(dlg, v, nil, stock)
-            if ok_q and ok_a then
-                kept = kept + 1
-                inv[kept] = v.sec
-                ind[kept] = i
-            end
-        end
-        cc:Reinit(inv, ind)
-        if type(cc.cell) == "table" then
-            for _, ci in pairs(cc.cell) do
-                if shown(ci) and ci.Colorize and ci.flags then
-                    local rv = r[ci.flags.info]
-                    local unlocked = rv and (not rv.rsp or (dlg.recipes_items and dlg.recipes_items[rv.rsp]))
-                    ci:Colorize(unlocked and "def" or "hide")
-                end
-            end
-        end
-    elseif type(cc.cell) == "table" then
-        for _, ci in ipairs(cc.cell) do
-            local sec = ci and ci.section
-            if sec or (ci and ci.ID) then
-                had_any = true
-                local rv = r and ci.flags and r[ci.flags.info] or nil
-                local title = q ~= "" and lower_text(craft_recipe_title(sec or tostring(ci.ID))) or ""
-                local ok_q = (q == "" or title:find(q, 1, true) ~= nil)
-                local ok_a = (not only) or craft_recipe_available(dlg, rv, ci, stock)
-                local show_ci = ok_q and ok_a
-                ci:Show(show_ci)
-                if show_ci then kept = kept + 1 end
-            end
-        end
-    end
-    if f then
-        f.empty_txt:SetText(label("no_recipes"))
-        f.empty_txt:Show(had_any and kept == 0)
-    end
-    dlg._gpws_filtering = false
-end
-
-function refresh_craft_list(dlg)
-    if not dlg or type(dlg.ListItems) ~= "function" then return end
-    dlg._gpws_applied = false
-    local ok, err = pcall(dlg.ListItems, dlg)
-    if not ok and printf then printf("! [gp_workshop] ListItems: %s", tostring(err)) end
-    if not dlg._gpws_applied then apply_craft_filter(dlg) end
-end
-
-function set_craft_search(dlg, text)
-    text = tostring(text or "")
-    state.craft_search = text
-    local f = dlg and dlg._gpws_flt
-    if f and f.edit and f.edit.SetText then
-        pcall(f.edit.SetText, f.edit, text)
-    end
-    refresh_craft_list(dlg)
-end
-
-function open_craft_search_osk(dlg)
-    local f = ensure_craft_filter_ui(dlg)
-    if not f or not f.edit then return deny() end
-    pcall(f.edit.SetText, f.edit, state.craft_search or "")
-    f.osk_open = true
-    if game and game.gamepad_new_game_keyboard then
-        pcall(game.gamepad_new_game_keyboard, f.edit)
-    elseif f.edit.CaptureFocus then
-        pcall(f.edit.CaptureFocus, f.edit, true)
-    end
-    return "used"
-end
-
 function collect_craft(list, dlg)
-    local f = ensure_craft_filter_ui(dlg)
-    if f then
-        if shown(f.avail_bg) then add_target(list, "flt:avail", "flt", f.avail_bg, abs_rect(f.avail_bg), "btn") end
-        if shown(f.search_bg) then add_target(list, "flt:search", "flt", f.search_bg, abs_rect(f.search_bg), "btn") end
-        if shown(f.clear_bg) then add_target(list, "flt:clear", "flt", f.clear_bg, abs_rect(f.clear_bg), "btn") end
-    end
     local lm = dlg.list_menu
     if shown(lm) and lm.GetSize then
         local ok, n = pcall(lm.GetSize, lm)
@@ -835,21 +602,7 @@ function nav(tab, dlg, list, cur, dir)
             same[#same + 1] = t
         end
     end
-    local nxt = best_dir(same, cur.r, dir)
-    if nxt then return nxt end
-    if tab == "craft" then
-        if dir == 1 and (cur.field == "sec" or cur.field == "rec") then
-            state.flt_from = cur
-            return by_id(list, cur.field == "rec" and "flt:search" or "flt:avail")
-        end
-        if dir == 2 and cur.field == "flt" then
-            if cur.id == "flt:avail" then
-                return pick_field(tab, dlg, list, "sec")
-            end
-            return pick_field(tab, dlg, list, "rec") or pick_field(tab, dlg, list, "sec")
-        end
-    end
-    return nil
+    return best_dir(same, cur.r, dir)
 end
 
 -- Цель вне окна прокрутки: докрутить список/дерево, прямоугольник сдвинуть на ту же величину
@@ -920,6 +673,7 @@ end
 
 -- gp_bridge.cursor_query_target: цель под курсором (ответ окончательный — иначе движок ищет свои контролы)
 function query(x, y)
+    if not is_gamepad() then return nil end
     local kind, g = current()
     if not kind then return nil end
     x, y = tonumber(x) or 0, tonumber(y) or 0
@@ -941,6 +695,7 @@ end
 
 -- gp_bridge.cursor_dpad_snap: прыжок крестовины/LS (dir 1 вверх, 2 вниз, 3 влево, 4 вправо)
 function snap(x, y, dir)
+    if not is_gamepad() then return nil end
     local kind, g = current()
     if not kind then return nil end
     x, y, dir = tonumber(x) or 0, tonumber(y) or 0, tonumber(dir) or 0
@@ -963,6 +718,7 @@ function snap(x, y, dir)
         if cur and kind == "ws" then x, y = center(cur.r) end
         return stay(x, y)
     end
+    if kind == "ws" and state.spare_ret then state.spare_ret.manual = true end
     local cx, cy = focus(t, true)
     return string.format("snap:1;cx=%.1f;cy=%.1f;kind=%s", cx, cy, t.kind)
 end
@@ -989,18 +745,13 @@ end
 function click(dlg, t)
     state.clicks = state.clicks + 1
     if t.field == "sec" then
-        local prev_cat = state.craft_cat
-        if prev_cat == nil then prev_cat = list_selected_index(dlg.list_menu) end
-        if prev_cat ~= t.sec and state.craft_search ~= "" then
-            state.craft_search = ""
-            if dlg._gpws_flt and dlg._gpws_flt.edit and dlg._gpws_flt.edit.SetText then
-                pcall(dlg._gpws_flt.edit.SetText, dlg._gpws_flt.edit, "")
-            end
-        end
-        state.craft_cat = t.sec
+        state.craft_selected_rec = nil
         local lm = dlg.list_menu
         pcall(lm.SetSelectedIndex, lm, t.sec)
-        refresh_craft_list(dlg)
+        if type(dlg.ListItems) == "function" then
+            local ok, err = pcall(dlg.ListItems, dlg)
+            if not ok and printf then printf("! [gp_workshop] ListItems: %s", tostring(err)) end
+        end
         return
     end
     if t.cc then
@@ -1158,11 +909,6 @@ function back_target(tab, dlg, list, field)
         local t = from and by_id(list, from.id)
         if t then return t end
         to = from and from.field or to
-    elseif tab == "craft" and field == "flt" then
-        local from = state.flt_from
-        local t = from and by_id(list, from.id)
-        if t then return t end
-        to = from and from.field or to
     end
     while to do
         local prefer = (to == "parts" and state.spare_from) and ("parts:" .. state.spare_from) or nil
@@ -1178,9 +924,15 @@ function action_hold(tab, dlg, cur, list)
     local b = a and dlg[a.btn]
     local recipe
     if tab == "craft" then
-        recipe = cur and cur.field == "rec" and cur or selected_in(dlg, in_field(list, "rec"))
+        local sel = selected_in(dlg, in_field(list, "rec"))
+        local tracked = state.craft_selected_rec
+        if sel and (not tracked or tracked.id == sel.id) then
+            recipe = sel
+        end
+        if not (shown(b) and enabled(b) and recipe) then return deny() end
+    else
+        if not (shown(b) and enabled(b)) then return deny() end
     end
-    if not (shown(b) and (enabled(b) or recipe)) then return deny() end
     state.hold = { tab = tab, obj_id = selected_obj_id(tab, dlg), recipe = recipe, category = dlg.last_type }
     return string.format("hold:%d:%d", HOLD_PAUSE, HOLD_FILL) .. ring_suffix(dlg._gpws_icon)
 end
@@ -1221,29 +973,25 @@ function press_a(g, tab, dlg, cur)
             return "used"
         end
     elseif tab == "craft" then
-        if f == "flt" then
-            if cur.id == "flt:avail" then
-                defer(function()
-                    state.craft_only_avail = not state.craft_only_avail
-                    refresh_craft_list(dlg)
-                end)
-                return "used"
-            end
-            if cur.id == "flt:search" then
-                return open_craft_search_osk(dlg)
-            end
-            if cur.id == "flt:clear" then
-                defer(function()
-                    set_craft_search(dlg, "")
-                    local l2 = collect("ws", g)
-                    local st2 = by_id(l2, "flt:search")
-                    if st2 then focus(st2) end
-                end)
-                return "used"
-            end
-        end
         if f == "sec" then defer(function() open_and_enter(g, cur, "rec") end) return "used" end
-        if f == "rec" then defer(function() open_and_enter(g, cur, "comp") end) return "used" end
+        if f == "rec" then
+            defer(function()
+                local t2, d2 = active_tab(g)
+                if t2 ~= "craft" or not d2 then return end
+                local l2 = collect("ws", g)
+                local target = by_id(l2, cur.id)
+                if not target then return end
+                click(d2, target)
+                state.craft_selected_rec = {
+                    id = target.id,
+                    ci = target.ci,
+                    idx = target.idx,
+                    category = d2.last_type,
+                }
+                focus(target)
+            end)
+            return "used"
+        end
     end
     return deny()
 end
@@ -1274,19 +1022,11 @@ function ws_press(g, name)
     if name == "B" then
         local t = back_target(tab, dlg, list, cur and cur.field or state.cur_field)
         if not t then return "" end
+        if state.spare_ret then state.spare_ret.manual = true end
         focus(t)
         return "used"
     end
     if name == "X" then
-        if tab == "craft" and cur and cur.field == "flt" and (state.craft_search or "") ~= "" then
-            defer(function()
-                set_craft_search(dlg, "")
-                local l2 = collect("ws", g)
-                local st2 = by_id(l2, "flt:search")
-                if st2 then focus(st2) end
-            end)
-            return "used"
-        end
         return action_hold(tab, dlg, cur, list)
     end
     if name == "A" then
@@ -1315,6 +1055,7 @@ end
 
 -- Движок: кнопка в верстаке/окошке (phase "press" | "release" | "hold")
 function ws_button(name, phase)
+    if not is_gamepad() then return "" end
     local kind, g = current()
     if not kind then return "" end
     name, phase = tostring(name), tostring(phase)
@@ -1359,12 +1100,7 @@ function drain_stop(tab, dlg, list)
     end
     if t.id ~= state.stop_id then
         state.stop_id, state.stop_at, state.stop_done = t.id, now(), false
-        return t
     end
-    local fields = CLICK_FIELDS[tab]
-    if state.stop_done or not (fields and fields[t.field]) or now() - state.stop_at < STOP_MS then return t end
-    state.stop_done = true
-    if not is_selected(dlg, t) then click(dlg, t) end
     return t
 end
 
@@ -1388,7 +1124,26 @@ function drain_return(tab, dlg)
     state.stop_id, state.stop_at, state.stop_done = t.id, t0, true
 end
 
--- Запасная поставлена: список закрылся — рамка на эту деталь (ТЗ §6, §18 п. 11)
+function next_damaged_part(dlg, parts, from_i)
+    if type(dlg.parts) ~= "table" then return nil end
+    local new_con = type(dlg.new_con) == "table" and dlg.new_con or nil
+    local start = tonumber(from_i) or 0
+    for step = 1, 6 do
+        local i = ((start + step - 1) % 6) + 1
+        if i ~= start then
+            local p = dlg.parts[i]
+            if type(p) == "table" and p.sec and p.sec ~= "na"
+                and type(p.con) == "number" and p.con < 100
+                and not (new_con and new_con[i] ~= nil) then
+                local t = by_id(parts, "parts:" .. tostring(i))
+                if t then return t end
+            end
+        end
+    end
+    return nil
+end
+
+-- Запасная поставлена: список закрылся — рамка на следующую повреждённую деталь (или обратно на эту)
 function drain_spare(tab, dlg)
     local s = state.spare_ret
     if not s then return end
@@ -1400,9 +1155,10 @@ function drain_spare(tab, dlg)
     cc_targets(list, type(dlg.CC) == "table" and dlg.CC.parts or nil, "spares")
     if #list > 0 then return end
     state.spare_ret = nil
+    if s.manual then return end
     local parts = {}
     collect_parts(parts, dlg)
-    local t = by_id(parts, "parts:" .. tostring(s.i))
+    local t = next_damaged_part(dlg, parts, s.i) or by_id(parts, "parts:" .. tostring(s.i))
     if t then focus(t) end
 end
 
@@ -1413,24 +1169,9 @@ function reset_open(g)
     state.tab = nil
     state.ret, state.spare_ret, state.spare_from, state.hold = nil, nil, nil, nil
     state.stop_id, state.cur_id, state.cur_field = nil, nil, nil
-    state.instructions_from, state.flt_from = nil, nil
-    state.craft_only_avail, state.craft_search, state.craft_cat = false, "", nil
-    if g and g.dlg_craft and g.dlg_craft._gpws_flt and g.dlg_craft._gpws_flt.edit and g.dlg_craft._gpws_flt.edit.SetText then
-        pcall(g.dlg_craft._gpws_flt.edit.SetText, g.dlg_craft._gpws_flt.edit, "")
-    end
+    state.instructions_from = nil
+    state.craft_selected_rec = nil
     install_desc_hooks(g)
-end
-
-function sync_craft_search_edit(dlg)
-    local f = dlg and dlg._gpws_flt
-    if not (f and f.edit and f.edit.GetText) then return end
-    local ok, txt = pcall(f.edit.GetText, f.edit)
-    txt = ok and tostring(txt or "") or ""
-    if txt ~= (state.craft_search or "") then
-        f.osk_open = false
-        state.craft_search = txt
-        refresh_craft_list(dlg)
-    end
 end
 
 function tick_ws(g)
@@ -1442,19 +1183,13 @@ function tick_ws(g)
     local tab, dlg = active_tab(g)
     if not tab then return end
     if tab ~= state.tab then
-        if state.tab == "craft" and (state.craft_only_avail or state.craft_search ~= "") then
-            state.craft_only_avail, state.craft_search = false, ""
-            if g.dlg_craft and g.dlg_craft._gpws_flt and g.dlg_craft._gpws_flt.edit and g.dlg_craft._gpws_flt.edit.SetText then
-                pcall(g.dlg_craft._gpws_flt.edit.SetText, g.dlg_craft._gpws_flt.edit, "")
-            end
-        end
         state.tab = tab
         state.place = true
         state.cur_id, state.cur_field = nil, nil
-        state.instructions_from, state.flt_from = nil, nil
+        state.instructions_from = nil
+        state.craft_selected_rec = nil
         state.stop_id, state.ret, state.spare_ret, state.spare_from = nil, nil, nil, nil
     end
-    if tab == "craft" then sync_craft_search_edit(dlg) end
     local pad = is_gamepad()
     local list = collect("ws", g)
     local cur
@@ -1524,6 +1259,7 @@ end
 -- gp_bridge.cursor_rs_analog: описание открыто — листает описание и больше ничего (ТЗ §1 п. 16);
 -- скрыто — дерево модификаций или список под курсором, плавно
 function rs_analog(y, dt)
+    if not is_gamepad() then return false end
     local kind, g = current()
     if not kind or kind == "furn" or kind == "stove" then return false end
     if kind == "new_game" then return gp_new_game.scroll(g, y, dt) end
@@ -1581,13 +1317,19 @@ end
 
 -- Окно у рамки: слева, если не влезает — справа (как gp_inv_rework.place_desc)
 function place_box(dialog, w, h, target)
+    if not (dialog and type(target) == "table"
+        and is_finite_num(w) and is_finite_num(h)
+        and is_finite_num(target.x1) and is_finite_num(target.x2)
+        and is_finite_num(target.y1) and is_finite_num(target.y2)) then
+        return nil, nil
+    end
     local gap = 6
     local x = target.x1 - gap - w
     if x < 2 then x = target.x2 + gap end
     if x + w > 1022 then x = math.max(2, 1022 - w) end
     local y = (target.y1 + target.y2) * 0.5 - h * 0.5
     y = math.max(2, math.min(y, 766 - h))
-    dialog:SetWndPos(vector2():set(x, y))
+    safe_set_pos(dialog, x, y)
     return x, y
 end
 
@@ -1633,9 +1375,9 @@ function screen_h()
     return math.max(1, d and tonumber(d.height) or 1080)
 end
 
-function icon_tex(glyph)
+function icon_tex(glyph, is_hold)
     local ic = icons()
-    if ic and ic.tex then return ic.tex(glyph, "round") end
+    if ic and ic.tex then return ic.tex(glyph, "round", is_hold == true) end
     return glyph
 end
 
@@ -1686,17 +1428,17 @@ local TAB_SCALE_X = 775 / 969
 local TAB_FONT = "graffiti19"
 local TAB_CAP_Y = 37
 local TAB_GEOMETRY = {
-    { left = 156, width = 181, center = 205, icon_w = 14, icon_h = 14 },
-    { left = 305, width = 191, center = 321, icon_w = 38, icon_h = 18 },
-    { left = 465, width = 191, center = 450, icon_w = 16, icon_h = 18 },
-    { left = 624, width = 191, center = 579, icon_w = 25, icon_h = 18 },
+    { left = 156, width = 181, center = 205, center_43 = 232, icon_w = 14, icon_h = 14 },
+    { left = 305, width = 191, center = 321, center_43 = 397, icon_w = 38, icon_h = 18 },
+    { left = 465, width = 191, center = 450, center_43 = 556, icon_w = 16, icon_h = 18 },
+    { left = 624, width = 191, center = 579, center_43 = 716, icon_w = 25, icon_h = 18 },
 }
 
 -- Значок Dot Marks (round): видимый левый край x, середина на линии cy, базовая визуальная высота круга px.
 -- Возвращает видимую ширину значка в ед. UI (с компенсацией прозрачного поля PAD в текстуре).
-function place_icon(st, glyph, x, cy, px, alpha)
+function place_icon(st, glyph, x, cy, px, alpha, is_hold)
     local a = align()
-    local vw, vh, tw, th = icon_dims(glyph)
+    local vw, _, tw, th = icon_dims(glyph)
     local box_h = math.max(8, math.floor(px * th / 22 + 0.5))
     local box_w = (tw == th) and box_h or math.max(8, math.floor(box_h * tw / th + 0.5))
     local vis_w = box_w * vw / tw
@@ -1717,14 +1459,13 @@ function place_icon(st, glyph, x, cy, px, alpha)
         ix, iy = x - pad_x * 1024 / 1920, cy - ih * 0.5
         vis_w_ui = vis_w * 1024 / 1920
     end
-    local tex = icon_tex(glyph)
+    local tex = icon_tex(glyph, is_hold == true)
     if st._gpws_tex ~= tex then
         st:InitTexture(tex)
         st._gpws_tex = tex
     end
-    st._gpws_ring_k = (vh / th) / RING_SCALE_K
-    st:SetWndPos(vector2():set(ix, iy))
-    st:SetWndSize(vector2():set(iw, ih))
+    safe_set_pos(st, ix, iy)
+    safe_set_size(st, iw, ih)
     if GetARGB then st:SetTextureColor(GetARGB(alpha or 255, 255, 255, 255)) end
     st:Show(true)
     return vis_w_ui
@@ -1733,8 +1474,10 @@ end
 function paint_tabs(g, active, pad)
     local al = align()
     local w, h = al.screen()
+    local wide = utils_xml and utils_xml.is_widescreen and utils_xml.is_widescreen() == true
+    local scale_x = wide and TAB_SCALE_X or 1.0
     local tabs = g._gpws.tabs
-    local relayout = not tabs or tabs.w ~= w or tabs.h ~= h
+    local relayout = not tabs or tabs.w ~= w or tabs.h ~= h or tabs.wide ~= wide
     if not tabs then
         local xml = xmlh()
         local parent = g.dialog
@@ -1742,8 +1485,8 @@ function paint_tabs(g, active, pad)
         for i, name in ipairs(TABS) do
             local spec = TAB_GEOMETRY[i]
             local segment = xml:InitStatic("tab_art", parent)
-            segment:SetWndPos(vector2():set(spec.left * TAB_SCALE_X, 21))
-            segment:SetWndSize(vector2():set(spec.width * TAB_SCALE_X, 34))
+            safe_set_pos(segment, spec.left * scale_x, 21)
+            safe_set_size(segment, spec.width * scale_x, 34)
             segment:Enable(false)
             local icon = xml:InitStatic("tab_art", parent)
             icon:InitTexture(TAB_TEXTURE .. name .. "_icon")
@@ -1757,20 +1500,23 @@ function paint_tabs(g, active, pad)
         g._gpws.tabs = tabs
     end
     if relayout then
-        tabs.w, tabs.h = w, h
+        tabs.w, tabs.h, tabs.wide = w, h, wide
         local gap = al.px_w(math.floor(13 * h / 1080 + 0.5))
         for i, entry in ipairs(tabs) do
             local spec = TAB_GEOMETRY[i]
+            safe_set_pos(entry.segment, spec.left * scale_x, 21)
+            safe_set_size(entry.segment, spec.width * scale_x, 34)
             local icon_px_w = math.floor(spec.icon_w * h / 768 + 0.5)
             local icon_px_h = math.floor(spec.icon_h * h / 768 + 0.5)
             local iw = al.px_w(icon_px_w)
             local ih = al.px_h(icon_px_h)
             entry.label:AdjustWidthToText()
             local tw = entry.label:GetWidth()
-            local x = spec.center - (iw + gap + tw) * 0.5
-            entry.icon:SetWndSize(vector2():set(iw, ih))
-            entry.icon:SetWndPos(vector2():set(al.snap_x(x), al.snap_y(TAB_CAP_Y - ih * 0.5)))
-            entry.label:SetWndPos(vector2():set(al.snap_x(x + iw + gap), al.label_y(TAB_CAP_Y, 24, TAB_FONT)))
+            local center_x = wide and spec.center or spec.center_43
+            local x = center_x - (iw + gap + tw) * 0.5
+            safe_set_size(entry.icon, iw, ih)
+            safe_set_pos(entry.icon, al.snap_x(x), al.snap_y(TAB_CAP_Y - ih * 0.5))
+            safe_set_pos(entry.label, al.snap_x(x + iw + gap), al.label_y(TAB_CAP_Y, 24, TAB_FONT))
         end
     end
     if tabs.active ~= active then
@@ -1790,8 +1536,10 @@ function paint_tabs(g, active, pad)
         local gap = al.px_w(math.floor(18 * h / 1080 + 0.5))
         local base_px = circle_px(TAB_FONT)
         local lt_w = icon_vis_w_ui("LT", base_px)
-        place_icon(tabs.lt, "LT", 138 - gap - lt_w, TAB_CAP_Y, base_px)
-        place_icon(tabs.rt, "RT", 639 + gap, TAB_CAP_Y, base_px)
+        local lt_edge = wide and 138 or 156
+        local rt_edge = wide and 639 or 792
+        place_icon(tabs.lt, "LT", lt_edge - gap - lt_w, TAB_CAP_Y, base_px)
+        place_icon(tabs.rt, "RT", rt_edge + gap, TAB_CAP_Y, base_px)
         tabs.lt:Enable(false)
         tabs.rt:Enable(false)
     else
@@ -1803,11 +1551,7 @@ end
 function ring_suffix(st)
     local r = st and shown(st) and abs_rect(st)
     if not r then return "" end
-    local k = st._gpws_ring_k or 1
-    local cx, cy = center(r)
-    local hw = (r.x2 - r.x1) * 0.5 * k
-    local hh = (r.y2 - r.y1) * 0.5 * k
-    return string.format(":%.1f,%.1f,%.1f,%.1f", cx - hw, cy - hh, cx + hw, cy + hh)
+    return string.format(":%.1f,%.1f,%.1f,%.1f", r.x1, r.y1, r.x2, r.y2)
 end
 
 -- Ширина надписи шрифтом letterica16 (кнопки верстака), ед. UI
@@ -1823,7 +1567,7 @@ end
 -- X (B на «Состоянии») слева от слова кнопки; линия — середина заглавной (ТЗ §4)
 function paint_btn_icon(g, tab, dlg, pad)
     local a = ACTION[tab]
-    local bname = a and a.btn or (tab == "state" and "btn_back") or nil
+    local bname = a and a.btn or nil
     local btn = bname and dlg[bname]
     local st = dlg._gpws_icon
     if not (pad and btn and shown(btn)) then
@@ -1846,7 +1590,7 @@ function paint_btn_icon(g, tab, dlg, pad)
     local gap = al and al.px_w(math.floor(cap * 0.65 + 0.5)) or cap * 0.65 * 1024 / 1920
     local iw = icon_vis_w_ui(gname, px)
     local x = p.x + (w - tw) * 0.5 - gap - iw
-    place_icon(st, gname, x, cy, px, (a and not enabled(btn)) and DIM_ALPHA or 255)
+    place_icon(st, gname, x, cy, px, (a and not enabled(btn)) and DIM_ALPHA or 255, a ~= nil)
 end
 
 -- Подпись A по месту рамки (ТЗ §3; где Миша не называл — предложение §13 п. 2)
@@ -1861,11 +1605,6 @@ function a_label(tab, dlg, cur)
         if f == "inv" then return label("select") end
         if f == "tree" and state.layer == "mod" then return label("mark") end
     elseif tab == "craft" then
-        if f == "flt" then
-            if cur.id == "flt:avail" then return label("toggle") end
-            if cur.id == "flt:clear" then return label("clear") end
-            return label("search")
-        end
         if f == "sec" or f == "rec" then return label("select") end
     end
     return nil
@@ -1912,14 +1651,35 @@ function paint_strip(g, items, pad)
         end
         h.strip = s
     end
-    local key = tostring(screen_h()) .. ":" .. tostring(icon_rev())
+    local sx1, sy1, sx2, sy2 = STRIP.x1, STRIP.y1, STRIP.x2, STRIP.y2
+    if g and type(g.GetWndPos) == "function" then
+        local ok_p, pos = pcall(g.GetWndPos, g)
+        local gw, gh
+        if type(g.GetWidth) == "function" and type(g.GetHeight) == "function" then
+            local ok_w, wv = pcall(g.GetWidth, g)
+            local ok_h, hv = pcall(g.GetHeight, g)
+            if ok_w and ok_h then gw, gh = tonumber(wv), tonumber(hv) end
+        elseif type(g.GetWndSize) == "function" then
+            local ok_s, sz = pcall(g.GetWndSize, g)
+            if ok_s and sz then gw, gh = tonumber(sz.x), tonumber(sz.y) end
+        end
+        if ok_p and pos and gw and gh and gw > 100 and gh > 100 then
+            local px = tonumber(pos.x) or 0
+            local py = tonumber(pos.y) or 0
+            sx1 = px + gw * (49 / 776)
+            sx2 = px + gw * (727 / 776)
+            sy1 = py + gh * (678 / 668)
+            sy2 = py + gh * (706 / 668)
+        end
+    end
+    local key = tostring(screen_h()) .. ":" .. tostring(icon_rev()) .. ":" .. tostring(sx1) .. "," .. tostring(sy1) .. "," .. tostring(sx2) .. "," .. tostring(sy2)
     for _, it in ipairs(items) do key = key .. "|" .. table.concat(it[1], ",") .. ":" .. it[2] end
     if s.key == key then return end
     s.key = key
     local al = align()
     local pw = function(px) return al and al.px_w(px) or px * 1024 / 1920 end
-    s.bg:SetWndPos(vector2():set(STRIP.x1, STRIP.y1))
-    s.bg:SetWndSize(vector2():set(STRIP.x2 - STRIP.x1, STRIP.y2 - STRIP.y1))
+    safe_set_pos(s.bg, sx1, sy1)
+    safe_set_size(s.bg, sx2 - sx1, sy2 - sy1)
     s.bg:Show(true)
     local ipx = math.max(8, math.floor(strip_px(STRIP_ICON_H) * icon_scale() + 0.5))
     local gap, space, step = pw(strip_px(STRIP_GAP_H)), pw(strip_px(STRIP_SPACE_H)),
@@ -1936,8 +1696,8 @@ function paint_strip(g, items, pad)
         widths[i] = w - space + gap + lab:GetWidth()
         total = total + widths[i] + (i > 1 and step or 0)
     end
-    local cx = (STRIP.x1 + STRIP.x2) * 0.5 - total * 0.5
-    local cy = (STRIP.y1 + STRIP.y2) * 0.5
+    local cx = (sx1 + sx2) * 0.5 - total * 0.5
+    local cy = (sy1 + sy2) * 0.5
     local _, iy0, _, ih0 = (al and al.icon_rect or function(xx, c, p) return xx, c - p * 0.355, p, p * 0.711 end)(0, cy, ipx)
     local mid = iy0 + ih0 * 0.5
     for i = 1, 4 do
@@ -1953,8 +1713,8 @@ function paint_strip(g, items, pad)
                 end
             end
             xx = xx - space + gap
-            si.label:SetWndPos(vector2():set(xx, al and al.label_y(mid, 24, "graffiti19") or (mid - 12)))
-            si.label:SetWndSize(vector2():set(si.label:GetWidth(), 24))
+            safe_set_pos(si.label, xx, al and al.label_y(mid, 24, "graffiti19") or (mid - 12))
+            safe_set_size(si.label, si.label:GetWidth(), 24)
             si.label:Show(true)
             cx = cx + widths[i] + step
         else
@@ -1965,29 +1725,6 @@ function paint_strip(g, items, pad)
     end
 end
 
-function paint_craft_filter(dlg)
-    local f = ensure_craft_filter_ui(dlg)
-    if not f then return end
-    local on = state.craft_only_avail == true
-    local q = state.craft_search or ""
-    f.avail_bg:Show(true)
-    f.avail_txt:SetText(label(on and "avail_on" or "avail_off"))
-    f.avail_txt:SetTextColor(on and 0xFFF0F0F0 or 0xFFC8C8C8)
-    f.avail_txt:Show(true)
-    f.search_bg:Show(true)
-    if q ~= "" then
-        f.search_txt:SetText(string.format(label("search_fmt"), q))
-        f.search_txt:SetTextColor(0xFFF0F0F0)
-    else
-        f.search_txt:SetText(label("search_ph"))
-        f.search_txt:SetTextColor(0xFF9E9E9E)
-    end
-    f.search_txt:Show(true)
-    local has_q = q ~= ""
-    f.clear_bg:Show(has_q)
-    f.clear_txt:Show(has_q)
-end
-
 function paint_ws(g, tab, dlg, list, cur, pad)
     g._gpws = g._gpws or {}
     paint_tabs(g, tab, pad)
@@ -1995,7 +1732,6 @@ function paint_ws(g, tab, dlg, list, cur, pad)
         local d = g[TAB_DLG[t]]
         if d and not rawequal(d, dlg) and d._gpws_icon then d._gpws_icon:Show(false) end
     end
-    if tab == "craft" then paint_craft_filter(dlg) end
     paint_btn_icon(g, tab, dlg, pad)
     paint_strip(g, pad and strip_items(tab, dlg, list, cur) or {}, pad)
 end
@@ -2039,14 +1775,14 @@ function paint_furn(g, pad)
             local left, cy, pw = button_col_left("furn", p, bw, bh, cap)
             local lx = left
             if pad then
-                local iw = place_icon(e.icon, f.glyph, left, cy, px, enabled(btn) and 255 or DIM_ALPHA)
+                local iw = place_icon(e.icon, f.glyph, left, cy, px, enabled(btn) and 255 or DIM_ALPHA, f.hold == true)
                 lx = left + iw + pw(math.floor(cap * 0.65 + 0.5))
             else
                 e.icon:Show(false)
             end
             e.label:SetText(tr(f.text))
-            e.label:SetWndPos(vector2():set(lx, al and al.label_y(cy, 24, "letterica18") or (cy - 12)))
-            e.label:SetWndSize(vector2():set(math.max(1, p.x + bw - lx), 24))
+            safe_set_pos(e.label, lx, al and al.label_y(cy, 24, "letterica18") or (cy - 12))
+            safe_set_size(e.label, math.max(1, p.x + bw - lx), 24)
             e.label:Show(true)
         elseif e then
             e.icon:Show(false)
@@ -2116,17 +1852,6 @@ function install_hooks()
         hook_update(m.UIWorkshopRepair, tick_any_ws)
         hook_update(m.UIWorkshopUpgrade, tick_any_ws)
         hook_update(m.UIWorkshopCraft, tick_any_ws)
-        local ccls = m.UIWorkshopCraft
-        if ccls and not ccls._gpws_list_hooked and type(ccls.ListItems) == "function" then
-            ccls._gpws_list_hooked = true
-            local orig_list = ccls.ListItems
-            ccls.ListItems = function(self, ...)
-                local res = orig_list(self, ...)
-                self._gpws_applied = true
-                apply_craft_filter(self)
-                return res
-            end
-        end
     end
     local f = rawget(_G, "ui_furniture_workshop")
     if type(f) == "table" then hook_update(f.UIFurnitureWorkshop, tick_furn) end
@@ -2137,7 +1862,7 @@ end
 local FIELD_LOOT = {
     module = "ui_mutant_loot", name = "UIMutantLoot", first = "part", action = "btn_loot_all",
     buttons = {
-        { "btn_loot_one", "X", "OnButton_LootSelected", "ui_mm_loot_selected" },
+        { "btn_loot_one", "X", "OnButton_LootSelected", "ui_mm_loot_selected", hold = true },
         { "btn_loot_all", "X", "OnButton_LootAll", "ui_mm_loot_all" },
         { "btn_cancel", "B", "Close", "ui_mm_cancel" },
     },
@@ -2145,12 +1870,12 @@ local FIELD_LOOT = {
 local FIELD_COOK = {
     module = "item_cooking", name = "UICook", first = "meal", action = "btn_cook",
     buttons = {
-        { "btn_cook", "X", "OnCook", "ui_mm_cook" },
+        { "btn_cook", "X", "OnCook", "ui_mm_cook", hold = true },
         { "btn_cancel", "B", "Close", "ui_mm_back" },
     },
 }
 local REPAIR_BUTTONS = {
-    { "btn_repair", "X", "OnRepair", "ui_mm_repair" },
+    { "btn_repair", "X", "OnRepair", "ui_mm_repair", hold = true },
     { "btn_cancel", "B", "OnCancel", "ui_mm_back" },
 }
 local FIELD_REPAIR = { module = "item_repair", name = "UIRepair", first = "item",
@@ -2168,7 +1893,7 @@ local FIELD_STOVE = {
 local FIELD_SLEEP = {
     module = "ui_sleep_dialog", name = "UISleep", first = "time", action = "btn_sleep",
     buttons = {
-        { "btn_sleep", "X", "OnButtonSleep", "st_sleep" },
+        { "btn_sleep", "X", "OnButtonSleep", "st_sleep", hold = true },
         { "btn_cancel", "B", "Close", "ui_mm_cancel" },
         { "btn_set_spawn", "Y", "OnButtonSetSpawn", "set_spawn_button" },
     },
@@ -2176,13 +1901,13 @@ local FIELD_SLEEP = {
 local FIELD_BLACKJACK = {
     module = "ui_mod_elements", name = "GABlackjack", first = "rate", action = "get_btn_take_rate",
     buttons = {
-        { "get_btn_take_rate", "X", "btn_take_rate" },
+        { "get_btn_take_rate", "X", "btn_take_rate", hold = true },
         { "get_btn_exit_game", "B", "btn_exit_game" },
     },
 }
 local BLACKJACK_STAGE = {
-    need_rate = { "rate", "get_btn_take_rate", "get_btn_exit_game", "check_save_rate", "check_increasing" },
-    taked_rate = { "get_btn_play_game", "get_btn_exit_game" },
+    need_rate = { "rate", "check_save_rate", "check_increasing" },
+    taked_rate = { "get_btn_play_game" },
     play_game = { "get_btn_send_move", "get_btn_take_else" },
     end_game = { "get_btn_continue_game" },
 }
@@ -2193,11 +1918,14 @@ local FIELD_WINDOWS = {
 }
 
 function field_window()
+    install_field_hooks()
     for _, kind in ipairs(FIELD_ORDER) do
         local spec = FIELD_WINDOWS[kind]
         local m = rawget(_G, spec.module)
         local g = type(m) == "table" and (kind == "blackjack" and m.gamepad_table or m.GUI)
-        local native_track = kind ~= "sleep" or (g and g.time_track and g.time_track.StepValue)
+        local native_track = kind ~= "sleep" or (g and (g.forced or (g.time_track
+            and (type(g.time_track.StepValue) == "function"
+                or (type(g.time_track.GetIValue) == "function" and type(g.time_track.SetIValue) == "function")))))
         if native_track and shown(g) and top_ok(spec.name, g) then
             return kind, g, spec
         end
@@ -2211,7 +1939,9 @@ end
 
 local function field_state(g)
     if not g._gpfw then
-        g._gpfw = { mem = {}, queue = {}, buttons = {} }
+        g._gpfw = { mem = {}, mem_pos = {}, queue = {}, buttons = {} }
+    elseif not g._gpfw.mem_pos then
+        g._gpfw.mem_pos = {}
     end
     return g._gpfw
 end
@@ -2225,30 +1955,27 @@ local function collect_field(kind, g, list)
             local w = id == "rate" and g.rate_field or g[id]
             if shown(w) and enabled(w) then
                 local r = abs_rect(w)
-                if id == "rate" then
-                    local left, right = abs_rect(g.get_btn_rate_minus), abs_rect(g.get_btn_rate_plus)
-                    r.x1, r.x2 = math.min(r.x1, left.x1), math.max(r.x2, right.x2)
+                if r then
+                    if id == "rate" then
+                        local left, right = abs_rect(g.get_btn_rate_minus), abs_rect(g.get_btn_rate_plus)
+                        if left then r.x1 = math.min(r.x1, left.x1) end
+                        if right then r.x2 = math.max(r.x2, right.x2) end
+                    end
+                    add_target(list, id, id == "rate" and "rate" or "btn", w, r, "btn")
                 end
-                add_target(list, id, id == "rate" and "rate" or "btn", w, r, "btn")
             end
         end
         return
     elseif kind == "sleep" then
         local track = g.time_track
         if not g.forced and shown(track) and enabled(track) then
-            add_target(list, "time", "time", track, abs_rect(track), "btn")
+            add_target(list, "time", "time", track, abs_rect(track), "trk")
         end
     elseif kind == "loot" or kind == "cook" then
         cc_targets(list, g.CC, spec.first)
     elseif spec.first == "item" then
         cc_targets(list, g.CC[1], "item")
         cc_targets(list, g.CC[2], "part")
-    end
-    for _, b in ipairs(spec.buttons) do
-        local w = g[b[1]]
-        if shown(w) then
-            add_target(list, b[1], "btn", w, abs_rect(w), "btn", { button = b })
-        end
     end
 end
 
@@ -2262,12 +1989,38 @@ local function first_field_target(kind, list)
     local spec = FIELD_WINDOWS[kind]
     if kind == "blackjack" then return list[1] end
     return reading_first(in_field(list, spec.first))
-        or (kind == "sleep" and by_id(list, "btn_sleep"))
         or by_id(list, "btn_cancel") or list[1]
 end
 
+local function nearest_in_field(list, field_name, pos)
+    if not pos then return nil end
+    local best, best_d
+    for _, p in ipairs(in_field(list, field_name)) do
+        local cx, cy = center(p.r)
+        local d = (cx - pos.x) ^ 2 + (cy - pos.y) ^ 2
+        if not best_d or d < best_d then best, best_d = p, d end
+    end
+    return best
+end
+
 local function focused_field_target(kind, g, list)
-    return by_id(list, field_state(g).id) or first_field_target(kind, list)
+    local st = field_state(g)
+    local cur = by_id(list, st.id)
+    if cur then return cur end
+    if kind == "loot" then
+        local near = nearest_in_field(list, "part", st.mem_pos["part"] or st.last_pos)
+        if near then return near end
+    end
+    return first_field_target(kind, list)
+end
+
+function focused_widget(x, y)
+    if not is_gamepad() then return nil end
+    local kind, g = current()
+    if not kind or kind == "new_game" or kind == "ws" or kind == "furn" then return nil end
+    local t = focused_field_target(kind, g, field_collect(kind, g))
+    if not t or t.vis == false then return nil end
+    return t.w, t.kind
 end
 
 local function field_focus(g, t, no_move)
@@ -2277,6 +2030,8 @@ local function field_focus(g, t, no_move)
     st.id, st.mem[t.field] = t.id, t.id
     st.follow = nil
     local x, y = center(t.r)
+    st.last_pos = { x = x, y = y, field = t.field }
+    st.mem_pos[t.field] = { x = x, y = y }
     if t.cc and t.vis == false and t.view then
         local d = 0
         if t.r.y1 < t.view.y1 then
@@ -2298,7 +2053,6 @@ local function field_nav(kind, g, list, cur, dir)
         if ui_mod_elements.card_game_21_stage == "need_rate" then
             if cur.id == "rate" then
                 if dir == 1 then return by_id(list, "check_save_rate") or by_id(list, "check_increasing") end
-                if dir == 2 then return by_id(list, "get_btn_take_rate") end
                 return nil
             end
             if cur.id == "check_save_rate" or cur.id == "check_increasing" then
@@ -2311,21 +2065,9 @@ local function field_nav(kind, g, list, cur, dir)
         end
         return best_dir(list, cur.r, dir)
     end
-    if kind == "sleep" and cur.field == "btn" and dir == 1 then
-        return by_id(list, "time")
-    end
     local same = in_field(list, cur.field)
     local next_target = best_dir(same, cur.r, dir)
     if next_target then return next_target end
-    if kind == "stove" then return nil end
-    local back_field = FIELD_WINDOWS[kind].first == "item" and "part" or FIELD_WINDOWS[kind].first
-    if cur.field == back_field and dir == 2 then
-        return by_id(list, FIELD_WINDOWS[kind].buttons[1][1])
-    end
-    if cur.field == "btn" and dir == 1 then
-        local previous = in_field(list, back_field)
-        return by_id(previous, field_state(g).mem[back_field]) or reading_first(previous)
-    end
 end
 
 function field_query(kind, g, x, y)
@@ -2353,7 +2095,17 @@ end
 local function sleep_step(g, direction, steps)
     local track = g.time_track
     if g.forced or not shown(track) or not enabled(track) then return end
-    for _ = 1, steps do track:StepValue(direction, false) end
+    if type(track.StepValue) == "function" then
+        for _ = 1, steps do track:StepValue(direction, false) end
+    elseif type(track.GetIValue) == "function" and type(track.SetIValue) == "function" then
+        local cur = tonumber(track:GetIValue()) or 1
+        local inv = (type(track.GetInvert) == "function" and track:GetInvert()) and -1 or 1
+        local next_v = math.max(1, math.min(24, cur + direction * inv * steps))
+        track:SetIValue(next_v)
+        if type(g.OnTrackButton) == "function" then
+            pcall(g.OnTrackButton, g)
+        end
+    end
 end
 
 local field_defer
@@ -2509,6 +2261,9 @@ local function field_return(kind, g, saved)
             end
             t = t or item
         end
+    elseif kind == "loot" then
+        local st = field_state(g)
+        t = nearest_in_field(list, "part", (saved and saved.pos) or st.mem_pos["part"] or st.last_pos)
     end
     field_focus(g, t or first_field_target(kind, list))
 end
@@ -2543,8 +2298,9 @@ local function field_click(kind, g, t)
 end
 
 local function loot_marked(g)
-    for _, ci in ipairs(g.CC.cell) do
-        if ci.flags and ci.flags.selected then return true end
+    if not (g.CC and type(g.CC.cell) == "table") then return false end
+    for _, ci in pairs(g.CC.cell) do
+        if ci and ci.flags and ci.flags.selected then return true end
     end
     return false
 end
@@ -2563,10 +2319,18 @@ local function field_action(kind, g, b, hold)
     end
     local control, fn = g[b[1]], g[b[3]]
     if not shown(control) or not enabled(control) or type(fn) ~= "function" then return deny() end
-    if b[1] == "btn_loot_one" and not loot_marked(g) then return deny() end
+    if b[1] == "btn_loot_one" and not loot_marked(g) then
+        local cur = focused_field_target(kind, g, field_collect(kind, g))
+        if cur and cur.field == "part" and cur.ci then
+            cur.ci.flags = cur.ci.flags or {}
+            cur.ci.flags.selected = true
+        else
+            return deny()
+        end
+    end
     local selection = action_selection(kind, g)
     if kind == "sleep" then
-        if hold and hold.selection ~= g.time_track:GetIValue() then return end
+        if hold and not g.forced and g.time_track and hold.selection ~= g.time_track:GetIValue() then return end
         fn(g)
     elseif b[1] == spec.action and kind ~= "loot" then
         if not selection or (hold and (hold.selection ~= selection or hold.blocked)) then return deny() end
@@ -2593,9 +2357,10 @@ local function field_action(kind, g, b, hold)
             field_return(kind, g, saved)
         end
     else
+        local saved_loot = kind == "loot" and { pos = st.mem_pos["part"] or st.last_pos } or nil
         fn(g)
         if kind == "loot" and shown(g) and b[1] ~= "btn_cancel" then
-            field_return(kind, g, {})
+            field_return(kind, g, saved_loot)
         end
     end
     return "used"
@@ -2705,7 +2470,18 @@ function field_button(kind, g, name, phase)
     end
     if name == "A" then
         local t = focused_field_target(kind, g, field_collect(kind, g))
-        if not t then return deny() end
+        if not t then
+            if kind == "stove" then
+                if shown(g.btn_use_stove) and enabled(g.btn_use_stove) then
+                    return field_defer(g, function() field_action("stove", g, spec.buttons[1]) end)
+                elseif shown(g.btn_close) and enabled(g.btn_close) then
+                    return field_defer(g, function() field_back("stove", g) end)
+                end
+            elseif kind == "sleep" and g.forced and type(g.OnButtonSleep) == "function" then
+                return field_defer(g, function() g:OnButtonSleep() end)
+            end
+            return deny()
+        end
         return field_defer(g, function()
             local cur = by_id(field_collect(kind, g), t.id)
             if not cur or cur.vis == false or (t.ci and not rawequal(cur.ci, t.ci)) then return deny() end
@@ -2717,9 +2493,15 @@ function field_button(kind, g, name, phase)
     if kind == "stove" and (name == "X" or name == "Y") then
         return field_defer(g, function() field_action(kind, g, spec.buttons[name == "X" and 1 or 2]) end)
     end
-    if name == "Y" then return field_defer(g, function() toggle_desc(g) end) end
+    if name == "Y" and kind ~= "loot" then return field_defer(g, function() toggle_desc(g) end) end
     if name == "X" and spec.action then
-        local selection = kind == "sleep" and g.time_track:GetIValue() or action_selection(kind, g)
+        if kind == "sleep" and g.forced then
+            if type(g.OnButtonSleep) == "function" then
+                return field_defer(g, function() g:OnButtonSleep() end)
+            end
+            return deny()
+        end
+        local selection = (kind == "sleep" and g.time_track and not g.forced) and g.time_track:GetIValue() or action_selection(kind, g)
         local blocked = false
         if spec.first == "item" then
             local t = focused_field_target(kind, g, field_collect(kind, g))
@@ -2758,6 +2540,7 @@ local function paint_field_buttons(kind, g, pad)
     if uses ~= nil and uses <= 1 and g.btn_repair and enabled(g.btn_repair) then
         g.btn_repair:Enable(false)
     end
+    local cur_lang_sig = tr("ui_mm_apply")
     for _, b in ipairs(spec.buttons) do
         local btn = g[b[1]]
         local e = st.buttons[b[1]]
@@ -2767,20 +2550,27 @@ local function paint_field_buttons(kind, g, pad)
                 local xml = xmlh()
                 e = { icon = xml:InitStatic("icon", parent),
                     label = xml:InitTextWnd(kind == "stove" and "label18" or "measure16", parent),
-                    text = tc:GetText() }
+                    text = tc:GetText(),
+                    lang_sig = cur_lang_sig }
                 st.buttons[b[1]] = e
             end
             local current_text = tc:GetText()
             if current_text and current_text ~= "" then
                 e.text = current_text
                 tc:SetText("")
+                e.lang_sig = cur_lang_sig
+            elseif e.lang_sig ~= cur_lang_sig then
+                e.lang_sig = cur_lang_sig
+                if b[4] then
+                    e.text = tr(b[4])
+                end
             end
             local p, bw, bh = btn:GetWndPos(), btn:GetWidth(), btn:GetHeight()
             local left, cy, pw = button_col_left(kind, p, bw, bh, cap)
             local active = enabled(btn)
             local lx = left
             if show_glyph and b[2] then
-                local iw = place_icon(e.icon, b[2], left, cy, px, active and 255 or DIM_ALPHA)
+                local iw = place_icon(e.icon, b[2], left, cy, px, active and 255 or DIM_ALPHA, b.hold == true)
                 lx = left + iw + pw(math.floor(cap * 0.65 + 0.5))
             else
                 e.icon:Show(false)
@@ -2790,8 +2580,8 @@ local function paint_field_buttons(kind, g, pad)
             if pad and b[1] == "btn_loot_one" then name = label("loot_one_hold") end
             e.label:SetText(name)
             e.label:SetTextColor(active and 0xFFF0F0F0 or 0xFF969696)
-            e.label:SetWndPos(vector2():set(lx, al and al.label_y(cy, 24, font) or cy - 12))
-            e.label:SetWndSize(vector2():set(math.max(1, p.x + bw - lx), 24))
+            safe_set_pos(e.label, lx, al and al.label_y(cy, 24, font) or cy - 12)
+            safe_set_size(e.label, math.max(1, p.x + bw - lx), 24)
             e.label:Show(true)
         elseif e then
             e.icon:Show(false)
@@ -2807,8 +2597,8 @@ local function paint_field_buttons(kind, g, pad)
             local flash = st.warn_flash and (now() - st.warn_flash < 900)
             st.charge_warn:SetText(label(uses <= 1 and "melter_last" or "melter_warn2"))
             st.charge_warn:SetTextColor(uses <= 1 and (flash and 0xFFFF8888 or 0xFFE86A6A) or 0xFFE8BE68)
-            st.charge_warn:SetWndPos(vector2():set(math.max(4, p.x - 20), math.max(4, p.y - 22)))
-            st.charge_warn:SetWndSize(vector2():set(math.max(220, bw * 2), 20))
+            safe_set_pos(st.charge_warn, math.max(4, p.x - 20), math.max(4, p.y - 22))
+            safe_set_size(st.charge_warn, math.max(220, bw * 2), 20)
             st.charge_warn:Show(true)
         elseif st.charge_warn then
             st.charge_warn:Show(false)
@@ -2876,11 +2666,20 @@ local function tick_field(kind, g)
         local target = focused_field_target(kind, g, field_collect(kind, g))
         g._rw_frame_rect = target and target.vis ~= false and target.r or nil
     end
-    if kind == "sleep" and g.time_track.GetSliderCenter and shown(g.time_track) then
-        local cover = abs_rect(g.static_cover)
-        local slider = g.time_track:GetSliderCenter()
-        local marker = g.st_marker:GetWndPos()
-        g.st_marker:SetWndPos(vector2():set(slider - cover.x1 - g.st_marker:GetWidth() * 0.5, marker.y))
+    if kind == "sleep" and g.time_track and shown(g.time_track) then
+        local slider = nil
+        if type(g.time_track.GetSliderCenter) == "function" then
+            slider = g.time_track:GetSliderCenter()
+        elseif _G.gp_universal_bridge and type(_G.gp_universal_bridge.track_slider_center) == "function" then
+            slider = _G.gp_universal_bridge.track_slider_center(g.time_track)
+        end
+        if slider then
+            local cover = abs_rect(g.static_cover)
+            local marker = g.st_marker:GetWndPos()
+            if cover and marker and is_finite_num(slider) then
+                safe_set_pos(g.st_marker, slider - cover.x1 - g.st_marker:GetWidth() * 0.5, marker.y)
+            end
+        end
     end
     paint_field_buttons(kind, g, pad)
 end
@@ -2951,6 +2750,35 @@ function install_field_hooks()
     end
 end
 
+function on_net_destroy()
+    XML = nil
+    UPDATE_DEPTH = 0
+    state.gui = nil
+    state.furn = nil
+    state.tab = nil
+    state.place = false
+    state.furn_place = false
+    state.last_tick = nil
+    state.last_ftick = nil
+    state.stop_id = nil
+    state.stop_at = 0
+    state.stop_done = false
+    state.cur_id = nil
+    state.cur_field = nil
+    state.spare_from = nil
+    state.spare_ret = nil
+    state.ret = nil
+    state.hold = nil
+    state.tree_acc = nil
+    state.craft_selected_rec = nil
+    state.mem = {}
+    state.queue = {}
+    state.fqueue = {}
+end
+
 function on_game_start()
     install_hooks()
+    if RegisterScriptCallback then
+        RegisterScriptCallback("actor_on_net_destroy", on_net_destroy)
+    end
 end

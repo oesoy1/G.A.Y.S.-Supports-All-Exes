@@ -133,11 +133,13 @@ end
 function on_main_menu_yes(menu, base_fn)
     if menu and menu._gp_originals_ask then
         menu._gp_originals_ask = nil
-        menu.mbox_mode = 0
-        if game and game.open_originals_link then
-            game.open_originals_link()
+        if menu.mbox_mode == 0 then
+            menu.mbox_mode = 0
+            if game and game.open_originals_link then
+                game.open_originals_link()
+            end
+            return true
         end
-        return true
     end
     if base_fn then base_fn(menu) end
     return false
@@ -146,11 +148,17 @@ end
 function on_main_menu_no(menu, base_fn)
     if menu and menu._gp_originals_ask then
         menu._gp_originals_ask = nil
-        menu.mbox_mode = 0
-        return true
+        if menu.mbox_mode == 0 then
+            menu.mbox_mode = 0
+            return true
+        end
     end
     if base_fn then base_fn(menu) end
     return false
+end
+
+local function is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
 end
 
 function focus_fatal_reload_button(wnd)
@@ -161,11 +169,12 @@ function focus_fatal_reload_button(wnd)
     local mb = wnd and wnd.message_box
     if mb and mb.GetWndPos then
         local ok, pos = pcall(mb.GetWndPos, mb)
-        if ok and pos and pos.x and pos.y and (pos.x > 0 or pos.y > 0) then
+        if ok and pos and is_finite_num(pos.x) and is_finite_num(pos.y) and (pos.x > 0 or pos.y > 0) then
             cx = pos.x + 207 + 60
             cy = pos.y + 195 + 13
         end
     end
+    if not (is_finite_num(cx) and is_finite_num(cy)) then return false end
     if game and game.gamepad_set_cursor_pos then
         pcall(game.gamepad_set_cursor_pos, cx, cy)
         return true
@@ -268,9 +277,13 @@ function install()
     local fatal_cls = rawget(_G, "LuaFatalErrorUI") or (type(cg_mod) == "table" and rawget(cg_mod, "LuaFatalErrorUI")) or nil
     if fatal_cls and not rawequal(installed.fatal_ui, fatal_cls) then
         installed.fatal_ui = fatal_cls
-        local orig_show = fatal_cls.Show
-        fatal_cls.Show = function(self)
-            return on_fatal_ui_show(self, orig_show)
+        local ok_fs, orig_show = pcall(function() return fatal_cls.Show end)
+        if ok_fs and type(orig_show) == "function" then
+            pcall(function()
+                fatal_cls.Show = function(self)
+                    return on_fatal_ui_show(self, orig_show)
+                end
+            end)
         end
         for _, method in ipairs({ "OnMsgYes", "OnMsgNo", "OnMsgCopy" }) do
             local orig_m = fatal_cls[method]

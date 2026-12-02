@@ -85,11 +85,15 @@ remove_override(slot)
 --]]
 
 local function func_index(t,a,b)
-	return (t[a].index) < (t[b].index)
+	local ia = t[a].index or (type(a) == "number" and a or 0)
+	local ib = t[b].index or (type(b) == "number" and b or 0)
+	return ia < ib
 end
 
 local function func_index_reverse(t,a,b)
-	return (t[a].index) > (t[b].index)
+	local ia = t[a].index or (type(a) == "number" and a or 0)
+	local ib = t[b].index or (type(b) == "number" and b or 0)
+	return ia > ib
 end
 
 local function func_value(t, a, b)
@@ -129,49 +133,6 @@ local function print_r(t)
     sub_print_r(t,"  ")
 end
 
-local function print_table(table, subs)
-	
-	local sub
-	if subs ~= nil then
-		sub = subs
-	else
-		sub = ""
-	end
-	for k,v in pairs(table) do
-		if type(v) == "table" then
-			print_table(v, sub.."["..k.."]----->")
-		elseif type(v) == "function" then
-			printf(sub.."%s = function",k)
-		elseif type(v) == "userdata" then
-			if (v.x) then
-				printf(sub.."%s = %s",k,utils_data.vector_to_string(v))
-			else
-				printf(sub.."%s = userdata", k)
-			end
-		elseif type(v) == "boolean" then
-					if v == true then
-							if(type(k)~="userdata") then
-									printf(sub.."%s = true",k)
-							else
-									printf(sub.."userdata = true")
-							end
-					else
-							if(type(k)~="userdata") then
-									printf(sub.."%s = false", k)
-							else
-									printf(sub.."userdata = false")
-							end
-					end
-		else
-			if v ~= nil then
-				printf(sub.."%s = %s", k,v)
-			else
-				printf(sub.."%s = nil", k,v)
-			end
-		end
-	end
-	
-end
 
 -- Removing element from table and shifting down both key and value
 -- Modes: 0 - index, 1 - value, 2 - key, 3 - key-index
@@ -232,15 +193,75 @@ local function table_remove_shift(t, val, mode)
 	return res
 end
 
+local registered_functors = {}
+local registered_overrides = {}
+
+local function upsert_registered_functor(name, cond_name, func_name, cond_action, func_action, override_bags)
+	for i = 1, #registered_functors do
+		local entry = registered_functors[i]
+		if entry.name == name then
+			entry.cond_name = cond_name
+			entry.func_name = func_name
+			entry.cond_action = cond_action
+			entry.func_action = func_action
+			entry.override_bags = override_bags
+			return
+		end
+	end
+	registered_functors[#registered_functors + 1] = {
+		name = name,
+		cond_name = cond_name,
+		func_name = func_name,
+		cond_action = cond_action,
+		func_action = func_action,
+		override_bags = override_bags,
+	}
+end
+
+local function remove_registered_functor(name)
+	for i = 1, #registered_functors do
+		if registered_functors[i].name == name then
+			table.remove(registered_functors, i)
+			return
+		end
+	end
+end
+
+local function apply_registered_to_gui(gui)
+	if not gui then return end
+	for i = 1, #registered_functors do
+		local f = registered_functors[i]
+		if gui.add_custom_functor then
+			gui:add_custom_functor(f.name, f.cond_name, f.func_name, f.cond_action, f.func_action, f.override_bags)
+		end
+	end
+	for slot = 1, 10 do
+		local ov = registered_overrides[slot]
+		if ov and gui.override_functor then
+			gui:override_functor(ov.slot, ov.cond_name, ov.func_name, ov.cond_action, ov.func_action, ov.override_bags)
+		end
+	end
+end
+
+local function ensure_gui()
+	if not ui_inventory then return nil end
+	if not ui_inventory.GUI and ui_inventory.UIInventory then
+		ui_inventory.GUI = ui_inventory.UIInventory()
+	end
+	return ui_inventory.GUI
+end
+
 local patches_installed = false
 local function install_patches()
     if patches_installed then return end
+    if not (ui_inventory and ui_inventory.UIInventory) then return end
     patches_installed = true
 local ui_inventory_init = ui_inventory.UIInventory.__init
 ui_inventory.UIInventory.__init = function(self)
 	ui_inventory_init(self)
 	self.custom_functor = {}
 	self.custom_functor_names = {}
+	apply_registered_to_gui(self)
 end
 
 local NameCustom = ui_inventory.UIInventory.Name_Custom
@@ -331,13 +352,14 @@ ui_inventory.UIInventory.add_custom_functor = function(self, name, cond_name, fu
 	        	break
 	        end
 	    end
+		local mc = type(max_custom) == "table" and max_custom or {}
 		self.properties["custom_" .. custom_num] = {
 		    index = properties_num,
-		    name_func = {"Name_Custom", max_custom["name_func"][2] + 1},
-		    mode_func = {override_bags and "Mode_Custom_Functor" or "Mode_Custom", max_custom["mode_func"][2] + 1},
-		    cont_func = {override_bags and "Cont_Custom_Functor" or "Cont_Custom", max_custom["cont_func"][2] + 1},
-		    precondition1 = {"Name_Custom", max_custom["precondition1"][2] + 1},
-		    action = {"Action_Custom", max_custom["action"][2] + 1}
+		    name_func = {"Name_Custom", (mc.name_func and mc.name_func[2] or 0) + 1},
+		    mode_func = {override_bags and "Mode_Custom_Functor" or "Mode_Custom", (mc.mode_func and mc.mode_func[2] or 0) + 1},
+		    cont_func = {override_bags and "Cont_Custom_Functor" or "Cont_Custom", (mc.cont_func and mc.cont_func[2] or 0) + 1},
+		    precondition1 = {"Name_Custom", (mc.precondition1 and mc.precondition1[2] or 0) + 1},
+		    action = {"Action_Custom", (mc.action and mc.action[2] or 0) + 1}
 		}
 		custom_functor_slot = custom_num
 		self.custom_functor[custom_functor_slot] = {
@@ -392,14 +414,18 @@ ui_inventory.UIInventory.override_functor = function(self, slot, cond_name, func
 		cond_action = cond_action,
 		func_action = func_action
 	}
-	self.properties["custom_" .. slot].mode_func[1] = override_bags and "Mode_Custom_Functor" or "Mode_Custom"
-	self.properties["custom_" .. slot].cont_func[1] = override_bags and "Cont_Custom_Functor" or "Cont_Custom"
+	if self.properties and self.properties["custom_" .. slot] then
+		self.properties["custom_" .. slot].mode_func[1] = override_bags and "Mode_Custom_Functor" or "Mode_Custom"
+		self.properties["custom_" .. slot].cont_func[1] = override_bags and "Cont_Custom_Functor" or "Cont_Custom"
+	end
 end
 
 ui_inventory.UIInventory.remove_override = function(self, slot)
 	self.custom_functor[slot] = nil
-	self.properties["custom_" .. slot].mode_func[1] = "Mode_Custom"
-	self.properties["custom_" .. slot].cont_func[1] = "Cont_Custom"
+	if self.properties and self.properties["custom_" .. slot] then
+		self.properties["custom_" .. slot].mode_func[1] = "Mode_Custom"
+		self.properties["custom_" .. slot].cont_func[1] = "Cont_Custom"
+	end
 end
 
 ui_inventory.UIInventory.get_functor_at_slot = function(self, slot)
@@ -427,16 +453,20 @@ local function add_to_queue(type, ...)
 end
 
 local function process_queue()
-
-	if not ui_inventory.GUI then
-		ui_inventory.GUI = ui_inventory.UIInventory()
+	local gui = ensure_gui()
+	if not gui then
+		functor_queue = {}
+		first_update_pending = false
+		return
 	end
 
 	printf("Custom functors, processing queue")
 
 	for i, v in ipairs(functor_queue) do
 		printf("Custom functors, type %s", v.type)
-		ui_inventory.GUI[v.type](ui_inventory.GUI, unpack(v.data))
+		if gui[v.type] then
+			gui[v.type](gui, unpack(v.data))
+		end
 	end
 
 	functor_queue = {}
@@ -451,23 +481,31 @@ function add_functor(name, cond_name, func_name, cond_action, func_action, overr
 	if not name then return end
 
 	local cond_action = cond_action or cond_name
+	upsert_registered_functor(name, cond_name, func_name, cond_action, func_action, override_bags)
 	if first_update_pending then 
 		add_to_queue("add_custom_functor", name, cond_name, func_name, cond_action, func_action, override_bags)
 		return
 	end
 
-	ui_inventory.GUI:add_custom_functor(name, cond_name, func_name, cond_action, func_action, override_bags)
+	local gui = ensure_gui()
+	if gui and gui.add_custom_functor then
+		gui:add_custom_functor(name, cond_name, func_name, cond_action, func_action, override_bags)
+	end
 end
 
 function remove_functor(name)
 	if not name then return end
 
+	remove_registered_functor(name)
 	if first_update_pending then 
 		add_to_queue("remove_custom_functor", name)
 		return
 	end
 
-	ui_inventory.GUI:remove_custom_functor(name)
+	local gui = ensure_gui()
+	if gui and gui.remove_custom_functor then
+		gui:remove_custom_functor(name)
+	end
 end
 
 function override_functor(slot, cond_name, func_name, cond_action, func_action, override_bags)
@@ -477,12 +515,23 @@ function override_functor(slot, cond_name, func_name, cond_action, func_action, 
 	end
 
 	local cond_action = cond_action or cond_name
+	registered_overrides[slot] = {
+		slot = slot,
+		cond_name = cond_name,
+		func_name = func_name,
+		cond_action = cond_action,
+		func_action = func_action,
+		override_bags = override_bags,
+	}
 	if first_update_pending then 
 		add_to_queue("override_functor", slot, cond_name, func_name, cond_action, func_action, override_bags)
 		return
 	end
 
-	ui_inventory.GUI:override_functor(slot, cond_name, func_name, cond_action, func_action, override_bags)
+	local gui = ensure_gui()
+	if gui and gui.override_functor then
+		gui:override_functor(slot, cond_name, func_name, cond_action, func_action, override_bags)
+	end
 end
 
 function remove_override(slot)
@@ -491,12 +540,16 @@ function remove_override(slot)
 		return
 	end
 
+	registered_overrides[slot] = nil
 	if first_update_pending then 
 		add_to_queue("remove_override", slot)
 		return
 	end
 
-	ui_inventory.GUI:remove_override(slot)
+	local gui = ensure_gui()
+	if gui and gui.remove_override then
+		gui:remove_override(slot)
+	end
 end
 
 function get_functor_at_slot(slot)
@@ -505,7 +558,9 @@ function get_functor_at_slot(slot)
 		return
 	end
 
-	return ui_inventory.GUI:get_functor_at_slot(slot)
+	local gui = ensure_gui()
+	if not (gui and gui.get_functor_at_slot) then return nil end
+	return gui:get_functor_at_slot(slot)
 end
 
 function get_functor_by_name(name)
@@ -514,34 +569,33 @@ function get_functor_by_name(name)
 		return
 	end
 
-	return ui_inventory.GUI:get_functor_by_name(name)
+	local gui = ensure_gui()
+	if not (gui and gui.get_functor_by_name) then return nil end
+	return gui:get_functor_by_name(name)
 end
 
 function print_properties()
-	if not ui_inventory.GUI then
-		ui_inventory.GUI = ui_inventory.UIInventory()
-	end
+	local gui = ensure_gui()
+	if not gui then return end
 
-	for k, v in spairs(ui_inventory.GUI.properties, func_index) do
+	for k, v in spairs(gui.properties, func_index) do
 		printf("[" .. k .. "] => ")
 		print_r(v)
 	end
 end
 
 function print_custom_functor()
-	if not ui_inventory.GUI then
-		ui_inventory.GUI = ui_inventory.UIInventory()
-	end
+	local gui = ensure_gui()
+	if not gui then return end
 
-	print_r(ui_inventory.GUI.custom_functor)
+	print_r(gui.custom_functor)
 end
 
 function print_custom_functor_names()
-	if not ui_inventory.GUI then
-		ui_inventory.GUI = ui_inventory.UIInventory()
-	end
+	local gui = ensure_gui()
+	if not gui then return end
 
-	print_r(ui_inventory.GUI.custom_functor_names)
+	print_r(gui.custom_functor_names)
 end
 
 local fallback_active = false
@@ -553,10 +607,11 @@ end
 function activate()
     if fallback_active then return true end
     install_patches()
-    local gui = ui_inventory.GUI
+    local gui = ui_inventory and ui_inventory.GUI
     if gui and gui.custom_functor == nil then
         gui.custom_functor = {}
         gui.custom_functor_names = {}
+        apply_registered_to_gui(gui)
     end
     RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
     fallback_active = true

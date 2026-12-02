@@ -9,7 +9,7 @@ _GP_FILE_MARKER = "GAYS_REL1_20261114"
 -- В чистой Anomaly (без NPE / actor_stash_patch) неиспользуемые ветки тихо спят (P23).
 
 HOLD_PAUSE = 300
-HOLD_FILL = 700
+HOLD_FILL = 400
 SCROLL_SPEED = 520
 OSK_GUARD_MS = 120
 DIM_ALPHA = 115
@@ -19,7 +19,7 @@ local NUMPAD_IDS = {
     "btn_7", "btn_8", "btn_9",
     "btn_4", "btn_5", "btn_6",
     "btn_1", "btn_2", "btn_3",
-    "btn_0", "btn_c", "btn_backspase",
+    "btn_0", "btn_c",
     "btn_enter", "btn_cancel",
 }
 
@@ -33,12 +33,11 @@ local NUMPAD_NAV = {
     btn_6         = { [1] = "btn_9",         [2] = "btn_3", [3] = "btn_5" },
     btn_1         = { [1] = "btn_4",         [2] = "btn_0", [4] = "btn_2" },
     btn_2         = { [1] = "btn_5",         [2] = "btn_c", [3] = "btn_1", [4] = "btn_3" },
-    btn_3         = { [1] = "btn_6",         [2] = "btn_backspase", [3] = "btn_2" },
+    btn_3         = { [1] = "btn_6",         [2] = "btn_cancel", [3] = "btn_2" },
     btn_0         = { [1] = "btn_1",         [2] = "btn_enter",     [4] = "btn_c" },
-    btn_c         = { [1] = "btn_2",         [2] = "btn_enter",     [3] = "btn_0", [4] = "btn_backspase" },
-    btn_backspase = { [1] = "btn_3",         [2] = "btn_cancel",    [3] = "btn_c" },
+    btn_c         = { [1] = "btn_2",         [2] = "btn_enter",     [3] = "btn_0" },
     btn_enter     = { [1] = "btn_0",         [4] = "btn_cancel" },
-    btn_cancel    = { [1] = "btn_backspase", [3] = "btn_enter" },
+    btn_cancel    = { [1] = "btn_3",         [3] = "btn_enter" },
 }
 
 local NUMPAD_DIGIT = {
@@ -126,7 +125,24 @@ function contains(r, x, y)
     return r ~= nil and x >= r.x1 and x <= r.x2 and y >= r.y1 and y <= r.y2
 end
 
+local function is_finite_num(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function safe_set_pos(wnd, x, y)
+    if wnd and vector2 and is_finite_num(x) and is_finite_num(y) then
+        wnd:SetWndPos(vector2():set(x, y))
+    end
+end
+
+local function safe_set_size(wnd, w, h)
+    if wnd and vector2 and is_finite_num(w) and is_finite_num(h) then
+        wnd:SetWndSize(vector2():set(w, h))
+    end
+end
+
 function move_cursor(x, y)
+    if not (is_finite_num(x) and is_finite_num(y)) then return end
     if SetCursorPosition and vector2 then
         pcall(function() SetCursorPosition(vector2():set(x, y)) end)
     end
@@ -263,8 +279,8 @@ local function osk_is_open_for(wnd)
     return false
 end
 
-local function top_ok(win_name, wnd, open_depth)
-    if not (wnd and wnd._gpsys and shown(wnd)) then
+local function top_ok(win_name, wnd, open_depth, cls)
+    if not (wnd and shown(wnd) and (wnd._gpsys or (cls and cls._gpsys_hooked))) then
         return false
     end
     if game and type(game.gamepad_is_top_dialog) == "function" then
@@ -281,28 +297,35 @@ local function top_ok(win_name, wnd, open_depth)
 end
 
 function active()
+    install()
     local c = live.npe_codec
-    if c and top_ok("UINewPlayerExperience", c) then
+    local mc_mod = rawget(_G, "npe_dialog_codec")
+    if c and top_ok("UINewPlayerExperience", c, nil, type(mc_mod) == "table" and mc_mod.UINewPlayerExperience or nil) then
+        ensure_state(c, "npe_codec")
         return "npe_codec", c, "UINewPlayerExperience"
     end
     local nt_mod = rawget(_G, "npe_dialog_tutorial")
     local nt = type(nt_mod) == "table" and nt_mod.GUI or nil
-    if nt and top_ok("UINewPlayerExperience", nt) then
+    if nt and top_ok("UINewPlayerExperience", nt, nil, type(nt_mod) == "table" and nt_mod.UINewPlayerExperience or nil) then
+        ensure_state(nt, "npe_tutorial")
         return "npe_tutorial", nt, "UINewPlayerExperience"
     end
     local np_mod = rawget(_G, "ui_numpad")
     local np = type(np_mod) == "table" and np_mod.GUI or nil
-    if np and top_ok("UINumpad", np) then
+    if np and top_ok("UINumpad", np, nil, type(np_mod) == "table" and np_mod.UINumpad or nil) then
+        ensure_state(np, "numpad")
         return "numpad", np, "UINumpad"
     end
     local bp_mod = rawget(_G, "item_backpack")
     local bp = type(bp_mod) == "table" and bp_mod.GUI or nil
-    if bp and top_ok("UICreateStash", bp) then
+    if bp and top_ok("UICreateStash", bp, nil, type(bp_mod) == "table" and bp_mod.UICreateStash or nil) then
+        ensure_state(bp, "stash")
         return "stash", bp, "UICreateStash"
     end
     local rc_mod = rawget(_G, "item_recipe")
     local rc = live.recipe or (type(rc_mod) == "table" and rc_mod.GUI or nil)
-    if rc and rc._gpsys and top_ok("UIRecipe", rc, rc._gpsys.stack_depth) then
+    if rc and top_ok("UIRecipe", rc, rc._gpsys and rc._gpsys.stack_depth, type(rc_mod) == "table" and rc_mod.UIRecipe or nil) then
+        ensure_state(rc, "recipe")
         return "recipe", rc, "UIRecipe"
     end
     return nil, nil, nil
@@ -338,7 +361,7 @@ end
 -- Значки gp_icons + выравнивание по заглавной букве (В8, P11, LINE = "cap")
 -- ---------------------------------------------------------------------------
 
-function place_glyph(icon_wnd, btn_key, col_x, cy, font, alpha)
+function place_glyph(icon_wnd, btn_key, col_x, cy, font, alpha, is_hold)
     local ic = rawget(_G, "gp_icons")
     local al = rawget(_G, "gp_hint_align")
     if not (icon_wnd and type(ic) == "table" and type(al) == "table" and vector2) then
@@ -349,7 +372,7 @@ function place_glyph(icon_wnd, btn_key, col_x, cy, font, alpha)
     local sk = ic.scale_k and ic.scale_k() or 1
     local base_vis = (font == "letterica18") and 22 or 20
     local k_px = (base_vis / 22) * (sh / 1080) * sk
-    local tex = ic.tex(btn_key, "round")
+    local tex = ic.tex(btn_key, "round", is_hold == true)
     local vw, _, tw, th = ic.dims(btn_key, "round")
     local tw_px = math.max(10, math.floor(tw * k_px + 0.5))
     local th_px = math.max(10, math.floor(th * k_px + 0.5))
@@ -360,8 +383,8 @@ function place_glyph(icon_wnd, btn_key, col_x, cy, font, alpha)
         icon_wnd:InitTexture(tex)
         icon_wnd._gpsys_tex = tex
     end
-    icon_wnd:SetWndPos(vector2():set(al.snap_x(col_x - pad_ui), al.snap_y(cy - ih * 0.5)))
-    icon_wnd:SetWndSize(vector2():set(iw, ih))
+    safe_set_pos(icon_wnd, al.snap_x(col_x - pad_ui), al.snap_y(cy - ih * 0.5))
+    safe_set_size(icon_wnd, iw, ih)
     if GetARGB and icon_wnd.SetTextureColor then
         icon_wnd:SetTextureColor(GetARGB(alpha or 255, 255, 255, 255))
     end
@@ -408,7 +431,7 @@ local function paint_button_glyphs(wnd, parent, specs, font)
                 local act = enabled(btn)
                 local lx = left
                 if show_gp and glyph_key then
-                    local vis_w = place_glyph(e.icon, glyph_key, left, cy, font, act and 255 or DIM_ALPHA)
+                    local vis_w = place_glyph(e.icon, glyph_key, left, cy, font, act and 255 or DIM_ALPHA, is_hold_b == true)
                     lx = left + vis_w + al.px_w(math.max(4, math.floor(cap * 0.6 + 0.5)))
                     if is_hold_b then
                         st.b_hold_icon = e.icon
@@ -421,8 +444,8 @@ local function paint_button_glyphs(wnd, parent, specs, font)
                     local shade = act and 240 or 150
                     e.label:SetTextColor(GetARGB(255, shade, shade, shade))
                 end
-                e.label:SetWndPos(vector2():set(al.snap_x(lx), al.label_y(cy, 24, font)))
-                e.label:SetWndSize(vector2():set(math.max(1, pos.x + bw - lx), 24))
+                safe_set_pos(e.label, al.snap_x(lx), al.label_y(cy, 24, font))
+                safe_set_size(e.label, math.max(1, pos.x + bw - lx), 24)
                 e.label:Show(true)
             end
         elseif e then
@@ -449,8 +472,8 @@ local function paint_hint_strip(wnd, anchor, x, y, w, items)
     local strip = st.strip
     local _, sh = al.screen()
     local h_ui = 26
-    strip.bg:SetWndPos(vector2():set(al.snap_x(x), al.snap_y(y)))
-    strip.bg:SetWndSize(vector2():set(w, h_ui))
+    safe_set_pos(strip.bg, al.snap_x(x), al.snap_y(y))
+    safe_set_size(strip.bg, w, h_ui)
     strip.bg:Show(true)
 
     local cy = h_ui * 0.5
@@ -471,7 +494,7 @@ local function paint_hint_strip(wnd, anchor, x, y, w, items)
             sl.label:Enable(false)
             strip.slots[i] = sl
         end
-        local vis_w = place_glyph(sl.icon, it[1], cur_x, cy, font, 255)
+        local vis_w = place_glyph(sl.icon, it[1], cur_x, cy, font, 255, it[3] == true)
         if it[3] then
             st.b_hold_icon = sl.icon
         end
@@ -479,8 +502,8 @@ local function paint_hint_strip(wnd, anchor, x, y, w, items)
         sl.label:SetText(it[2])
         if sl.label.AdjustWidthToText then sl.label:AdjustWidthToText() end
         local lw = math.max(18, sl.label:GetWidth())
-        sl.label:SetWndPos(vector2():set(al.snap_x(lx), al.label_y(cy, 24, font)))
-        sl.label:SetWndSize(vector2():set(lw + 4, 24))
+        safe_set_pos(sl.label, al.snap_x(lx), al.label_y(cy, 24, font))
+        safe_set_size(sl.label, lw + 4, 24)
         sl.label:Show(true)
         cur_x = lx + lw + gap_item
     end
@@ -488,7 +511,7 @@ local function paint_hint_strip(wnd, anchor, x, y, w, items)
         strip.slots[i].icon:Show(false)
         strip.slots[i].label:Show(false)
     end
-    strip.bg:SetWndSize(vector2():set(math.max(w, cur_x), h_ui))
+    safe_set_size(strip.bg, math.max(w, cur_x), h_ui)
 end
 
 -- ---------------------------------------------------------------------------
@@ -593,9 +616,6 @@ local function numpad_button(g, name, phase)
         elseif id == "btn_c" then
             if #numpad_text(g) == 0 then return deny() end
             return defer(g, function() g:OnButton_c_clicked() end)
-        elseif id == "btn_backspase" then
-            if #numpad_text(g) == 0 then return deny() end
-            return defer(g, function() g:OnButton_backspace_clicked() end)
         elseif id == "btn_enter" then
             if #numpad_text(g) == 0 then return deny() end
             return defer(g, function() g:OnButton_OK_clicked() end)
@@ -646,16 +666,19 @@ local function open_stash_osk(g)
     consume_buttons()
     if not osk_enabled() then
         st.osk_was_open = false
-        if inp.CaptureFocus then pcall(inp.CaptureFocus, inp, true) end
-        return "used"
-    end
-    st.osk_was_open = true
-    if game and type(game.gamepad_new_game_keyboard) == "function" then
-        local ok, opened = pcall(game.gamepad_new_game_keyboard, inp)
-        if ok and opened == false then
-            st.osk_was_open = false
+        if _G.gp_osk and type(_G.gp_osk.focus_edit) == "function" then
+            return _G.gp_osk.focus_edit(inp) and "used" or deny()
         end
-        return "used"
+        if shown(inp) and type(inp.CaptureFocus) == "function" then
+            local ok, captured = pcall(inp.CaptureFocus, inp, true)
+            return ok and captured ~= false and "used" or deny()
+        end
+        return deny()
+    end
+    if game and type(game.gamepad_new_game_keyboard) == "function" then
+        local ok, opened, mode = pcall(game.gamepad_new_game_keyboard, inp, "StashDialog", nil, { owner = g })
+        st.osk_was_open = ok and opened ~= false and mode ~= "focused"
+        if ok and opened ~= false then return "used" end
     end
     return ""
 end
@@ -664,8 +687,6 @@ local function collect_stash(g)
     local list = {}
     local order = {
         { "fld_input", g.input or ctrl_of(g, "fld_input"), "edit" },
-        { "btn_ok",    ctrl_of(g, "btn_ok"),               "btn"  },
-        { "btn_cancel",ctrl_of(g, "btn_cancel"),           "btn"  },
     }
     for i = 1, #order do
         local id, w, k = order[i][1], order[i][2], order[i][3]
@@ -677,30 +698,6 @@ local function collect_stash(g)
     return list
 end
 
-local function stash_nav(list, cur_id, dir)
-    local by = {}
-    for i = 1, #list do by[list[i].id] = list[i] end
-    if cur_id == "fld_input" then
-        if dir == 2 then return by.btn_ok or by.btn_cancel end
-        return nil
-    end
-    if dir == 1 then
-        return by.fld_input
-    end
-    if dir == 3 or dir == 4 then
-        local ok_t, ca_t = by.btn_ok, by.btn_cancel
-        if ok_t and ca_t then
-            local ok_left = ok_t.r.x1 <= ca_t.r.x1
-            if cur_id == "btn_ok" then
-                if (ok_left and dir == 4) or ((not ok_left) and dir == 3) then return ca_t end
-            elseif cur_id == "btn_cancel" then
-                if (ok_left and dir == 3) or ((not ok_left) and dir == 4) then return ok_t end
-            end
-        end
-    end
-    return nil
-end
-
 local function stash_button(g, name, phase)
     if phase ~= "press" then return "used" end
     local st = g._gpsys
@@ -709,6 +706,12 @@ local function stash_button(g, name, phase)
     end
     if name == "Y" then
         return open_stash_osk(g)
+    elseif name == "X" then
+        return defer(g, function()
+            release_edit_focus(g)
+            consume_buttons()
+            g:OnAccept()
+        end)
     elseif name == "B" then
         return defer(g, function()
             release_edit_focus(g)
@@ -716,22 +719,7 @@ local function stash_button(g, name, phase)
             g:Close()
         end)
     elseif name == "A" then
-        local id = st.focus_id or "btn_ok"
-        if id == "fld_input" then
-            return open_stash_osk(g)
-        elseif id == "btn_cancel" then
-            return defer(g, function()
-                release_edit_focus(g)
-                consume_buttons()
-                g:Close()
-            end)
-        else
-            return defer(g, function()
-                release_edit_focus(g)
-                consume_buttons()
-                g:OnAccept()
-            end)
-        end
+        return open_stash_osk(g)
     end
     return "used"
 end
@@ -743,9 +731,9 @@ local function tick_stash(g)
         st.osk_was_open = false
         st.osk_guard_until = now_ms() + OSK_GUARD_MS
         release_edit_focus(g)
-        st.focus_id = "btn_ok"
-        local bok = ctrl_of(g, "btn_ok")
-        local r = bok and abs_rect(bok)
+        st.focus_id = "fld_input"
+        local finp = g.input or ctrl_of(g, "fld_input")
+        local r = finp and abs_rect(finp)
         if r and is_gamepad() then
             local cx, cy = center(r)
             move_cursor(cx, cy)
@@ -758,9 +746,9 @@ local function tick_stash(g)
     if not shown(g) then return end
 
     if not st.focus_id then
-        st.focus_id = "btn_ok"
-        local bok = ctrl_of(g, "btn_ok")
-        local r = bok and abs_rect(bok)
+        st.focus_id = "fld_input"
+        local finp = g.input or ctrl_of(g, "fld_input")
+        local r = finp and abs_rect(finp)
         if r and is_gamepad() then
             local cx, cy = center(r)
             move_cursor(cx, cy)
@@ -769,7 +757,7 @@ local function tick_stash(g)
 
     local parent = g.dialog or g
     paint_button_glyphs(g, parent, {
-        { "btn_ok",     "a", false },
+        { "btn_ok",     "x", false },
         { "btn_cancel", "b", false },
     }, "letterica16")
     local dw = parent.GetWidth and parent:GetWidth() or 192
@@ -784,7 +772,8 @@ end
 -- ---------------------------------------------------------------------------
 
 local function cell_widget(ci)
-    if type(ci) ~= "table" then return nil end
+    local t = type(ci)
+    if t ~= "table" and t ~= "userdata" then return nil end
     return ci.ico or ci.cell or ci.hl or ci
 end
 
@@ -868,12 +857,39 @@ local function recipe_button(g, name, phase)
     return "used"
 end
 
+local function get_field(obj, k)
+    return obj[k]
+end
+
+local function safe_get(obj, k)
+    if rawequal(obj, nil) then return nil end
+    local ok, v = pcall(get_field, obj, k)
+    if ok then return v end
+    return nil
+end
+
 local function neutralize_recipe_frame(frame_wnd)
     if frame_wnd and GetARGB and frame_wnd.SetTextureColor then
         pcall(frame_wnd.SetTextureColor, frame_wnd,
             GetARGB(255, NEUTRAL_FRAME_RGB[1], NEUTRAL_FRAME_RGB[2], NEUTRAL_FRAME_RGB[3]))
     end
     return frame_wnd
+end
+
+local function neutralize_recipe_frames(self)
+    neutralize_recipe_frame(safe_get(self, "frame_1"))
+    neutralize_recipe_frame(safe_get(self, "frame_2"))
+    local dlg = safe_get(self, "dialog")
+    local children = type(dlg) == "table" and rawget(dlg, "_children") or nil
+    if type(children) == "table" then
+        for i = 1, #children do
+            local ch = children[i]
+            local tag = type(ch) == "table" and rawget(ch, "_tag") or nil
+            if type(tag) == "string" and (tag:find("frame_1", 1, true) or tag:find("frame_2", 1, true)) then
+                neutralize_recipe_frame(ch)
+            end
+        end
+    end
 end
 
 local function tick_recipe(g)
@@ -930,21 +946,9 @@ local function npe_tut_unlocked(g)
 end
 
 local function collect_npe_tutorial(g)
-    local order = { "btn_prev", "btn_pause", "btn_resume", "btn_mcm", "btn_next", "btn_close" }
-    local list = {}
-    for i = 1, #order do
-        local id = order[i]
-        local w = ctrl_of(g, id)
-        local r = w and shown(w) and abs_rect(w) or nil
-        if r then
-            list[#list + 1] = { id = id, wnd = w, r = r, kind = "btn" }
-        end
-    end
-    table.sort(list, function(a, b)
-        if math.abs(a.r.y1 - b.r.y1) > 12 then return a.r.y1 < b.r.y1 end
-        return a.r.x1 < b.r.x1
-    end)
-    return list
+    -- All 6 tutorial buttons have dedicated controller badges (LB/Y/X/RB/B),
+    -- so D-pad navigation skips them.
+    return {}
 end
 
 local function sync_npe_tut_focus(g)
@@ -1106,7 +1110,7 @@ local function npe_codec_button(g, name, phase)
         return "used"
     end
 
-    if name == "A" or name == "X" then
+    if name == "A" then
         if g.btn_continue and shown(g.btn_continue) then
             return defer(g, function() g:OnButtonContinue(); sync_npe_codec_focus(g) end)
         end
@@ -1230,7 +1234,7 @@ function snap(x, y, dir)
         local nid = NUMPAD_NAV[cur.id] and NUMPAD_NAV[cur.id][dir]
         nxt = nid and by[nid] or nil
     elseif kind == "stash" then
-        nxt = stash_nav(list, cur.id, dir)
+        nxt = nil
     elseif kind == "recipe" then
         nxt = recipe_nav(list, cur, dir)
     else
@@ -1360,6 +1364,19 @@ local function hook_update_method(cls, kind, tick_fn)
     local orig_upd = cls.Update or (CUIScriptWnd and CUIScriptWnd.Update)
     cls.Update = function(self, ...)
         ensure_state(self, kind)
+        if kind == "recipe" then
+            if shown(self) then
+                live.recipe = self
+            elseif rawequal(live.recipe, self) then
+                live.recipe = nil
+            end
+        elseif kind == "npe_codec" then
+            if shown(self) then
+                live.npe_codec = self
+            elseif rawequal(live.npe_codec, self) then
+                live.npe_codec = nil
+            end
+        end
         if orig_upd then orig_upd(self, ...) end
         tick_fn(self)
     end
@@ -1395,7 +1412,7 @@ local function install_stash_hooks()
     cls.InitControls = function(self, ...)
         install_bridge_hooks()
         local st = ensure_state(self, "stash")
-        st.focus_id = "btn_ok"
+        st.focus_id = "fld_input"
         if self.SetWindowName then pcall(self.SetWindowName, self, "UICreateStash") end
         wrap_register_capture(self, st, orig_init, ...)
         local inp = self.input or st.reg.fld_input
@@ -1409,7 +1426,7 @@ local function install_stash_hooks()
         cls.Reset = function(self, ...)
             install_bridge_hooks()
             local st = ensure_state(self, "stash")
-            st.focus_id = "btn_ok"
+            st.focus_id = "fld_input"
             st.osk_was_open = false
             st.osk_guard_until = 0
             if self.SetWindowName then pcall(self.SetWindowName, self, "UICreateStash") end
@@ -1444,19 +1461,7 @@ local function install_recipe_hooks()
         ensure_state(self, "recipe")
         if self.SetWindowName then pcall(self.SetWindowName, self, "UIRecipe") end
         local res = orig_init(self, ...)
-        if self.xml and not self.xml._gpsys_frame_wrapped then
-            self.xml._gpsys_frame_wrapped = true
-            local orig_frame = self.xml.InitFrame
-            if type(orig_frame) == "function" then
-                self.xml.InitFrame = function(xobj, path, parent, ...)
-                    local fw = orig_frame(xobj, path, parent, ...)
-                    if type(path) == "string" and (path:find("frame_1", 1, true) or path:find("frame_2", 1, true)) then
-                        neutralize_recipe_frame(fw)
-                    end
-                    return fw
-                end
-            end
-        end
+        neutralize_recipe_frames(self)
         return res
     end
 
@@ -1472,7 +1477,9 @@ local function install_recipe_hooks()
             st.stack_depth = type(uis) == "table" and #uis or 0
             live.recipe = self
             if self.SetWindowName then pcall(self.SetWindowName, self, "UIRecipe") end
-            return orig_reset(self, ...)
+            local res = orig_reset(self, ...)
+            neutralize_recipe_frames(self)
+            return res
         end
     end
 
@@ -1582,7 +1589,30 @@ function reset_for_test()
     denies_count = 0
 end
 
+function on_net_destroy()
+    live.recipe = nil
+    live.npe_codec = nil
+    xml_cache = nil
+    denies_count = 0
+end
+
+function on_gui_hide()
+    if live.recipe and not shown(live.recipe) then
+        live.recipe = nil
+    end
+    if live.npe_codec and not shown(live.npe_codec) then
+        live.npe_codec = nil
+    end
+end
+
 function on_game_start()
     if gp_compat and gp_compat.is_engine_compatible and not gp_compat.is_engine_compatible() then return end
-    return install()
+    local res = install()
+    if RegisterScriptCallback then
+        RegisterScriptCallback("GUI_on_show", install)
+        RegisterScriptCallback("GUI_on_hide", on_gui_hide)
+        RegisterScriptCallback("actor_on_net_destroy", on_net_destroy)
+        RegisterScriptCallback("on_game_load", on_net_destroy)
+    end
+    return res
 end
