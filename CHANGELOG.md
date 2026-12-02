@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.3.0 — G.A.Y.S. - Supports All Exes
+
+One universal archive (`Gamepad-At-Your-Service-Universal-v0.3.0.zip`) with **0 files in `bin\`**:
+- All native libraries (`gp_universal.dll`, `SDL3.dll`, `gamecontrollerdb.txt`) load from `gamedata\plugins\win64\` via LuaJIT FFI. No `Install_Engine.cmd` and no `.exe` replacements.
+- Automatic engine and modpack detection tested across 96 game executables: vanilla S.T.A.L.K.E.R. Anomaly 1.5.3 (DX8-DX12), Modded Exes (Standard & MT), brodrigz DLSS / FSR 3.1 / Frame Generation (DX11-AVX & DX12), Bodycam (Classic and Reference modes), Quark Engine, Slop-Ray, Bodycam + PiP + DLSS, GC64 (LuaJIT 2.1), Ecolog, Old World Addon, Anthology-era builds, and G.A.M.M.A. 0.9.5.
+- Safe fallback to keyboard & mouse on unrecognized future engine updates instead of crashing.
+- Automatic disabling/replacement of external Quick Action Wheel mods when installed at the bottom of Mod Organizer 2.
+
+Combat, movement, and quick actions:
+- Smart `LB` tap slot (auto-picks bandage, medkit, antirad, food, water, or stims with FDDA animations and active buff tracking; hides HUD icon when healthy; manual mode available in settings).
+- Rebuilt 3-tab Quick Access Wheel (`Hold LB`: Consumables, Gear & Actions, Companions with squad panel, move-to-point, and squad teleport) with built-in sector editor, adjustable slow-motion strength, and hold/toggle mode.
+- Quick grenade on `RB` (auto-refills slot), context-aware `X` (`LT + X` force reload), quick knife (`R3`), exoskeleton (`LB + RB`), body/crate drag (`X + A`), optics controls (`LT + D-Pad`), RF receiver tuning (`D-Pad Up/Down`), and two-row weapon selector (`Hold Y`).
+- Optional auto cover peek near walls/corners, optional Easy Aim (-15% aiming recoil on gamepad only), reworked aim assist (single `LT` snap, free vertical aim, thin wall/door/bush checks, modded mutants), and stick-matched first-person hand, leg, and footstep animation tempo.
+
+Settings, UI, PDA, and stability:
+- Rebuilt 4-tab menu (`Options -> Controls -> Gamepad`: Buttons, Camera & Aim, Controls, Debug) with `LB`/`RB` layout presets, first-connect stick/trigger calibration, live right-stick response curve graph, vibration + trigger rumble + test button, battery readout, 19-input tester, 21-step wizard, diagnostic report collector, and live EN/RU/UKR switching.
+- Three-tier UI adaptation with built-in profiles for 6 UI packs (vanilla Anomaly 1.5.2/1.5.3, EFT Raid UI, EFP, Old World Addon, Dark Minimal UI, G.A.M.M.A.) and automatic handling of unknown modded windows.
+- Inventory no longer pauses the world; added `Hold X` disassemble inside stacks, `LT`/`RT` side memory on sort tabs, instant `X`/`B` confirmation popups, and faster rendering on heavy backpacks.
+- 2D/3D PDA: smooth 24x pixel-level zoom, high-contrast map crosshair, `LB`/`RB` filter presets, `Y` tooltip toggle, double-`A` jump to active task target.
+- Fixed keyboard reset on `Print Screen`/`F12`/`Win`/media keys, left-stick drops during FPS dips, and long-session LuaJIT memory leaks.
+
 ## v0.2.2 (preview on `MT-TEST 2026.05.15`)
 
 Engine builds:

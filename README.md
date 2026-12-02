@@ -1,55 +1,71 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/banner-en-dark.svg">
-  <img alt="Gamepad At Your Service" src="assets/banner-en-light.svg" width="880">
+  <img alt="G.A.Y.S. - Supports All Exes (Gamepad At Your Service)" src="assets/banner-en-light.svg" width="880">
 </picture>
 
 <p>
-  <a href="../../releases"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/btn-download-en-dark.svg"><img alt="Download release (.zip)" src="assets/btn-download-en-light.svg" height="36"></picture></a>&nbsp;
-  <a href="https://github.com/oesoy1/xray-monolith-gamepad"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/btn-engine-en-dark.svg"><img alt="Engine C++ repo" src="assets/btn-engine-en-light.svg" height="36"></picture></a>&nbsp;
+  <a href="../../releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/btn-download-en-dark.svg"><img alt="Download release (.zip)" src="assets/btn-download-en-light.svg" height="36"></picture></a>&nbsp;
   <a href="README.ru.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/btn-lang-ru-dark.svg"><img alt="Русская версия" src="assets/btn-lang-ru-light.svg" height="36"></picture></a>
 </p>
 
-Gamepad At Your Service adds native SDL3 controller input and full gamepad UI navigation to S.T.A.L.K.E.R. G.A.M.M.A. (`xray-monolith` `MT-TEST 2026.05.15`). If you want to play the mod, grab one of the `.zip` packages on the [Releases](https://github.com/oesoy1/Gamepad-At-Your-Service/releases) page. The files in this repository are the readable UTF-8 source scripts, UI configs, and isolated C++ engine changes.
+# G.A.Y.S. - Supports All Exes (Gamepad At Your Service)
+
+Native SDL3 controller support built for S.T.A.L.K.E.R. Anomaly (vanilla 1.5.2/1.5.3 and custom modpacks), with full support for G.A.M.M.A., EFP, Old World Addon, and modded engines. Everything installs into `gamedata\`, so your `bin\` folder stays untouched.
+
+Download the universal archive from [Releases](https://github.com/oesoy1/G.A.Y.S.-Supports-All-Exes/releases/latest): `Gamepad-At-Your-Service-Universal-v0.3.0.zip`.
 
 [Watch the gameplay demo on YouTube](https://www.youtube.com/watch?v=1cSvmj2MOhs)
 
-## What's in the mod
+## Supported engines (0 files in `bin\`)
 
-Left stick tilt sets walk and jog speed directly in any direction, and `L3` sprint lets you steer within 60 degrees without dropping out of a run. Right stick aiming has separate horizontal and vertical sensitivity, an ADS multiplier on `LT`, inner and outer deadzones, and three response curves (linear, power, S-curve). Aim assist is optional, uses engine `RayQuery` line-of-sight checks so it ignores targets behind cover, skips allies and neutrals, and turns off in scopes above 4x magnification.
+- Auto-detects your engine and modpack on startup. Tested across 96 game executables: vanilla S.T.A.L.K.E.R. Anomaly 1.5.3 (DX8-DX12), Modded Exes (Standard & MT), brodrigz DLSS / FSR 3.1 / Frame Generation (DX11-AVX & DX12), Bodycam (Classic and Reference modes), Quark Engine, Slop-Ray, Bodycam + PiP + DLSS, GC64 (LuaJIT 2.1), Ecolog, Old World Addon, Anthology-era builds, and G.A.M.M.A. 0.9.5.
+- No `Install_Engine.cmd` and no `.exe` swaps. Native libraries (`gp_universal.dll`, `SDL3.dll`, `gamecontrollerdb.txt`) load from `gamedata\plugins\win64\`.
+- If an unrecognized future engine update comes out, the game won't crash and falls back to keyboard & mouse with a single notice.
+- All settings live in `appdata\gamepad\profile.ltx` without touching `.scop`/`.scoc` save files, so you can install or remove the mod mid-playthrough.
 
-The backpack, loot, trade, and technician screens can all be used with a controller. So can the other G.A.M.M.A. screens: 2D and 3D PDA with `PAW` map pins, HarukaSai's Quick Action Wheel (`Hold LB`), a weapon selector fan (`Hold Y`), the four-tab workshop, technician upgrades, mutant looting, cooking, camp stoves, sleep, the 21-point card game, NPC dialogs, character creation, hideout furniture placement, companion gear, `Experience` and `HarukaSkills` menus, `BHS`, all 14 `UI_MCM` widget types, and an automatic `EN`/`RU` on-screen keyboard.
+## Main features (v0.3.0)
 
-Controller settings live under `Options -> Controls -> Gamepad` across four tabs, with an 18-slot visual button remapper, five vibration sliders (recoil, hits, anomalies, weapon jams, explosions), a 19-indicator button tester, and `Dot Marks` button icons for Xbox, PlayStation, Nintendo, and Steam Deck in light, dark, or colored themes. All preferences are saved in `appdata\gamepad\profile.ltx`. Save files (`.scop` and `.scoc`) are untouched, so you can install or remove the mod mid-playthrough.
+- **Movement & combat:** 360-degree analog movement with stick-matched first-person hand, leg, and footstep animation speed, smooth right-stick camera ramp-in, anti-jerk neutral barrier, reworked aim assist (single `LT` snap, free vertical aim, wall/door/bush checks, modded mutants, auto-off above 4x), optional auto cover peek, and optional Easy Aim (-15% recoil on gamepad only).
+- **Quick actions & wheels:** smart `LB` tap (auto-picks bandage, medkit, antirad, food, water, or stims with FDDA animations and active buff tracking; manual mode in settings), rebuilt 3-tab Quick Access Wheel (`Hold LB`: Consumables, Gear & Actions, Companions with squad panel and teleport) with sector editor and slow-mo slider, quick grenade (`RB` with auto-refill), context `X` (`LT + X` force reload), quick knife (`R3`), exo (`LB + RB`), drag (`X + A`), scope controls (`LT + D-Pad`), RF receiver (`D-Pad Up/Down`), and two-row weapon selector (`Hold Y`).
+- **Settings & diagnostics:** rebuilt 4-tab menu under `Options -> Controls -> Gamepad` (Buttons, Camera & Aim, Controls, Debug) with `LB`/`RB` layout presets, first-connect stick/trigger calibration, live right-stick curve graph, per-event vibration + trigger rumble + test button, `Dot Marks` button icons (Xbox, PlayStation, Nintendo, Steam Deck), battery readout, 19-input tester, 21-step wizard for non-standard controllers, diagnostic report collector, and live EN/RU/UKR switching.
+- **Full UI & third-party packs:** auto-detects 6 UI packs (vanilla Anomaly 1.5.2/1.5.3, EFT Raid UI, EFP, Old World Addon, Dark Minimal UI, G.A.M.M.A.) and handles unknown modded windows automatically. Full controller support across inventory (no world pause, `Hold X` disassemble even in stacks, `LT`/`RT` side memory), loot, trade, technician, 2D/3D PDA (smooth 24x zoom, new crosshair, `LB`/`RB` filter presets, `Y` tooltips, double-`A` task jump, Warfare, PAW, `HarukaSkills`), 4-tab workshop, cooking/repair, dialogs, sleep, character creation, hideout furniture, all 14 `UI_MCM` widget types, and an `EN`/`RU` on-screen keyboard.
 
-## Downloads
+## Screenshots
 
-| Archive | Target setup | Engine files in `bin\` |
-|---|---|---|
-| `GAMMA-Standard.zip` | Standard S.T.A.L.K.E.R. G.A.M.M.A. (DX11 / AVX, recommended for most players) | `AnomalyDX11AVX.exe`, `AnomalyDX11.exe`, `SDL3.dll` |
-| `GAMMA-DLSS-Optional.zip` | Optional G.A.M.M.A. edition with DX12 bridge (DLSS, FSR 3, Frame Generation; all-in-one, no separate DLSS mod required) | `AnomalyDX12-DLSS.exe`, `SDL3.dll`, DLSS/FSR/Streamline DLLs, DLSS menu and shader patch |
+| 3-tab Quick Access Wheel | Built-in Sector Editor |
+|---|---|
+| ![Quick Access Wheel](assets/screenshots/01_wheel_devices_tab2.jpg) | ![Sector Editor](assets/screenshots/02_wheel_sector_picker.jpg) |
 
-Each `.zip` imports straight into Mod Organizer 2 (`Install a new mod from an archive`). Enable the mod at the bottom of your load order, open its folder in Explorer, and run `Install_Engine.cmd` (or `Установить_движок.cmd`) to update `<Anomaly>\bin\` with an automatic backup.
+| Trade (`LB Buy / RB Sell`) | Technician & Instant Confirm |
+|---|---|
+| ![Trade](assets/screenshots/04_trade_lb_rb.jpg) | ![Technician Repair](assets/screenshots/05_tech_repair_confirm.jpg) |
+
+| Vanilla Anomaly 1.5.3 Main Menu | Vanilla Anomaly 1.5.3 Inventory |
+|---|---|
+| ![Anomaly Main Menu](assets/screenshots/07_anomaly_main_menu.jpg) | ![Anomaly Inventory](assets/screenshots/08_anomaly_inventory.jpg) |
+
+| Mutant Looting | Built-in On-Screen Keyboard (`EN`/`RU`) |
+|---|---|
+| ![Mutant Loot](assets/screenshots/06_mutant_loot.jpg) | ![On-Screen Keyboard](assets/screenshots/09_osk_keyboard.jpg) |
+
+## Quick install
+
+1. Install `Gamepad-At-Your-Service-Universal-v0.3.0.zip` in Mod Organizer 2 and place it at the very bottom of the left load order (below UI mods, scripts, and texture optimizers like `ATAK - VRAM Optimization` or `Ordenador`). On clean Anomaly without MO2, unpack `gamedata\` into your game folder.
+2. If you used old `v0.2.2`, disable or delete the old mod folder in MO2 first (its old shaders break `v0.3.0`). You can restore your stock `bin\` backup if you ran `Install_Engine.cmd` before.
 
 ## Supported controllers
 
 | Class | Models | Verification status | Notes |
 |---|---|---|---|
-| Class A | Xbox Series X\|S (`045e:0b12`) | Tested in-game | Windows XInput reports `trig_rumble=0`; weapon recoil uses the main grip motors. |
-| Class A | Xbox One, Elite Series 2, Xbox 360, 8BitDo (X-Input mode) | SDL3 native + offline tests | Supported by SDL3 `3.4.18` out of the box; awaiting player reports on hardware. |
-| Class B | DualSense, DualShock 4, Switch Pro, Steam Deck | SDL3 native + offline tests | Turn off Steam Input and close DS4Windows on USB. Matching icon sets are in settings. |
-| Class C | Generic DirectInput USB gamepads | Manual setup wizard | Can be mapped in `Options -> Controls -> Gamepad -> Other Settings -> Class C Setup Wizard`. |
+| Class A | Xbox Series X\|S (`045e:0b12`) | Tested in-game | Supported natively via SDL3; turn off Steam Input to avoid double inputs. |
+| Class A | Xbox One, Elite Series 2, Xbox 360, 8BitDo (X-Input mode) | SDL3 native + offline tests | Recognized via SDL3 automatically. |
+| Class B | DualSense, DualShock 4, Switch Pro, Steam Deck | SDL3 native + offline tests | Turn off Steam Input and close DS4Windows on USB. Matching `Dot Marks` icon sets are in settings. |
+| Class C | Generic DirectInput USB gamepads | Built-in 21-step wizard | Map in `Options -> Controls -> Gamepad -> Debug -> Unknown Gamepad Wizard`. |
 
 ## Documentation
 
-For players:
-- [Installation and 3-step uninstall](docs/en/INSTALL.md)
+- [Installation and uninstall](docs/en/INSTALL.md)
 - [Controller button map](docs/en/CONTROLS.md)
 - [FAQ](docs/en/FAQ.md) and [Known issues](docs/en/KNOWN-ISSUES.md)
 - [Crash report tool](docs/en/CRASH-REPORT.md)
-
-For modders and engine developers:
-- [Developer and engine porting guide](docs/en/DEVELOPERS.md)
-- [`gamedata/`](gamedata/) (Lua scripts, XML layouts, `eng`/`rus`/`ukr` string tables, `.dds` icon atlases)
-- [`engine-changes/`](engine-changes/) (our standalone C++ modules, unit tests, and code patches)
-- [`xray-monolith-gamepad`](https://github.com/oesoy1/xray-monolith-gamepad) (full engine tree with branches `gp-release-mt-may` and `gp-release-mt-may-dlss`)
 - [Credits and licenses](docs/en/CREDITS.md) and [Changelog](CHANGELOG.md)
