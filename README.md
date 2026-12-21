@@ -4,8 +4,7 @@
 </picture>
 
 <p>
-  <a href="../../releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/btn-download-en-dark.svg"><img alt="Download release (.zip)" src="assets/btn-download-en-light.svg" height="36"></picture></a>&nbsp;
-  <a href="README.ru.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/btn-lang-ru-dark.svg"><img alt="Русская версия" src="assets/btn-lang-ru-light.svg" height="36"></picture></a>
+  <a href="../../releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/btn-download-en-dark.svg"><img alt="Download release (.zip)" src="assets/btn-download-en-light.svg" height="36"></picture></a>
 </p>
 
 # Controller Support for Anomaly, GAMMA & More - Gamepad At Your Service
